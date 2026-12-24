@@ -1,0 +1,761 @@
+
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  Plus,
+  Search,
+  ShoppingBag,
+  Receipt,
+  IndianRupee,
+  X,
+  Eye,
+} from "lucide-react";
+
+import { useStoreAccess } from "./AccessGate";
+import { getMedicines } from "../database/local/medicineService";
+import { getSuppliers } from "../database/local/supplierService";
+import { addAuditLog } from "../database/local/auditService";
+import {
+  createPurchase,
+  getPurchases,
+  type CreatePurchaseItemInput,
+} from "../database/local/purchaseService";
+import type {
+  MedicineRecord,
+  PurchaseRecord,
+  SupplierRecord,
+} from "../types/domain";
+
+import "./PurchasesPage.css";
+
+interface DraftItem {
+  medicineId: string;
+  batchNumber: string;
+  expiryMonth: string;
+  expiryYear: string;
+  quantity: string;
+  purchasePrice: string;
+  mrp: string;
+  discount: string;
+  tax: string;
+}
+
+const emptyItem: DraftItem = {
+  medicineId: "",
+  batchNumber: "",
+  expiryMonth: "",
+  expiryYear: "",
+  quantity: "1",
+  purchasePrice: "",
+  mrp: "",
+  discount: "0",
+  tax: "0",
+};
+
+function toPaise(value: string): number {
+  const amount = Number(value);
+
+  if (!Number.isFinite(amount) || amount < 0) {
+    throw new Error("Enter a valid amount.");
+  }
+
+  return Math.round(amount * 100);
+}
+
+function formatMoney(paise: number): string {
+  return (paise / 100).toLocaleString("en-IN", {
+    style: "currency",
+    currency: "INR",
+    maximumFractionDigits: 2,
+  });
+}
+
+function formatDate(timestamp: number): string {
+  return new Date(timestamp).toLocaleDateString("en-IN");
+}
+
+export default function PurchasesPage() {
+  const { access } = useStoreAccess();
+
+  const tenantId = access.tenantId;
+  const userId = access.userId;
+
+  const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
+  const [medicines, setMedicines] = useState<MedicineRecord[]>([]);
+  const [suppliers, setSuppliers] = useState<SupplierRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [search, setSearch] = useState("");
+  const [showForm, setShowForm] = useState(false);
+  const [selectedPurchase, setSelectedPurchase] =
+    useState<PurchaseRecord | null>(null);
+
+  const [supplierId, setSupplierId] = useState("");
+  const [invoiceNumber, setInvoiceNumber] = useState("");
+  const [purchaseDate, setPurchaseDate] = useState(
+    new Date().toISOString().slice(0, 10),
+  );
+  const [paidAmount, setPaidAmount] = useState("0");
+  const [notes, setNotes] = useState("");
+  const [draftItems, setDraftItems] = useState<DraftItem[]>([
+    { ...emptyItem },
+  ]);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const activeSuppliers = useMemo(
+    () => suppliers.filter((supplier) => supplier.status === "active"),
+    [suppliers],
+  );
+
+  const loadData = useCallback(async () => {
+    if (!tenantId) {
+      setPurchases([]);
+      setMedicines([]);
+      setSuppliers([]);
+      setLoading(false);
+      return;
+    }
+
+    try {
+      setLoading(true);
+
+      const [purchaseData, medicineData, supplierData] =
+        await Promise.all([
+          getPurchases(tenantId),
+          getMedicines(tenantId),
+          getSuppliers(tenantId),
+        ]);
+
+      setPurchases(purchaseData);
+      setMedicines(medicineData);
+      setSuppliers(supplierData);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Unable to load purchases.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [tenantId]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const filteredPurchases = useMemo(() => {
+    const query = search.trim().toLowerCase();
+
+    if (!query) return purchases;
+
+    return purchases.filter(
+      (purchase) =>
+        purchase.invoiceNumber.toLowerCase().includes(query) ||
+        purchase.supplierName.toLowerCase().includes(query),
+    );
+  }, [purchases, search]);
+
+  const totalPurchaseValue = purchases.reduce(
+    (sum, purchase) => sum + purchase.totalPaise,
+    0,
+  );
+
+  const totalDue = purchases.reduce(
+    (sum, purchase) => sum + purchase.duePaise,
+    0,
+  );
+
+  const updateItem = (
+    index: number,
+    field: keyof DraftItem,
+    value: string,
+  ) => {
+    setDraftItems((current) =>
+      current.map((item, itemIndex) =>
+        itemIndex === index ? { ...item, [field]: value } : item,
+      ),
+    );
+  };
+
+  const addItem = () => {
+    setDraftItems((current) => [...current, { ...emptyItem }]);
+  };
+
+  const removeItem = (index: number) => {
+    setDraftItems((current) =>
+      current.length <= 1
+        ? current
+        : current.filter((_, itemIndex) => itemIndex !== index),
+    );
+  };
+
+  const resetForm = () => {
+    setSupplierId("");
+    setInvoiceNumber("");
+    setPurchaseDate(new Date().toISOString().slice(0, 10));
+    setPaidAmount("0");
+    setNotes("");
+    setDraftItems([{ ...emptyItem }]);
+    setError("");
+  };
+
+  const submitPurchase = async (
+    event: FormEvent<HTMLFormElement>,
+  ) => {
+    event.preventDefault();
+
+    if (!tenantId || !userId) {
+      setError("Store access is not available.");
+      return;
+    }
+
+    const selectedSupplier = activeSuppliers.find(
+      (supplier) => supplier.id === supplierId,
+    );
+
+    if (!selectedSupplier) {
+      setError("Please select an active supplier.");
+      return;
+    }
+
+    try {
+      setSaving(true);
+      setError("");
+      setNotice("");
+
+      const items: CreatePurchaseItemInput[] = draftItems.map(
+        (item) => {
+          if (
+            !item.medicineId ||
+            !item.batchNumber.trim() ||
+            !item.expiryMonth ||
+            !item.expiryYear
+          ) {
+            throw new Error(
+              "Complete all medicine and batch details.",
+            );
+          }
+
+          return {
+            medicineId: item.medicineId,
+            batchNumber: item.batchNumber.trim(),
+            expiryMonth: Number(item.expiryMonth),
+            expiryYear: Number(item.expiryYear),
+            quantity: Number(item.quantity),
+            purchasePricePaise: toPaise(item.purchasePrice),
+            mrpPaise: toPaise(item.mrp),
+            discountPaise: toPaise(item.discount || "0"),
+            taxPaise: toPaise(item.tax || "0"),
+          };
+        },
+      );
+
+      const createdPurchase = await createPurchase({
+        tenantId,
+        supplierId: selectedSupplier.id,
+        invoiceNumber: invoiceNumber.trim(),
+        purchaseDate: new Date(`${purchaseDate}T12:00:00`).getTime(),
+        items,
+        paidPaise: toPaise(paidAmount || "0"),
+        notes,
+        createdBy: userId,
+      });
+
+      try {
+        await addAuditLog({
+          tenantId,
+          entity: "purchase",
+          entityId: createdPurchase.id,
+          action: "create",
+          description: `Created purchase invoice ${createdPurchase.invoiceNumber}`,
+          performedBy: userId,
+          performedByName: userId,
+          metadata: {
+            invoiceNumber: createdPurchase.invoiceNumber,
+            supplierId: createdPurchase.supplierId,
+            supplierName: createdPurchase.supplierName,
+            totalPaise: createdPurchase.totalPaise,
+            paidPaise: createdPurchase.paidPaise,
+            duePaise: createdPurchase.duePaise,
+            itemCount: createdPurchase.items.length,
+            purchaseDate: createdPurchase.purchaseDate,
+          },
+        });
+
+        setNotice("Purchase saved and activity recorded successfully.");
+      } catch {
+        setNotice(
+          "Purchase saved, but audit logging failed. Please review later.",
+        );
+      }
+
+      setShowForm(false);
+      resetForm();
+      await loadData();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Purchase could not be saved.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="purchases-page">
+      <div className="purchases-heading">
+        <div>
+          <span className="purchases-eyebrow">INVENTORY MANAGEMENT</span>
+          <h1>Purchases</h1>
+          <p>Manage supplier invoices and incoming medicine stock.</p>
+        </div>
+
+        <button
+          className="purchase-primary-btn"
+          onClick={() => {
+            resetForm();
+            setShowForm(true);
+          }}
+        >
+          <Plus size={18} />
+          New Purchase
+        </button>
+      </div>
+
+      {notice && (
+        <div className="inventory-alert success">
+          {notice}
+          <button type="button" onClick={() => setNotice("")}>
+            <X size={15} />
+          </button>
+        </div>
+      )}
+
+      <div className="purchase-stats">
+        <article>
+          <span><ShoppingBag size={19} /> Total Purchases</span>
+          <strong>{purchases.length}</strong>
+          <small>Recorded invoices</small>
+        </article>
+
+        <article>
+          <span><IndianRupee size={19} /> Purchase Value</span>
+          <strong>{formatMoney(totalPurchaseValue)}</strong>
+          <small>Total invoice value</small>
+        </article>
+
+        <article>
+          <span><Receipt size={19} /> Outstanding Due</span>
+          <strong>{formatMoney(totalDue)}</strong>
+          <small>Pending supplier payments</small>
+        </article>
+      </div>
+
+      <div className="purchase-list-card">
+        <div className="purchase-list-heading">
+          <div>
+            <h2>Purchase History</h2>
+            <p>All purchase invoices for this store.</p>
+          </div>
+
+          <div className="purchase-search">
+            <Search size={17} />
+            <input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search invoice or supplier..."
+            />
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="purchase-empty">Loading purchases...</div>
+        ) : filteredPurchases.length === 0 ? (
+          <div className="purchase-empty">
+            <ShoppingBag size={32} />
+            <strong>No purchases found</strong>
+            <span>Create your first supplier purchase invoice.</span>
+          </div>
+        ) : (
+          <div className="purchase-table-wrap">
+            <table className="purchase-table">
+              <thead>
+                <tr>
+                  <th>Invoice</th>
+                  <th>Supplier</th>
+                  <th>Date</th>
+                  <th>Items</th>
+                  <th>Total</th>
+                  <th>Due</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {filteredPurchases.map((purchase) => (
+                  <tr key={purchase.id}>
+                    <td><strong>{purchase.invoiceNumber}</strong></td>
+                    <td>{purchase.supplierName}</td>
+                    <td>{formatDate(purchase.purchaseDate)}</td>
+                    <td>{purchase.items.length}</td>
+                    <td>{formatMoney(purchase.totalPaise)}</td>
+                    <td>
+                      <span
+                        className={
+                          purchase.duePaise > 0
+                            ? "purchase-due"
+                            : "purchase-paid"
+                        }
+                      >
+                        {formatMoney(purchase.duePaise)}
+                      </span>
+                    </td>
+                    <td>
+                      <button
+                        className="purchase-icon-btn"
+                        title="View purchase"
+                        onClick={() => setSelectedPurchase(purchase)}
+                      >
+                        <Eye size={17} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {showForm && (
+        <div className="purchase-modal-backdrop">
+          <div className="purchase-modal purchase-form-modal">
+            <div className="purchase-modal-heading">
+              <div>
+                <h2>New Purchase Invoice</h2>
+                <p>Enter supplier invoice and batch details.</p>
+              </div>
+              <button
+                className="purchase-icon-btn"
+                onClick={() => setShowForm(false)}
+                type="button"
+              >
+                <X size={19} />
+              </button>
+            </div>
+
+            <form onSubmit={submitPurchase}>
+              <div className="purchase-form-grid">
+                <label>
+                  Supplier *
+                  <select
+                    required
+                    value={supplierId}
+                    onChange={(event) => setSupplierId(event.target.value)}
+                  >
+                    <option value="">Select active supplier</option>
+                    {activeSuppliers.map((supplier) => (
+                      <option key={supplier.id} value={supplier.id}>
+                        {supplier.name}
+                        {supplier.companyName
+                          ? ` — ${supplier.companyName}`
+                          : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label>
+                  Invoice Number *
+                  <input
+                    required
+                    value={invoiceNumber}
+                    onChange={(event) =>
+                      setInvoiceNumber(event.target.value)
+                    }
+                    placeholder="e.g. INV-1001"
+                  />
+                </label>
+
+                <label>
+                  Purchase Date *
+                  <input
+                    required
+                    type="date"
+                    value={purchaseDate}
+                    onChange={(event) =>
+                      setPurchaseDate(event.target.value)
+                    }
+                  />
+                </label>
+
+                <label>
+                  Paid Amount (₹)
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={paidAmount}
+                    onChange={(event) =>
+                      setPaidAmount(event.target.value)
+                    }
+                  />
+                </label>
+              </div>
+
+              {activeSuppliers.length === 0 && (
+                <p className="purchase-error">
+                  No active suppliers found. Add or activate a supplier in
+                  the Suppliers section before creating a purchase.
+                </p>
+              )}
+
+              <div className="purchase-items-heading">
+                <h3>Medicine Items</h3>
+                <button
+                  type="button"
+                  className="purchase-secondary-btn"
+                  onClick={addItem}
+                >
+                  <Plus size={16} /> Add Item
+                </button>
+              </div>
+
+              {draftItems.map((item, index) => (
+                <div className="purchase-draft-item" key={index}>
+                  <div className="purchase-draft-title">
+                    <strong>Item {index + 1}</strong>
+                    {draftItems.length > 1 && (
+                      <button
+                        type="button"
+                        className="purchase-remove-btn"
+                        onClick={() => removeItem(index)}
+                      >
+                        <X size={15} /> Remove
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="purchase-form-grid">
+                    <label className="purchase-wide-field">
+                      Medicine *
+                      <select
+                        required
+                        value={item.medicineId}
+                        onChange={(event) =>
+                          updateItem(index, "medicineId", event.target.value)
+                        }
+                      >
+                        <option value="">Select medicine</option>
+                        {medicines.map((medicine) => (
+                          <option key={medicine.id} value={medicine.id}>
+                            {medicine.name}
+                            {medicine.strength ? ` - ${medicine.strength}` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label>
+                      Batch Number *
+                      <input
+                        required
+                        value={item.batchNumber}
+                        onChange={(event) =>
+                          updateItem(index, "batchNumber", event.target.value)
+                        }
+                        placeholder="Batch number"
+                      />
+                    </label>
+
+                    <label>
+                      Expiry Month *
+                      <select
+                        required
+                        value={item.expiryMonth}
+                        onChange={(event) =>
+                          updateItem(index, "expiryMonth", event.target.value)
+                        }
+                      >
+                        <option value="">Month</option>
+                        {Array.from({ length: 12 }, (_, i) => (
+                          <option key={i + 1} value={i + 1}>
+                            {new Date(2000, i).toLocaleString("en-IN", {
+                              month: "long",
+                            })}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label>
+                      Expiry Year *
+                      <input
+                        required
+                        type="number"
+                        min={new Date().getFullYear()}
+                        value={item.expiryYear}
+                        onChange={(event) =>
+                          updateItem(index, "expiryYear", event.target.value)
+                        }
+                        placeholder="2027"
+                      />
+                    </label>
+
+                    <label>
+                      Quantity *
+                      <input
+                        required
+                        type="number"
+                        min="1"
+                        step="1"
+                        value={item.quantity}
+                        onChange={(event) =>
+                          updateItem(index, "quantity", event.target.value)
+                        }
+                      />
+                    </label>
+
+                    <label>
+                      Purchase Price (₹) *
+                      <input
+                        required
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={item.purchasePrice}
+                        onChange={(event) =>
+                          updateItem(index, "purchasePrice", event.target.value)
+                        }
+                      />
+                    </label>
+
+                    <label>
+                      MRP (₹) *
+                      <input
+                        required
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={item.mrp}
+                        onChange={(event) =>
+                          updateItem(index, "mrp", event.target.value)
+                        }
+                      />
+                    </label>
+
+                    <label>
+                      Discount (₹)
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={item.discount}
+                        onChange={(event) =>
+                          updateItem(index, "discount", event.target.value)
+                        }
+                      />
+                    </label>
+
+                    <label>
+                      Tax (₹)
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={item.tax}
+                        onChange={(event) =>
+                          updateItem(index, "tax", event.target.value)
+                        }
+                      />
+                    </label>
+                  </div>
+                </div>
+              ))}
+
+              <label className="purchase-notes-field">
+                Notes
+                <textarea
+                  rows={2}
+                  value={notes}
+                  onChange={(event) => setNotes(event.target.value)}
+                  placeholder="Optional purchase notes"
+                />
+              </label>
+
+              {error && <p className="purchase-error">{error}</p>}
+
+              <div className="purchase-form-actions">
+                <button
+                  type="button"
+                  className="purchase-secondary-btn"
+                  onClick={() => setShowForm(false)}
+                  disabled={saving}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="purchase-primary-btn"
+                  disabled={saving || activeSuppliers.length === 0}
+                >
+                  {saving ? "Saving..." : "Save Purchase"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {selectedPurchase && (
+        <div className="purchase-modal-backdrop">
+          <div className="purchase-modal">
+            <div className="purchase-modal-heading">
+              <div>
+                <h2>Purchase Details</h2>
+                <p>Invoice: {selectedPurchase.invoiceNumber}</p>
+              </div>
+              <button
+                className="purchase-icon-btn"
+                onClick={() => setSelectedPurchase(null)}
+              >
+                <X size={19} />
+              </button>
+            </div>
+
+            <div className="purchase-detail-meta">
+              <p><strong>Supplier:</strong> {selectedPurchase.supplierName}</p>
+              <p><strong>Date:</strong> {formatDate(selectedPurchase.purchaseDate)}</p>
+              <p><strong>Status:</strong> {selectedPurchase.status}</p>
+            </div>
+
+            <div className="purchase-detail-items">
+              {selectedPurchase.items.map((item) => (
+                <article key={item.id}>
+                  <div>
+                    <strong>{item.medicineName}</strong>
+                    <small>
+                      Batch {item.batchNumber} · Expiry {item.expiryMonth}/{item.expiryYear}
+                    </small>
+                    <small>
+                      {item.quantity} × {formatMoney(item.purchasePricePaise)}
+                    </small>
+                  </div>
+                  <strong>{formatMoney(item.lineTotalPaise)}</strong>
+                </article>
+              ))}
+            </div>
+
+            <div className="purchase-detail-total">
+              <p>Subtotal <strong>{formatMoney(selectedPurchase.subtotalPaise)}</strong></p>
+              <p>Discount <strong>{formatMoney(selectedPurchase.discountPaise)}</strong></p>
+              <p>Tax <strong>{formatMoney(selectedPurchase.taxPaise)}</strong></p>
+              <p>Total <strong>{formatMoney(selectedPurchase.totalPaise)}</strong></p>
+              <p>Paid <strong>{formatMoney(selectedPurchase.paidPaise)}</strong></p>
+              <p>Due <strong>{formatMoney(selectedPurchase.duePaise)}</strong></p>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

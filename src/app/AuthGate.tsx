@@ -1,0 +1,429 @@
+
+import {
+  useEffect,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+
+import {
+  createUserWithEmailAndPassword,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  type User,
+} from "firebase/auth";
+
+import { auth, firebaseConfigured } from "../database/cloud/firebase";
+import "./AuthGate.css";
+import AccessGate from "./AccessGate";
+
+type Mode = "login" | "signup" | "reset";
+type Theme = "light" | "dark" | "system";
+
+export default function AuthGate({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<User | null>(null);
+  const [checking, setChecking] = useState(true);
+  const [mode, setMode] = useState<Mode>("login");
+  const [theme, setTheme] = useState<Theme>(() => {
+    return (localStorage.getItem("sms-auth-theme") as Theme) || "system";
+  });
+
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    if (!auth) {
+      setChecking(false);
+      return;
+    }
+
+    return onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      setChecking(false);
+    });
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem("sms-auth-theme", theme);
+
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+
+    const applyTheme = () => {
+      const actualTheme =
+        theme === "system"
+          ? media.matches ? "dark" : "light"
+          : theme;
+
+      document.documentElement.dataset.authTheme = actualTheme;
+    };
+
+    applyTheme();
+    media.addEventListener("change", applyTheme);
+
+    return () => media.removeEventListener("change", applyTheme);
+  }, [theme]);
+
+  function notify(text: string, isError = false) {
+    setMessage(text);
+    setError(isError);
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!auth || busy) return;
+
+    setBusy(true);
+    setMessage("");
+
+    try {
+      if (mode === "signup") {
+        if (name.trim().length < 2) {
+          throw new Error("Please enter your full name.");
+        }
+
+        const credential = await createUserWithEmailAndPassword(
+          auth,
+          email.trim(),
+          password
+        );
+
+        await updateProfile(credential.user, {
+          displayName: name.trim(),
+        });
+
+        notify("Your account has been created successfully.");
+      } else if (mode === "login") {
+        await signInWithEmailAndPassword(auth, email.trim(), password);
+      } else {
+        await sendPasswordResetEmail(auth, email.trim());
+        notify("Password reset link sent. Please check your inbox.");
+      }
+    } catch (err) {
+      const code = (err as { code?: string }).code;
+
+      const messages: Record<string, string> = {
+        "auth/email-already-in-use": "This email is already registered.",
+        "auth/invalid-email": "Please enter a valid email address.",
+        "auth/invalid-credential": "Incorrect email or password.",
+        "auth/weak-password": "Password must contain at least 6 characters.",
+        "auth/user-not-found": "No account found with this email.",
+        "auth/too-many-requests": "Too many attempts. Please try later.",
+        "auth/network-request-failed": "Network error. Check your internet.",
+      };
+
+      notify(
+        (code && messages[code]) ||
+        (err instanceof Error ? err.message : "Authentication failed."),
+        true
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleGoogleLogin() {
+    if (!auth || busy) return;
+
+    setBusy(true);
+    setMessage("");
+
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: "select_account" });
+      await signInWithPopup(auth, provider);
+    } catch (err) {
+      const code = (err as { code?: string }).code;
+
+      const messages: Record<string, string> = {
+        "auth/popup-closed-by-user": "Google sign-in was cancelled.",
+        "auth/popup-blocked": "Popup blocked. Allow popups and try again.",
+        "auth/unauthorized-domain": "This domain is not authorized in Firebase.",
+        "auth/account-exists-with-different-credential":
+          "This email uses another sign-in method.",
+        "auth/network-request-failed": "Network error. Check your internet.",
+      };
+
+      notify(
+        (code && messages[code]) ||
+        (err instanceof Error ? err.message : "Google login failed."),
+        true
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (checking) {
+    return (
+      <div className="auth-loading">
+        <div className="auth-spinner" />
+        <span>Securing your workspace...</span>
+      </div>
+    );
+  }
+
+  if (!firebaseConfigured || !auth) {
+    return (
+      <div className="auth-loading">
+        Firebase configuration is missing. Check your .env.local file.
+      </div>
+    );
+  }
+
+  if (user) {
+  return (
+    <AccessGate user={user}>
+      <div className="authenticated-app">
+        {children}
+        <button
+          type="button"
+          className="auth-logout"
+          onClick={() => auth && signOut(auth)}
+        >
+          Sign out · {user.displayName || user.email}
+        </button>
+      </div>
+    </AccessGate>
+  );
+}
+
+  return (
+    <main className="auth-page">
+      <div className="auth-glow auth-glow-one" />
+      <div className="auth-glow auth-glow-two" />
+
+      <section className="auth-layout">
+        <aside className="auth-visual">
+          <div className="auth-brand">
+            <div className="auth-brand-icon">✚</div>
+            <div>
+              <strong>Smart Medical</strong>
+              <span>STORE MANAGEMENT</span>
+            </div>
+          </div>
+
+          <div className="auth-visual-content">
+            <div className="auth-eyebrow">
+              <span className="auth-live-dot" />
+              SMARTER PHARMACY MANAGEMENT
+            </div>
+
+            <h1>
+              Your pharmacy.
+              <br />
+              <span>One smart</span>
+              <br />
+              workspace.
+            </h1>
+
+            <p>
+              Manage your pharmacy operations with a connected,
+              organized and intelligent workspace.
+            </p>
+
+            <div className="auth-feature-list">
+              <div><span>✓</span> Inventory and batch management</div>
+              <div><span>✓</span> Smart billing and sales workflow</div>
+              <div><span>✓</span> Secure store access and permissions</div>
+            </div>
+          </div>
+
+          <div className="auth-visual-footer">
+            <span>SMART MEDICAL STORE</span>
+            <span>BUILT FOR PHARMACIES</span>
+          </div>
+        </aside>
+
+        <section className="auth-panel">
+          <div className="auth-panel-top">
+            <span className="auth-mobile-brand">✚ Smart Medical Store</span>
+
+            <div className="auth-theme-picker" aria-label="Theme selection">
+              {(["light", "dark", "system"] as Theme[]).map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  className={theme === item ? "selected" : ""}
+                  onClick={() => setTheme(item)}
+                  aria-pressed={theme === item}
+                  title={`${item} theme`}
+                >
+                  {item === "light" ? "☀" : item === "dark" ? "☾" : "◐"}
+                  <span>{item}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="auth-form-wrap">
+            <div className="auth-form-heading">
+              <div className="auth-small-label">
+                {mode === "login" ? "WELCOME BACK" :
+                 mode === "signup" ? "GET STARTED" : "ACCOUNT RECOVERY"}
+              </div>
+
+              <h2>
+                {mode === "login" ? "Sign in to your account" :
+                 mode === "signup" ? "Create your account" :
+                 "Reset your password"}
+              </h2>
+
+              <p>
+                {mode === "login"
+                  ? "Enter your details to access your workspace."
+                  : mode === "signup"
+                    ? "Create an account to get started."
+                    : "We'll send a password reset link to your email."}
+              </p>
+            </div>
+
+            {mode !== "reset" && (
+              <>
+                <button
+                  type="button"
+                  className="auth-google"
+                  onClick={handleGoogleLogin}
+                  disabled={busy}
+                >
+                  <svg viewBox="0 0 48 48" aria-hidden="true">
+                    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5Z"/>
+                    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.73 7.18l7.64 5.93c4.46-4.12 7.13-10.2 7.13-17.58Z"/>
+                    <path fill="#FBBC05" d="M10.53 28.59A14.4 14.4 0 0 1 9.75 24c0-1.59.27-3.13.76-4.59l-7.98-6.19A23.9 23.9 0 0 0 0 24c0 3.88.93 7.55 2.56 10.78l7.97-6.19Z"/>
+                    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.87-5.87l-7.64-5.93c-2.12 1.42-4.83 2.27-8.23 2.27-6.26 0-11.57-4.22-13.46-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48Z"/>
+                  </svg>
+                  Continue with Google
+                </button>
+
+                <div className="auth-divider"><span>OR CONTINUE WITH EMAIL</span></div>
+              </>
+            )}
+
+            <form className="auth-form" onSubmit={handleSubmit}>
+              {mode === "signup" && (
+                <label>
+                  Full name
+                  <input
+                    type="text"
+                    placeholder="Enter your full name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    autoComplete="name"
+                    minLength={2}
+                    required
+                  />
+                </label>
+              )}
+
+              <label>
+                Email address
+                <input
+                  type="email"
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  autoComplete="email"
+                  required
+                />
+              </label>
+
+              {mode !== "reset" && (
+                <label>
+                  <span className="auth-password-label">
+                    Password
+                    {mode === "login" && (
+                      <button
+                        type="button"
+                        className="auth-text-button"
+                        onClick={() => setMode("reset")}
+                      >
+                        Forgot password?
+                      </button>
+                    )}
+                  </span>
+
+                  <div className="auth-password-wrap">
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      placeholder="Enter your password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      autoComplete={mode === "login" ? "current-password" : "new-password"}
+                      minLength={6}
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="auth-eye"
+                      onClick={() => setShowPassword(!showPassword)}
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                    >
+                      {showPassword ? "Hide" : "Show"}
+                    </button>
+                  </div>
+                </label>
+              )}
+
+              {message && (
+                <div className={`auth-message ${error ? "is-error" : "is-success"}`}>
+                  {message}
+                </div>
+              )}
+
+              <button type="submit" className="auth-submit" disabled={busy}>
+                {busy ? (
+                  <><span className="auth-button-spinner" /> Please wait...</>
+                ) : mode === "login" ? "Sign in to workspace →" :
+                  mode === "signup" ? "Create account →" :
+                  "Send reset link →"}
+              </button>
+            </form>
+
+            <div className="auth-switch">
+              {mode === "login" ? (
+                <>Don't have an account?{" "}
+                  <button onClick={() => { setMode("signup"); setMessage(""); }}>
+                    Create account
+                  </button>
+                </>
+              ) : (
+                <>Already have an account?{" "}
+                  <button onClick={() => { setMode("login"); setMessage(""); }}>
+                    Sign in
+                  </button>
+                </>
+              )}
+            </div>
+
+            {mode === "reset" && (
+              <button
+                className="auth-back"
+                onClick={() => { setMode("login"); setMessage(""); }}
+              >
+                ← Back to sign in
+              </button>
+            )}
+
+            <div className="auth-security">
+              <span>♧</span>
+              Your account is protected by Firebase Authentication.
+            </div>
+          </div>
+
+          <footer className="auth-panel-footer">
+            © 2026 Smart Medical Store <span>Secure workspace</span>
+          </footer>
+        </section>
+      </section>
+    </main>
+  );
+}

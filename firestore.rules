@@ -1,0 +1,544 @@
+﻿
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isPlatformAdmin() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/platformAdmins/$(request.auth.uid))
+        && get(/databases/$(database)/documents/platformAdmins/$(request.auth.uid)).data.status == "active";
+    }
+
+    function isStaffRole(roleValue) {
+      return roleValue in [
+        "manager",
+        "pharmacist",
+        "cashier",
+        "accountant",
+        "staff"
+      ];
+    }
+
+    function isMember(tenantId) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid))
+        && get(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)).data.status == "active"
+        && exists(/databases/$(database)/documents/tenants/$(tenantId))
+        && get(/databases/$(database)/documents/tenants/$(tenantId)).data.status == "active";
+    }
+
+    function role(tenantId) {
+      return get(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)).data.role;
+    }
+
+    function hasRole(tenantId, allowed) {
+      return isMember(tenantId) && role(tenantId) in allowed;
+    }
+
+    function invitationPath(tenantId, invitationId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/staffInvitations/$(invitationId);
+    }
+
+    function memberPath(tenantId, userId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/members/$(userId);
+    }
+
+    function userPath(userId) {
+      return /databases/$(database)/documents/users/$(userId);
+    }
+
+    // USER PROFILES
+    match /users/{userId} {
+
+      allow read: if signedIn()
+  && (
+    request.auth.uid == userId
+    || isPlatformAdmin()
+    || (
+      resource.data.tenantId is string
+      && hasRole(resource.data.tenantId, ["owner"])
+    )
+  );
+
+      // Store owner registration OR employee invitation acceptance
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && (
+
+          (
+            request.resource.data.keys().hasAll([
+              "uid", "name", "email", "phone", "status",
+              "applicationId", "createdAt", "updatedAt"
+            ])
+            && request.resource.data.keys().hasOnly([
+              "uid", "name", "email", "phone", "status",
+              "applicationId", "createdAt", "updatedAt"
+            ])
+            && request.resource.data.uid == userId
+            && request.resource.data.email == request.auth.token.email
+            && request.resource.data.status == "pending"
+            && request.resource.data.applicationId == userId
+            && getAfter(
+              /databases/$(database)/documents/storeApplications/$(userId)
+            ).data.userId == userId
+            && getAfter(
+              /databases/$(database)/documents/storeApplications/$(userId)
+            ).data.status == "pending"
+          )
+
+          ||
+
+          (
+            request.resource.data.keys().hasAll([
+              "uid", "name", "email", "tenantId",
+              "role", "status", "createdAt", "updatedAt"
+            ])
+            && request.resource.data.keys().hasOnly([
+              "uid", "name", "email", "tenantId",
+              "role", "status", "createdAt", "updatedAt"
+            ])
+            && request.resource.data.uid == userId
+            && request.resource.data.email == request.auth.token.email
+            && request.resource.data.status == "active"
+            && request.resource.data.tenantId is string
+            && isStaffRole(request.resource.data.role)
+
+            && getAfter(
+              memberPath(request.resource.data.tenantId, userId)
+            ).data.userId == userId
+
+            && getAfter(
+              memberPath(request.resource.data.tenantId, userId)
+            ).data.role == request.resource.data.role
+
+            && getAfter(
+              memberPath(request.resource.data.tenantId, userId)
+            ).data.status == "active"
+
+            && getAfter(
+              invitationPath(
+                request.resource.data.tenantId,
+                getAfter(
+                  memberPath(request.resource.data.tenantId, userId)
+                ).data.invitationId
+              )
+            ).data.status == "accepted"
+
+            && getAfter(
+              invitationPath(
+                request.resource.data.tenantId,
+                getAfter(
+                  memberPath(request.resource.data.tenantId, userId)
+                ).data.invitationId
+              )
+            ).data.acceptedBy == userId
+          )
+        );
+
+      allow update: if isPlatformAdmin()
+        && resource.data.status == "pending"
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "tenantId", "role", "status", "updatedAt"
+        ])
+        && (
+          (
+            request.resource.data.status == "active"
+            && request.resource.data.role == "owner"
+            && request.resource.data.tenantId is string
+          )
+          ||
+          request.resource.data.status == "rejected"
+        );
+
+      allow delete: if false;
+    }
+
+    // PLATFORM ADMINS
+    match /platformAdmins/{userId} {
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow create, update, delete: if false;
+    }
+
+    // STORE APPLICATIONS
+    match /storeApplications/{userId} {
+
+      allow read: if signedIn()
+        && (request.auth.uid == userId || isPlatformAdmin());
+
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasAll([
+          "storeName", "ownerName", "ownerEmail", "phone",
+          "address", "city", "state", "postalCode",
+          "userId", "status", "createdAt", "updatedAt", "submittedAt"
+        ])
+        && request.resource.data.keys().hasOnly([
+          "storeName", "ownerName", "ownerEmail", "phone",
+          "address", "city", "state", "postalCode",
+          "userId", "status", "createdAt", "updatedAt", "submittedAt"
+        ])
+        && request.resource.data.userId == userId
+        && request.resource.data.ownerEmail == request.auth.token.email
+        && request.resource.data.status == "pending"
+        && request.resource.data.submittedAt is timestamp
+        && getAfter(userPath(userId)).data.applicationId == userId
+        && getAfter(userPath(userId)).data.status == "pending";
+
+      allow update: if isPlatformAdmin()
+        && resource.data.status == "pending"
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "status", "tenantId", "updatedAt"
+        ])
+        && (
+          (
+            request.resource.data.status == "approved"
+            && request.resource.data.tenantId is string
+            && getAfter(
+              /databases/$(database)/documents/tenants/$(request.resource.data.tenantId)
+            ).data.ownerId == userId
+            && getAfter(
+              memberPath(request.resource.data.tenantId, userId)
+            ).data.role == "owner"
+            && getAfter(userPath(userId)).data.status == "active"
+            && getAfter(userPath(userId)).data.tenantId == request.resource.data.tenantId
+          )
+          ||
+          (
+            request.resource.data.status == "rejected"
+            && getAfter(userPath(userId)).data.status == "rejected"
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // TENANTS
+    match /tenants/{tenantId} {
+
+      allow read: if isMember(tenantId) || isPlatformAdmin();
+
+      allow create: if isPlatformAdmin()
+        && request.resource.data.keys().hasAll([
+          "name", "status", "ownerId", "createdAt"
+        ])
+        && request.resource.data.keys().hasOnly([
+          "name", "status", "ownerId", "createdAt"
+        ])
+        && request.resource.data.status == "active"
+        && request.resource.data.ownerId is string
+        && get(
+          /databases/$(database)/documents/storeApplications/$(request.resource.data.ownerId)
+        ).data.status == "pending"
+        && getAfter(
+          memberPath(tenantId, request.resource.data.ownerId)
+        ).data.role == "owner";
+
+      allow update: if isPlatformAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(["status", "updatedAt"])
+        && request.resource.data.status in ["active", "suspended"]
+        && request.resource.data.updatedAt is int;
+
+      allow delete: if false;
+
+
+
+      // STORE SETTINGS
+      match /settings/{documentId} {
+
+        // Active store members can read settings.
+        allow read: if documentId == "general"
+          && isMember(tenantId);
+
+        // Only store owner can create settings.
+        allow create: if documentId == "general"
+          && hasRole(tenantId, ["owner"])
+          && request.resource.data.keys().hasAll([
+            "storeName",
+            "ownerName",
+            "phone",
+            "email",
+            "address",
+            "city",
+            "state",
+            "postalCode",
+            "theme",
+            "updatedAt",
+            "updatedBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "storeName",
+            "ownerName",
+            "phone",
+            "email",
+            "address",
+            "city",
+            "state",
+            "postalCode",
+            "theme",
+            "updatedAt",
+            "updatedBy"
+          ])
+          && request.resource.data.storeName is string
+          && request.resource.data.theme in ["light", "dark", "system"]
+          && request.resource.data.updatedAt is timestamp
+          && request.resource.data.updatedBy == request.auth.uid;
+
+        // Only store owner can update settings.
+        allow update: if documentId == "general"
+          && hasRole(tenantId, ["owner"])
+          && request.resource.data.diff(resource.data)
+            .affectedKeys()
+            .hasOnly([
+              "storeName",
+              "ownerName",
+              "phone",
+              "email",
+              "address",
+              "city",
+              "state",
+              "postalCode",
+              "theme",
+              "updatedAt",
+              "updatedBy"
+            ])
+          && request.resource.data.storeName is string
+          && request.resource.data.theme in ["light", "dark", "system"]
+          && request.resource.data.updatedAt is timestamp
+          && request.resource.data.updatedBy == request.auth.uid;
+
+        allow delete: if false;
+      }
+
+
+
+      // TENANT MEMBERS
+      match /members/{userId} {
+
+        allow read: if signedIn()
+  && (
+    request.auth.uid == userId
+    || (
+      isMember(tenantId)
+      && hasRole(tenantId, ["owner"])
+    )
+  );
+
+        // Owner creation OR invited employee acceptance
+        allow create: if signedIn()
+          && (
+
+            (
+              isPlatformAdmin()
+              && request.resource.data.keys().hasAll([
+                "userId", "role", "status", "createdAt"
+              ])
+              && request.resource.data.keys().hasOnly([
+                "userId", "role", "status", "createdAt"
+              ])
+              && request.resource.data.userId == userId
+              && request.resource.data.role == "owner"
+              && request.resource.data.status == "active"
+              && getAfter(
+                /databases/$(database)/documents/tenants/$(tenantId)
+              ).data.ownerId == userId
+            )
+
+            ||
+
+            (
+              request.auth.uid == userId
+              && request.resource.data.keys().hasAll([
+                "userId", "role", "status", "createdAt", "invitationId"
+              ])
+              && request.resource.data.keys().hasOnly([
+                "userId", "role", "status", "createdAt", "invitationId"
+              ])
+              && request.resource.data.userId == userId
+              && isStaffRole(request.resource.data.role)
+              && request.resource.data.status == "active"
+              && request.resource.data.invitationId is string
+
+              && getAfter(
+                invitationPath(tenantId, request.resource.data.invitationId)
+              ).data.status == "accepted"
+
+              && getAfter(
+                invitationPath(tenantId, request.resource.data.invitationId)
+              ).data.acceptedBy == userId
+
+              && getAfter(
+                invitationPath(tenantId, request.resource.data.invitationId)
+              ).data.email == request.auth.token.email
+
+              && getAfter(
+                invitationPath(tenantId, request.resource.data.invitationId)
+              ).data.role == request.resource.data.role
+            )
+          );
+
+        // Owner can manage non-owner staff roles and status
+        allow update: if hasRole(tenantId, ["owner"])
+          && resource.data.role != "owner"
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(["role", "status"])
+          && isStaffRole(request.resource.data.role)
+          && request.resource.data.status in ["active", "suspended"];
+
+        allow delete: if false;
+      }
+
+      // STAFF INVITATIONS
+      match /staffInvitations/{invitationId} {
+
+        allow read: if signedIn()
+          && (
+            hasRole(tenantId, ["owner"])
+            || (
+              resource.data.email == request.auth.token.email
+              && resource.data.status == "pending"
+            )
+          );
+
+        // Only active owner can create staff invitations
+        allow create: if hasRole(tenantId, ["owner"])
+          && request.resource.data.keys().hasAll([
+            "tenantId", "email", "role",
+            "status", "createdBy", "createdAt"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "tenantId", "email", "role",
+            "status", "createdBy", "createdAt"
+          ])
+          && request.resource.data.tenantId == tenantId
+          && request.resource.data.email is string
+          && request.resource.data.role is string
+          && isStaffRole(request.resource.data.role)
+          && request.resource.data.status == "pending"
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.createdAt is int;
+
+        // Owner cancellation OR invited employee acceptance
+        allow update: if (
+
+          (
+            hasRole(tenantId, ["owner"])
+            && resource.data.status == "pending"
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(["status"])
+            && request.resource.data.status == "cancelled"
+          )
+
+          ||
+
+          (
+            signedIn()
+            && resource.data.status == "pending"
+            && resource.data.email == request.auth.token.email
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(["status", "acceptedBy", "acceptedAt"])
+            && request.resource.data.status == "accepted"
+            && request.resource.data.acceptedBy == request.auth.uid
+            && request.resource.data.acceptedAt is int
+
+            && getAfter(
+              userPath(request.auth.uid)
+            ).data.tenantId == tenantId
+
+            && getAfter(
+              userPath(request.auth.uid)
+            ).data.role == resource.data.role
+
+            && getAfter(
+              memberPath(tenantId, request.auth.uid)
+            ).data.invitationId == invitationId
+
+            && getAfter(
+              memberPath(tenantId, request.auth.uid)
+            ).data.status == "active"
+          )
+        );
+
+        allow delete: if false;
+      }
+
+      // MEDICINES
+      match /medicines/{documentId} {
+        allow read: if isMember(tenantId);
+        allow create, update: if hasRole(tenantId, ["owner", "manager", "pharmacist"]);
+        allow delete: if hasRole(tenantId, ["owner", "manager"]);
+      }
+
+      // BATCHES
+      match /batches/{documentId} {
+        allow read: if isMember(tenantId);
+        allow create, update: if hasRole(tenantId, ["owner", "manager", "pharmacist"]);
+        allow delete: if hasRole(tenantId, ["owner", "manager"]);
+      }
+
+      // STOCK MOVEMENTS
+      match /stockMovements/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"]);
+        allow update, delete: if false;
+      }
+
+      // SALES
+      match /sales/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "cashier", "accountant"]);
+        allow create: if hasRole(tenantId, ["owner", "manager", "cashier"]);
+        allow update, delete: if false;
+      }
+
+      // PURCHASES
+      match /purchases/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"]);
+        allow update, delete: if false;
+      }
+
+      // CUSTOMERS
+      match /customers/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "cashier"]);
+        allow create, update: if hasRole(tenantId, ["owner", "manager", "cashier"]);
+        allow delete: if hasRole(tenantId, ["owner", "manager"]);
+      }
+
+      // SUPPLIERS
+      match /suppliers/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
+        allow create, update: if hasRole(tenantId, ["owner", "manager", "pharmacist"]);
+        allow delete: if hasRole(tenantId, ["owner", "manager"]);
+      }
+
+      // EXPENSES
+      match /expenses/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "accountant"]);
+        allow create: if hasRole(tenantId, ["owner", "manager", "accountant"]);
+        allow update, delete: if hasRole(tenantId, ["owner", "manager"]);
+      }
+
+      // AUDIT LOGS
+      match /auditLogs/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager"]);
+        allow create: if isMember(tenantId);
+        allow update, delete: if false;
+      }
+
+      // DENY UNKNOWN TENANT COLLECTIONS
+      match /{document=**} {
+        allow read, write: if false;
+      }
+    }
+
+    // DENY EVERYTHING ELSE
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,89 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isMember(tenantId) {
+  return signedIn()
+    && exists(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid))
+    && get(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)).data.status == "active"
+    && exists(/databases/$(database)/documents/tenants/$(tenantId))
+    && get(/databases/$(database)/documents/tenants/$(tenantId)).data.status == "active";
+}
+    function role(tenantId) {
+      return get(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)).data.role;
+    }
+    function hasRole(tenantId, allowed) {
+      return isMember(tenantId) && role(tenantId) in allowed;
+    }
+
+    match /users/{userId} {
+  allow read: if signedIn() && request.auth.uid == userId;
+  allow create, update, delete: if false;
+}
+
+    match /platformAdmins/{userId} {
+  allow read: if signedIn() && request.auth.uid == userId;
+  allow create, update, delete: if false;
+}
+
+    match /tenants/{tenantId} {
+      allow read: if isMember(tenantId);
+      allow create, update, delete: if false;
+
+      match /members/{userId} {
+        allow read: if isMember(tenantId)
+          && (request.auth.uid == userId || hasRole(tenantId, ["owner"]));
+        allow create, update, delete: if false;
+      }
+      match /medicines/{documentId} {
+        allow read: if isMember(tenantId);
+        allow create, update: if hasRole(tenantId, ["owner", "manager", "pharmacist"]);
+        allow delete: if hasRole(tenantId, ["owner", "manager"]);
+      }
+      match /batches/{documentId} {
+        allow read: if isMember(tenantId);
+        allow create, update: if hasRole(tenantId, ["owner", "manager", "pharmacist"]);
+        allow delete: if hasRole(tenantId, ["owner", "manager"]);
+      }
+      match /stockMovements/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"]);
+        allow update, delete: if false;
+      }
+      match /sales/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "cashier", "accountant"]);
+        allow create: if hasRole(tenantId, ["owner", "manager", "cashier"]);
+        allow update, delete: if false;
+      }
+      match /purchases/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"]);
+        allow update, delete: if false;
+      }
+      match /customers/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "cashier"]);
+        allow create, update: if hasRole(tenantId, ["owner", "manager", "cashier"]);
+        allow delete: if hasRole(tenantId, ["owner", "manager"]);
+      }
+      match /suppliers/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
+        allow create, update: if hasRole(tenantId, ["owner", "manager", "pharmacist"]);
+        allow delete: if hasRole(tenantId, ["owner", "manager"]);
+      }
+      match /expenses/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "accountant"]);
+        allow create: if hasRole(tenantId, ["owner", "manager", "accountant"]);
+        allow update, delete: if hasRole(tenantId, ["owner", "manager"]);
+      }
+      match /auditLogs/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager"]);
+        allow create: if isMember(tenantId);
+        allow update, delete: if false;
+      }
+      match /{document=**} {
+        allow read, write: if false;
+      }
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}

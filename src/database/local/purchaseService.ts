@@ -1,0 +1,449 @@
+
+import { assertTenantAccess } from "./serviceAccess";
+import Dexie from "dexie";
+
+import { localDb } from "./db";
+import type {
+  BatchRecord,
+  PurchaseItemRecord,
+  PurchaseRecord,
+  StockMovementRecord,
+  SupplierRecord,
+  SyncOperation,
+} from "../../types/domain";
+
+export interface CreatePurchaseItemInput {
+  medicineId: string;
+  batchNumber: string;
+  expiryMonth: number;
+  expiryYear: number;
+  quantity: number;
+  purchasePricePaise: number;
+  mrpPaise: number;
+  discountPaise?: number;
+  taxPaise?: number;
+}
+
+export interface CreatePurchaseInput {
+  tenantId: string;
+  supplierId: string;
+  invoiceNumber: string;
+  purchaseDate: number;
+  items: CreatePurchaseItemInput[];
+  paidPaise?: number;
+  notes?: string;
+  createdBy: string;
+}
+
+function createId(): string {
+  return crypto.randomUUID();
+}
+
+function validateText(value: string, field: string): void {
+  if (!value.trim()) {
+    throw new Error(`${field} is required.`);
+  }
+}
+
+function validatePurchase(input: CreatePurchaseInput): void {
+  validateText(input.tenantId, "Tenant");
+  validateText(input.supplierId, "Supplier");
+  validateText(input.invoiceNumber, "Invoice number");
+  validateText(input.createdBy, "User");
+
+  if (!Number.isFinite(input.purchaseDate) || input.purchaseDate <= 0) {
+    throw new Error("Invalid purchase date.");
+  }
+
+  if (!input.items.length) {
+    throw new Error("Add at least one medicine to the purchase.");
+  }
+
+  for (const item of input.items) {
+    validateText(item.medicineId, "Medicine");
+    validateText(item.batchNumber, "Batch number");
+
+    if (!Number.isInteger(item.quantity) || item.quantity <= 0) {
+      throw new Error("Quantity must be a positive whole number.");
+    }
+
+    if (
+      !Number.isInteger(item.expiryMonth) ||
+      item.expiryMonth < 1 ||
+      item.expiryMonth > 12 ||
+      !Number.isInteger(item.expiryYear) ||
+      item.expiryYear < 2000
+    ) {
+      throw new Error("Invalid batch expiry date.");
+    }
+
+    if (
+      !Number.isSafeInteger(item.purchasePricePaise) ||
+      item.purchasePricePaise < 0 ||
+      !Number.isSafeInteger(item.mrpPaise) ||
+      item.mrpPaise < 0
+    ) {
+      throw new Error("Invalid purchase price or MRP.");
+    }
+
+    const discount = item.discountPaise ?? 0;
+    const tax = item.taxPaise ?? 0;
+
+    if (
+      !Number.isSafeInteger(discount) ||
+      discount < 0 ||
+      !Number.isSafeInteger(tax) ||
+      tax < 0
+    ) {
+      throw new Error("Invalid discount or tax.");
+    }
+
+    if (discount > item.quantity * item.purchasePricePaise) {
+      throw new Error("Item discount cannot exceed its purchase value.");
+    }
+  }
+
+  const paid = input.paidPaise ?? 0;
+
+  if (!Number.isSafeInteger(paid) || paid < 0) {
+    throw new Error("Invalid paid amount.");
+  }
+}
+
+function createSyncOperation(
+  tenantId: string,
+  entity: string,
+  recordId: string,
+  payload: unknown,
+): SyncOperation {
+  return {
+    id: createId(),
+    tenantId,
+    entity,
+    recordId,
+    operation: "create",
+    payload,
+    createdAt: Date.now(),
+    attempts: 0,
+    status: "pending",
+  };
+}
+
+export async function getPurchases(
+  tenantId: string,
+): Promise<PurchaseRecord[]> {
+  assertTenantAccess(tenantId, "Purchases", "view");
+
+  if (!tenantId) return [];
+
+  return localDb.purchases
+    .where("tenantId")
+    .equals(tenantId)
+    .reverse()
+    .sortBy("purchaseDate");
+}
+
+export async function getPurchase(
+  tenantId: string,
+  purchaseId: string,
+): Promise<PurchaseRecord | undefined> {
+  assertTenantAccess(tenantId, "Purchases", "view");
+
+  if (!tenantId || !purchaseId) return undefined;
+
+  const purchase = await localDb.purchases.get(purchaseId);
+
+  if (!purchase || purchase.tenantId !== tenantId) {
+    return undefined;
+  }
+
+  return purchase;
+}
+
+export async function createPurchase(
+  input: CreatePurchaseInput,
+): Promise<PurchaseRecord> {
+  assertTenantAccess(input.tenantId, "Purchases", "manage");
+
+  validatePurchase(input);
+
+  const now = Date.now();
+  const purchaseId = createId();
+
+  return Dexie.waitFor(
+    localDb.transaction(
+      "rw",
+      [
+        localDb.medicines,
+        localDb.batches,
+        localDb.purchases,
+        localDb.purchaseItems,
+        localDb.stockMovements,
+        localDb.syncQueue,
+        localDb.suppliers,
+      ],
+      async () => {
+        const supplier: SupplierRecord | undefined =
+          await localDb.suppliers.get(input.supplierId);
+
+        if (
+          !supplier ||
+          supplier.tenantId !== input.tenantId
+        ) {
+          throw new Error("Selected supplier was not found in this store.");
+        }
+
+        if (supplier.status !== "active") {
+          throw new Error("This supplier is inactive. Select an active supplier.");
+        }
+
+        const existingInvoice = await localDb.purchases
+          .where("tenantId")
+          .equals(input.tenantId)
+          .filter(
+            (purchase) =>
+              purchase.invoiceNumber.trim().toLowerCase() ===
+              input.invoiceNumber.trim().toLowerCase(),
+          )
+          .first();
+
+        if (existingInvoice) {
+          throw new Error("This invoice number already exists.");
+        }
+
+        let subtotalPaise = 0;
+        let discountPaise = 0;
+        let taxPaise = 0;
+
+        const purchaseItems: PurchaseItemRecord[] = [];
+
+        for (const item of input.items) {
+          const medicine = await localDb.medicines.get(item.medicineId);
+
+          if (!medicine || medicine.tenantId !== input.tenantId) {
+            throw new Error("A selected medicine was not found.");
+          }
+
+          const itemDiscount = item.discountPaise ?? 0;
+          const itemTax = item.taxPaise ?? 0;
+          const gross = item.quantity * item.purchasePricePaise;
+          const lineTotal = gross - itemDiscount + itemTax;
+
+          if (
+            !Number.isSafeInteger(gross) ||
+            !Number.isSafeInteger(lineTotal) ||
+            lineTotal < 0
+          ) {
+            throw new Error("Invalid purchase item total.");
+          }
+
+          const existingBatch = await localDb.batches
+            .where("[tenantId+medicineId+expiryYear+expiryMonth]")
+            .equals([
+              input.tenantId,
+              item.medicineId,
+              item.expiryYear,
+              item.expiryMonth,
+            ])
+            .filter(
+              (batch) =>
+                batch.batchNumber.trim().toLowerCase() ===
+                item.batchNumber.trim().toLowerCase(),
+            )
+            .first();
+
+          let batch: BatchRecord;
+
+          if (existingBatch) {
+            batch = {
+              ...existingBatch,
+              quantity: existingBatch.quantity + item.quantity,
+              purchasePaise: item.purchasePricePaise,
+              mrpPaise: item.mrpPaise,
+              updatedAt: now,
+            };
+
+            await localDb.batches.put(batch);
+          } else {
+            batch = {
+              id: createId(),
+              tenantId: input.tenantId,
+              medicineId: item.medicineId,
+              batchNumber: item.batchNumber.trim(),
+              expiryMonth: item.expiryMonth,
+              expiryYear: item.expiryYear,
+              mrpPaise: item.mrpPaise,
+              purchasePaise: item.purchasePricePaise,
+              quantity: item.quantity,
+              createdAt: now,
+              updatedAt: now,
+            };
+
+            await localDb.batches.add(batch);
+          }
+
+          await localDb.syncQueue.add(
+            createSyncOperation(
+              input.tenantId,
+              "batch",
+              batch.id,
+              batch,
+            ),
+          );
+
+          const purchaseItem: PurchaseItemRecord = {
+            id: createId(),
+            tenantId: input.tenantId,
+            purchaseId,
+            medicineId: item.medicineId,
+            batchId: batch.id,
+            medicineName: medicine.name,
+            batchNumber: item.batchNumber.trim(),
+            expiryMonth: item.expiryMonth,
+            expiryYear: item.expiryYear,
+            quantity: item.quantity,
+            purchasePricePaise: item.purchasePricePaise,
+            mrpPaise: item.mrpPaise,
+            discountPaise: itemDiscount,
+            taxPaise: itemTax,
+            lineTotalPaise: lineTotal,
+            createdAt: now,
+          };
+
+          purchaseItems.push(purchaseItem);
+          await localDb.purchaseItems.add(purchaseItem);
+
+          const movement: StockMovementRecord = {
+            id: createId(),
+            tenantId: input.tenantId,
+            medicineId: item.medicineId,
+            batchId: batch.id,
+            type: "purchase",
+            quantityChange: item.quantity,
+            referenceId: purchaseId,
+            operationId: createId(),
+            note: `Purchase invoice ${input.invoiceNumber}`,
+            createdAt: now,
+            createdBy: input.createdBy,
+          };
+
+          await localDb.stockMovements.add(movement);
+
+          await localDb.syncQueue.add(
+            createSyncOperation(
+              input.tenantId,
+              "stockMovement",
+              movement.id,
+              movement,
+            ),
+          );
+
+          subtotalPaise += gross;
+          discountPaise += itemDiscount;
+          taxPaise += itemTax;
+        }
+
+        const totalPaise =
+          subtotalPaise - discountPaise + taxPaise;
+        const paidPaise = input.paidPaise ?? 0;
+
+        if (
+          !Number.isSafeInteger(totalPaise) ||
+          !Number.isSafeInteger(paidPaise) ||
+          paidPaise > totalPaise
+        ) {
+          throw new Error("Invalid purchase total or paid amount.");
+        }
+
+        const purchase: PurchaseRecord = {
+          id: purchaseId,
+          tenantId: input.tenantId,
+          invoiceNumber: input.invoiceNumber.trim(),
+          supplierId: supplier.id,
+          supplierName: supplier.name,
+          purchaseDate: input.purchaseDate,
+          items: purchaseItems,
+          subtotalPaise,
+          discountPaise,
+          taxPaise,
+          totalPaise,
+          paidPaise,
+          duePaise: totalPaise - paidPaise,
+          status: "completed",
+          notes: input.notes?.trim() || undefined,
+          createdAt: now,
+          updatedAt: now,
+          createdBy: input.createdBy,
+        };
+
+        await localDb.purchases.add(purchase);
+
+        await localDb.syncQueue.add(
+          createSyncOperation(
+            input.tenantId,
+            "purchase",
+            purchase.id,
+            purchase,
+          ),
+        );
+
+        return purchase;
+      },
+    ),
+  );
+}
+
+export async function getDailyPurchaseSummary(
+  tenantId: string,
+  days = 7,
+) {
+  assertTenantAccess(tenantId, "Purchases", "view");
+
+  if (!tenantId) return [];
+
+  const safeDays = Math.max(1, Math.min(31, Math.floor(days)));
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const startDate = new Date(today);
+  startDate.setDate(today.getDate() - safeDays + 1);
+
+  const purchases = await getPurchases(tenantId);
+
+  return Array.from({ length: safeDays }, (_, index) => {
+    const date = new Date(startDate);
+    date.setDate(startDate.getDate() + index);
+
+    const dayStart = date.getTime();
+
+    const nextDay = new Date(date);
+    nextDay.setDate(date.getDate() + 1);
+
+    const dayEnd = nextDay.getTime();
+
+    const dayPurchases = purchases.filter(
+      (purchase) =>
+        purchase.status === "completed" &&
+        purchase.purchaseDate >= dayStart &&
+        purchase.purchaseDate < dayEnd,
+    );
+
+    return {
+      date: date.toISOString().slice(0, 10),
+      label: date.toLocaleDateString("en-IN", {
+        day: "2-digit",
+        month: "short",
+      }),
+      purchaseCount: dayPurchases.length,
+      purchasePaise: dayPurchases.reduce(
+        (total, purchase) => total + purchase.totalPaise,
+        0,
+      ),
+      paidPaise: dayPurchases.reduce(
+        (total, purchase) => total + purchase.paidPaise,
+        0,
+      ),
+    };
+  });
+}
