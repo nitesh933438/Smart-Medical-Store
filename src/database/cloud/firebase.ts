@@ -1,6 +1,13 @@
 import { initializeApp, getApps } from "firebase/app";
-import { getAuth } from "firebase/auth";
-import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from "firebase/firestore";
+import { connectAuthEmulator, getAuth } from "firebase/auth";
+import {
+  connectFirestoreEmulator,
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
+} from "firebase/firestore";
 
 const config = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -9,9 +16,52 @@ const config = {
   appId: import.meta.env.VITE_FIREBASE_APP_ID,
 };
 
-export const firebaseConfigured = Boolean(config.apiKey && config.authDomain && config.projectId && config.appId);
+export const firebaseConfigured = Boolean(
+  config.apiKey && config.authDomain && config.projectId && config.appId,
+);
 const app = firebaseConfigured ? (getApps()[0] ?? initializeApp(config)) : null;
 export const auth = app ? getAuth(app) : null;
-export const firestore = app ? initializeFirestore(app, {
-  localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
-}) : null;
+
+function createFirestore(): Firestore | null {
+  if (!app) return null;
+
+  try {
+    return initializeFirestore(app, {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    });
+  } catch (error) {
+    console.warn(
+      "Persistent Firestore cache unavailable, falling back to default Firestore:",
+      error,
+    );
+    return getFirestore(app);
+  }
+}
+
+export const firestore = createFirestore();
+
+const globalForEmulator = globalThis as typeof globalThis & {
+  __smsFirebaseEmulatorsConnected?: boolean;
+};
+
+if (
+  import.meta.env.DEV &&
+  import.meta.env.VITE_USE_FIREBASE_EMULATORS === "true" &&
+  auth &&
+  firestore &&
+  !globalForEmulator.__smsFirebaseEmulatorsConnected
+) {
+  const host = import.meta.env.VITE_FIREBASE_EMULATOR_HOST || "127.0.0.1";
+  const authPort = Number(import.meta.env.VITE_FIREBASE_AUTH_EMULATOR_PORT || 9099);
+  const firestorePort = Number(
+    import.meta.env.VITE_FIREBASE_FIRESTORE_EMULATOR_PORT || 8080,
+  );
+
+  connectAuthEmulator(auth, `http://${host}:${authPort}`, {
+    disableWarnings: true,
+  });
+  connectFirestoreEmulator(firestore, host, firestorePort);
+  globalForEmulator.__smsFirebaseEmulatorsConnected = true;
+}

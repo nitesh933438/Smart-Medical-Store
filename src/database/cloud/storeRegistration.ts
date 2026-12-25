@@ -1,4 +1,4 @@
-﻿import {
+import {
   doc,
   serverTimestamp,
   writeBatch,
@@ -29,6 +29,11 @@ export async function registerStoreApplication(
   const ownerEmail = input.ownerEmail.trim().toLowerCase();
   if (!authenticatedEmail || ownerEmail !== authenticatedEmail) {
     throw new Error("Owner email must match your signed-in account.");
+  }
+  if (!currentUser.emailVerified) {
+    throw new Error(
+      "Please verify your email address before registering a store."
+    );
   }
   const fields = {
     storeName: input.storeName.trim(),

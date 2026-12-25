@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
+import { canDeleteStoreRecord, canManagePage } from "./permissions";
 import {
   addCustomer,
   deleteCustomer,
@@ -55,6 +56,8 @@ export default function CustomersPage() {
   const { access } = useStoreAccess();
   const tenantId = access?.tenantId;
   const userId = access?.userId;
+  const canManage = canManagePage(access.role, "Customers");
+  const canDelete = canDeleteStoreRecord(access.role);
 
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -272,10 +275,12 @@ export default function CustomersPage() {
           <p>Manage customer details and opening balances.</p>
         </div>
 
-        <button className="customer-primary-btn" onClick={openAddModal}>
-          <Plus size={18} />
-          Add Customer
-        </button>
+        {canManage && (
+          <button className="customer-primary-btn" onClick={openAddModal}>
+            <Plus size={18} />
+            Add Customer
+          </button>
+        )}
       </div>
 
       {notice && !modalOpen && (
@@ -363,7 +368,7 @@ export default function CustomersPage() {
                   <th>Location</th>
                   <th>Opening Balance</th>
                   <th>Status</th>
-                  <th>Actions</th>
+                  {canManage && <th>Actions</th>}
                 </tr>
               </thead>
 
@@ -397,7 +402,7 @@ export default function CustomersPage() {
                     <td>
                       <span className="customer-contact">
                         <MapPin size={14} />
-                        {[customer.city, customer.state].filter(Boolean).join(", ") || "â€”"}
+                        {[customer.city, customer.state].filter(Boolean).join(", ") || "—"}
                       </span>
                     </td>
 
@@ -411,29 +416,33 @@ export default function CustomersPage() {
                       </span>
                     </td>
 
-                    <td>
-                      <div className="customer-actions">
-                        <button
-                          title="Edit customer"
-                          onClick={() => openEditModal(customer)}
-                        >
-                          <Pencil size={16} />
-                        </button>
-                        <button
-                          title={customer.status === "active" ? "Deactivate" : "Activate"}
-                          onClick={() => void toggleStatus(customer)}
-                        >
-                          {customer.status === "active" ? <UserX size={16} /> : <UserCheck size={16} />}
-                        </button>
-                        <button
-                          className="danger"
-                          title="Delete customer"
-                          onClick={() => void handleDelete(customer)}
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      </div>
-                    </td>
+                    {canManage && (
+                      <td>
+                        <div className="customer-actions">
+                          <button
+                            title="Edit customer"
+                            onClick={() => openEditModal(customer)}
+                          >
+                            <Pencil size={16} />
+                          </button>
+                          <button
+                            title={customer.status === "active" ? "Deactivate" : "Activate"}
+                            onClick={() => void toggleStatus(customer)}
+                          >
+                            {customer.status === "active" ? <UserX size={16} /> : <UserCheck size={16} />}
+                          </button>
+                          {canDelete && (
+                            <button
+                              className="danger"
+                              title="Delete customer"
+                              onClick={() => void handleDelete(customer)}
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -550,7 +559,7 @@ export default function CustomersPage() {
                 </label>
 
                 <label>
-                  Opening Balance (â‚¹)
+                  Opening Balance (₹)
                   <span className="customer-input-icon"><IndianRupee size={15} /></span>
                   <input
                     type="number"

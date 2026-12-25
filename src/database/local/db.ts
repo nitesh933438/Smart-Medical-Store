@@ -17,7 +17,10 @@ import type {
   TenantRecord,
 } from "../../types/domain";
 
-class SmartMedicalDB extends Dexie {
+export const BATCHES_INDEXES_V12 =
+  "id, tenantId, medicineId, batchNumber, expiryYear, expiryMonth, quantity, [tenantId+medicineId], [tenantId+expiryYear+expiryMonth], [tenantId+medicineId+expiryYear+expiryMonth]";
+
+export class SmartMedicalDB extends Dexie {
   tenants!: Table<TenantRecord, string>;
   medicines!: Table<MedicineRecord, string>;
   batches!: Table<BatchRecord, string>;
@@ -32,8 +35,8 @@ class SmartMedicalDB extends Dexie {
   syncQueue!: Table<SyncOperation, string>;
   auditLogs!: Table<AuditLogRecord, string>;
 
-  constructor() {
-    super("SmartMedicalStoreDB");
+  constructor(databaseName = "SmartMedicalStoreDB") {
+    super(databaseName);
 
     this.version(1).stores({
       tenants: "id, name, status, createdAt",
@@ -214,6 +217,14 @@ this.version(10).stores({
     "id, tenantId, entity, entityId, action, performedBy, createdAt, [tenantId+createdAt], [tenantId+entity+createdAt]",
   syncQueue:
     "id, tenantId, entity, recordId, operation, status, createdAt",
+});
+
+// Version 11 is registered in returnsDatabase.ts (salesReturns, salesReturnItems,
+// purchaseReturns, purchaseReturnItems, paymentLedger) and inherited automatically
+// here because omitted stores are preserved across Dexie upgrades.
+// Version 12 adds the compound index required by purchaseService.createPurchase.
+this.version(12).stores({
+  batches: BATCHES_INDEXES_V12,
 });
 
 

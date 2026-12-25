@@ -1,6 +1,7 @@
 import "./returnsDatabase";
 
-import { assertTenantAccess } from "./serviceAccess";
+import { assertPermission, assertTenantAccess } from "./serviceAccess";
+import { canDeleteStoreRecord } from "../../app/permissions";
 import { localDb } from "./db";
 
 import type {
@@ -469,7 +470,11 @@ export async function deleteSupplier(
   tenantId: string,
   supplierId: string,
 ): Promise<void> {
-  assertTenantAccess(tenantId, "Suppliers", "manage");
+  const access = assertTenantAccess(tenantId, "Suppliers", "manage");
+  assertPermission(
+    canDeleteStoreRecord(access.role),
+    "Only the store owner or manager can delete suppliers.",
+  );
 
   if (!tenantId || !supplierId) {
     throw new Error("Supplier information is missing.");

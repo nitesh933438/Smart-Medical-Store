@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
+import { canDeleteStoreRecord, canManagePage } from "./permissions";
 
 import {
   addExpense,
@@ -29,6 +30,8 @@ import type {
   ExpenseRecord,
   PaymentMethod,
 } from "../types/domain";
+
+import { formatLocalDateKey } from "../utils/format";
 
 import "./ExpensesPage.css";
 
@@ -64,9 +67,7 @@ const formatDate = (timestamp: number) =>
   }).format(new Date(timestamp));
 
 function toDateInput(timestamp?: number) {
-  const date = timestamp ? new Date(timestamp) : new Date();
-  const offset = date.getTimezoneOffset() * 60_000;
-  return new Date(date.getTime() - offset).toISOString().slice(0, 10);
+  return formatLocalDateKey(timestamp ?? Date.now());
 }
 
 function categoryLabel(category: ExpenseCategory) {
@@ -79,9 +80,8 @@ export default function ExpensesPage() {
   const tenantId = access.tenantId;
   const userId = access.userId;
 
-  const canManage = ["owner", "manager", "accountant"].includes(
-    access.role ?? "",
-  );
+  const canManage = canManagePage(access.role, "Expenses");
+  const canDelete = canDeleteStoreRecord(access.role);
 
   const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -312,7 +312,7 @@ export default function ExpensesPage() {
   };
 
   const handleDelete = async (expense: ExpenseRecord) => {
-    if (!tenantId || !userId || !canManage) return;
+    if (!tenantId || !userId || !canDelete) return;
 
     const confirmed = window.confirm(
       `Delete expense "${expense.title}"? This action cannot be undone.`,
@@ -504,13 +504,15 @@ export default function ExpensesPage() {
                             <Pencil size={16} />
                           </button>
 
-                          <button
-                            type="button"
-                            aria-label="Delete expense"
-                            onClick={() => void handleDelete(expense)}
-                          >
-                            <Trash2 size={16} />
-                          </button>
+                          {canDelete && (
+                            <button
+                              type="button"
+                              aria-label="Delete expense"
+                              onClick={() => void handleDelete(expense)}
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     )}

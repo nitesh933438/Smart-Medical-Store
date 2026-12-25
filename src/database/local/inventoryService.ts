@@ -1,5 +1,11 @@
 import Dexie from "dexie";
 import { localDb } from "./db";
+import {
+  assertActorMatchesSession,
+  assertPermission,
+  assertTenantAccess,
+} from "./serviceAccess";
+import { canDeleteStoreRecord } from "../../app/permissions";
 import type {
   BatchRecord,
   StockMovementRecord,
@@ -22,10 +28,12 @@ function createId(): string {
   return crypto.randomUUID();
 }
 
-function validateActor(createdBy: string) {
-  if (!createdBy?.trim()) {
-    throw new Error("Authenticated user ID is required.");
+function validateId(value: string, label: string): string {
+  const clean = value.trim();
+  if (!clean) {
+    throw new Error(`${label} is required.`);
   }
+  return clean;
 }
 
 function validateBatch(input: {
@@ -56,9 +64,9 @@ function validateBatch(input: {
   }
 
   if (
-    !Number.isInteger(input.mrpPaise) ||
+    !Number.isSafeInteger(input.mrpPaise) ||
     input.mrpPaise < 0 ||
-    !Number.isInteger(input.purchasePaise) ||
+    !Number.isSafeInteger(input.purchasePaise) ||
     input.purchasePaise < 0
   ) {
     throw new Error("Prices must be valid non-negative amounts in paise.");
@@ -68,7 +76,7 @@ function validateBatch(input: {
     throw new Error("Purchase price cannot be greater than MRP.");
   }
 
-  if (!Number.isInteger(input.quantity) || input.quantity < 0) {
+  if (!Number.isSafeInteger(input.quantity) || input.quantity < 0) {
     throw new Error("Stock quantity must be a non-negative whole number.");
   }
 }
@@ -95,24 +103,29 @@ async function enqueueSync(
   await localDb.syncQueue.add(syncOperation);
 }
 
-async function recordStockMovement(
-  input: {
-    tenantId: string;
-    medicineId: string;
-    batchId: string;
-    quantityChange: number;
-    note: string;
-    createdBy: string;
-  },
-) {
-  if (input.quantityChange === 0) return null;
+/**
+ * Stock movements are strictly append-only (never updated or deleted).
+ * Callers must already have verified tenant access and batch ownership.
+ */
+async function recordStockMovement(input: {
+  tenantId: string;
+  medicineId: string;
+  batchId: string;
+  type: StockMovementRecord["type"];
+  quantityChange: number;
+  note: string;
+  createdBy: string;
+}) {
+  if (!Number.isSafeInteger(input.quantityChange) || input.quantityChange === 0) {
+    throw new Error("Stock movement quantity change must be a non-zero integer.");
+  }
 
   const movement: StockMovementRecord = {
     id: createId(),
     tenantId: input.tenantId,
     medicineId: input.medicineId,
     batchId: input.batchId,
-    type: "adjustment",
+    type: input.type,
     quantityChange: input.quantityChange,
     operationId: createId(),
     note: input.note.trim(),
@@ -134,7 +147,7 @@ async function recordStockMovement(
 }
 
 export async function getBatches(tenantId: string) {
-  if (!tenantId) return [];
+  assertTenantAccess(tenantId, "Inventory & Batches", "view");
 
   return localDb.batches
     .where("tenantId")
@@ -146,7 +159,8 @@ export async function getMedicineBatches(
   tenantId: string,
   medicineId: string,
 ) {
-  if (!tenantId || !medicineId) return [];
+  assertTenantAccess(tenantId, "Inventory & Batches", "view");
+  if (!medicineId.trim()) return [];
 
   return localDb.batches
     .where("[tenantId+medicineId]")
@@ -158,7 +172,7 @@ export async function getStockMovements(
   tenantId: string,
   batchId?: string,
 ) {
-  if (!tenantId) return [];
+  assertTenantAccess(tenantId, "Inventory & Batches", "view");
 
   const movements = batchId
     ? await localDb.stockMovements
@@ -183,7 +197,13 @@ export async function addBatch(
   input: CreateBatchInput,
   createdBy: string,
 ) {
-  validateActor(createdBy);
+  const access = assertTenantAccess(
+    input.tenantId,
+    "Inventory & Batches",
+    "manage",
+  );
+  assertActorMatchesSession(access, createdBy, "batch creation");
+  validateId(input.medicineId, "Medicine ID");
   validateBatch(input);
 
   return localDb.transaction(
@@ -195,14 +215,14 @@ export async function addBatch(
     async () => {
       const medicine = await localDb.medicines.get(input.medicineId);
 
-      if (!medicine || medicine.tenantId !== input.tenantId) {
+      if (!medicine || medicine.tenantId !== access.tenantId) {
         throw new Error("Medicine not found in this store.");
       }
 
-      const existing = await getMedicineBatches(
-        input.tenantId,
-        input.medicineId,
-      );
+      const existing = await localDb.batches
+        .where("[tenantId+medicineId]")
+        .equals([access.tenantId, input.medicineId])
+        .toArray();
 
       const duplicate = existing.some(
         (batch) =>
@@ -218,6 +238,7 @@ export async function addBatch(
 
       const batch: BatchRecord = {
         ...input,
+        tenantId: access.tenantId,
         batchNumber: input.batchNumber.trim(),
         id: createId(),
         createdAt: now,
@@ -226,7 +247,7 @@ export async function addBatch(
 
       await localDb.batches.add(batch);
       await enqueueSync(
-        input.tenantId,
+        access.tenantId,
         "batch",
         batch.id,
         "create",
@@ -238,9 +259,10 @@ export async function addBatch(
           tenantId: batch.tenantId,
           medicineId: batch.medicineId,
           batchId: batch.id,
+          type: "adjustment",
           quantityChange: batch.quantity,
           note: "Opening stock",
-          createdBy,
+          createdBy: access.userId,
         });
       }
 
@@ -255,7 +277,9 @@ export async function updateBatch(
   changes: UpdateBatchInput,
   createdBy: string,
 ) {
-  validateActor(createdBy);
+  const access = assertTenantAccess(tenantId, "Inventory & Batches", "manage");
+  assertActorMatchesSession(access, createdBy, "batch update");
+  validateId(batchId, "Batch ID");
 
   return localDb.transaction(
     "rw",
@@ -265,28 +289,32 @@ export async function updateBatch(
     async () => {
       const existing = await localDb.batches.get(batchId);
 
-      if (!existing || existing.tenantId !== tenantId) {
+      if (!existing || existing.tenantId !== access.tenantId) {
         throw new Error("Batch not found.");
       }
 
       const updated: BatchRecord = {
         ...existing,
         ...changes,
+        id: existing.id,
+        tenantId: existing.tenantId,
+        medicineId: existing.medicineId,
+        createdAt: existing.createdAt,
         batchNumber: (changes.batchNumber ?? existing.batchNumber).trim(),
         updatedAt: Date.now(),
       };
 
       validateBatch(updated);
 
-      const otherBatches = await getMedicineBatches(
-        tenantId,
-        existing.medicineId,
-      );
+      const otherBatches = await localDb.batches
+        .where("[tenantId+medicineId]")
+        .equals([access.tenantId, existing.medicineId])
+        .toArray();
 
       const duplicate = otherBatches.some(
         (batch) =>
           batch.id !== batchId &&
-          batch.batchNumber.toLowerCase() ===
+          batch.batchNumber.trim().toLowerCase() ===
             updated.batchNumber.toLowerCase(),
       );
 
@@ -299,7 +327,7 @@ export async function updateBatch(
       await localDb.batches.put(updated);
 
       await enqueueSync(
-        tenantId,
+        access.tenantId,
         "batch",
         batchId,
         "update",
@@ -308,12 +336,13 @@ export async function updateBatch(
 
       if (quantityChange !== 0) {
         await recordStockMovement({
-          tenantId,
+          tenantId: access.tenantId,
           medicineId: existing.medicineId,
           batchId,
+          type: "adjustment",
           quantityChange,
           note: "Quantity changed while editing batch",
-          createdBy,
+          createdBy: access.userId,
         });
       }
 
@@ -329,9 +358,11 @@ export async function adjustBatchStock(
   note: string,
   createdBy: string,
 ) {
-  validateActor(createdBy);
+  const access = assertTenantAccess(tenantId, "Inventory & Batches", "manage");
+  assertActorMatchesSession(access, createdBy, "stock adjustment");
+  validateId(batchId, "Batch ID");
 
-  if (!Number.isInteger(quantityChange) || quantityChange === 0) {
+  if (!Number.isSafeInteger(quantityChange) || quantityChange === 0) {
     throw new Error("Enter a valid non-zero stock adjustment.");
   }
 
@@ -347,13 +378,13 @@ export async function adjustBatchStock(
     async () => {
       const batch = await localDb.batches.get(batchId);
 
-      if (!batch || batch.tenantId !== tenantId) {
+      if (!batch || batch.tenantId !== access.tenantId) {
         throw new Error("Batch not found.");
       }
 
       const newQuantity = batch.quantity + quantityChange;
 
-      if (newQuantity < 0) {
+      if (!Number.isSafeInteger(newQuantity) || newQuantity < 0) {
         throw new Error("Stock cannot become negative.");
       }
 
@@ -366,7 +397,7 @@ export async function adjustBatchStock(
       await localDb.batches.put(updated);
 
       await enqueueSync(
-        tenantId,
+        access.tenantId,
         "batch",
         batchId,
         "update",
@@ -374,12 +405,13 @@ export async function adjustBatchStock(
       );
 
       await recordStockMovement({
-        tenantId,
+        tenantId: access.tenantId,
         medicineId: batch.medicineId,
         batchId,
+        type: "adjustment",
         quantityChange,
         note,
-        createdBy,
+        createdBy: access.userId,
       });
 
       return updated;
@@ -391,14 +423,24 @@ export async function deleteBatch(
   tenantId: string,
   batchId: string,
 ) {
+  const access = assertTenantAccess(tenantId, "Inventory & Batches", "manage");
+  assertPermission(
+    canDeleteStoreRecord(access.role),
+    "Only the store owner or manager can delete inventory batches.",
+  );
+  validateId(batchId, "Batch ID");
+
   return localDb.transaction(
     "rw",
     localDb.batches,
+    localDb.stockMovements,
+    localDb.saleItems,
+    localDb.purchaseItems,
     localDb.syncQueue,
     async () => {
       const batch = await localDb.batches.get(batchId);
 
-      if (!batch || batch.tenantId !== tenantId) {
+      if (!batch || batch.tenantId !== access.tenantId) {
         throw new Error("Batch not found.");
       }
 
@@ -406,14 +448,41 @@ export async function deleteBatch(
         throw new Error("Cannot delete a batch with available stock.");
       }
 
+      const [movementCount, saleItemCount, purchaseItemCount] =
+        await Promise.all([
+          localDb.stockMovements
+            .where("[tenantId+batchId+createdAt]")
+            .between(
+              [access.tenantId, batchId, Dexie.minKey],
+              [access.tenantId, batchId, Dexie.maxKey],
+            )
+            .count(),
+          localDb.saleItems
+            .where("tenantId")
+            .equals(access.tenantId)
+            .filter((item) => item.batchId === batchId)
+            .count(),
+          localDb.purchaseItems
+            .where("tenantId")
+            .equals(access.tenantId)
+            .filter((item) => item.batchId === batchId)
+            .count(),
+        ]);
+
+      if (movementCount > 0 || saleItemCount > 0 || purchaseItemCount > 0) {
+        throw new Error(
+          "Cannot delete a batch with stock movement, sale, or purchase history.",
+        );
+      }
+
       await localDb.batches.delete(batchId);
 
       await enqueueSync(
-        tenantId,
+        access.tenantId,
         "batch",
         batchId,
         "delete",
-        { id: batchId, tenantId },
+        { id: batchId, tenantId: access.tenantId },
       );
 
       return true;

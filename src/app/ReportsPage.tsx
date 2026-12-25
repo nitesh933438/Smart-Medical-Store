@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
+import { canAccessPage } from "./permissions";
 import { getSales } from "../database/local/salesService";
 import { getPurchases } from "../database/local/purchaseService";
 import { getInventorySummary } from "../database/local/inventoryService";
@@ -118,12 +119,25 @@ export default function ReportsPage() {
       setLoading(true);
       setError("");
 
+      const canViewSales = canAccessPage(access.role, "New Sale");
+      const canViewPurchases = canAccessPage(access.role, "Purchases");
+      const canViewInventory = canAccessPage(access.role, "Inventory & Batches");
+      const canViewExpenses = canAccessPage(access.role, "Expenses");
+
       const [saleData, purchaseData, inventoryData, expenseData] =
         await Promise.all([
-          getSales(tenantId),
-          getPurchases(tenantId),
-          getInventorySummary(tenantId),
-          getExpenses(tenantId),
+          canViewSales ? getSales(tenantId) : Promise.resolve([]),
+          canViewPurchases ? getPurchases(tenantId) : Promise.resolve([]),
+          canViewInventory
+            ? getInventorySummary(tenantId)
+            : Promise.resolve({
+                totalBatches: 0,
+                totalUnits: 0,
+                expiredBatches: 0,
+                expiringSoon: 0,
+                stockValuePaise: 0,
+              }),
+          canViewExpenses ? getExpenses(tenantId) : Promise.resolve([]),
         ]);
 
       setSales(saleData);
@@ -137,7 +151,7 @@ export default function ReportsPage() {
     } finally {
       setLoading(false);
     }
-  }, [tenantId]);
+  }, [tenantId, access.role]);
 
   useEffect(() => {
     void loadReports();

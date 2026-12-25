@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
+import { canManagePage } from "./permissions";
 import { getMedicines } from "../database/local/medicineService";
 import { getCustomers } from "../database/local/customerService";
 import {
@@ -25,6 +26,8 @@ import type {
   PaymentMethod,
   SaleRecord,
 } from "../types/domain";
+
+import { formatLocalDateKey } from "../utils/format";
 
 import "./PurchasesPage.css";
 
@@ -71,6 +74,7 @@ export default function SalesPage() {
 
   const tenantId = access.tenantId;
   const userId = access.userId;
+  const canManage = canManagePage(access.role, "New Sale");
 
   const [sales, setSales] = useState<SaleRecord[]>([]);
   const [medicines, setMedicines] = useState<MedicineRecord[]>([]);
@@ -84,9 +88,7 @@ export default function SalesPage() {
 
   const [customerId, setCustomerId] = useState("");
   const [invoiceNumber, setInvoiceNumber] = useState("");
-  const [saleDate, setSaleDate] = useState(
-    new Date().toISOString().slice(0, 10),
-  );
+  const [saleDate, setSaleDate] = useState(() => formatLocalDateKey());
   const [paymentMethod, setPaymentMethod] =
     useState<PaymentMethod>("cash");
   const [paidAmount, setPaidAmount] = useState("0");
@@ -212,7 +214,7 @@ export default function SalesPage() {
   const resetForm = () => {
     setCustomerId("");
     setInvoiceNumber("");
-    setSaleDate(new Date().toISOString().slice(0, 10));
+    setSaleDate(formatLocalDateKey());
     setPaymentMethod("cash");
     setPaidAmount("0");
     setNotes("");
@@ -330,17 +332,19 @@ export default function SalesPage() {
           <p>Create customer sales and manage your sales invoices.</p>
         </div>
 
-        <button
-          className="purchase-primary-btn"
-          onClick={() => {
-            resetForm();
-            setNotice("");
-            setShowForm(true);
-          }}
-        >
-          <Plus size={18} />
-          New Sale
-        </button>
+        {canManage && (
+          <button
+            className="purchase-primary-btn"
+            onClick={() => {
+              resetForm();
+              setNotice("");
+              setShowForm(true);
+            }}
+          >
+            <Plus size={18} />
+            New Sale
+          </button>
+        )}
       </div>
 
       {notice && (

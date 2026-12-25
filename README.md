@@ -52,10 +52,20 @@ Open the local URL printed by Vite.
 
 ```powershell
 npm run typecheck
+npm run lint
+npm run test
 npm run build
 ```
 
-There is currently no automated unit-test suite configured in `package.json`.
+## Local Firebase Emulator Suite (optional)
+
+`firebase.json` is configured with local emulators (Auth `9099`, Firestore `8080`, Hosting `5000`, Emulator UI `4000`) and does **not** touch production Firebase data. To run locally with Firebase CLI installed:
+
+```powershell
+npx firebase emulators:start
+```
+
+Set `VITE_USE_FIREBASE_EMULATORS=true` in your local `.env.local` (never commit `.env` or `.env.local`) while running `npm run dev`. See `docs/PHASE-0-CHANGES.md` for full Phase 0 details and Dexie migration notes.
 
 ## Important architecture and release limitations
 

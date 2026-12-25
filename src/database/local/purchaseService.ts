@@ -3,6 +3,7 @@ import { assertTenantAccess } from "./serviceAccess";
 import Dexie from "dexie";
 
 import { localDb } from "./db";
+import { formatLocalDateKey } from "../../utils/format";
 import type {
   BatchRecord,
   PurchaseItemRecord,
@@ -163,7 +164,10 @@ export async function getPurchase(
 export async function createPurchase(
   input: CreatePurchaseInput,
 ): Promise<PurchaseRecord> {
-  assertTenantAccess(input.tenantId, "Purchases", "manage");
+  const access = assertTenantAccess(input.tenantId, "Purchases", "manage");
+  if (input.createdBy !== access.userId) {
+    throw new Error("The active user does not match the purchase creator.");
+  }
 
   validatePurchase(input);
 
@@ -430,7 +434,7 @@ export async function getDailyPurchaseSummary(
     );
 
     return {
-      date: date.toISOString().slice(0, 10),
+      date: formatLocalDateKey(date),
       label: date.toLocaleDateString("en-IN", {
         day: "2-digit",
         month: "short",

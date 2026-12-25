@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
+import { canManagePage } from "./permissions";
 import {
   getStoreSettings,
   saveStoreSettings,
@@ -58,7 +59,7 @@ export default function SettingsPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const canEdit = access.role === "owner";
+  const canEdit = canManagePage(access.role, "Settings");
 
   const loadSettings = useCallback(async () => {
     if (!access.tenantId) {

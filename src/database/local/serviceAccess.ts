@@ -1,6 +1,7 @@
 
 import type { StoreRole } from "../../types/domain";
 import {
+  canAccessPage,
   canManagePage,
   type StorePage,
 } from "../../app/permissions";
@@ -53,11 +54,12 @@ export function getServiceAccess(): ServiceAccess {
 }
 
 /**
- * All operations require an active session and matching tenant.
- * Write operations additionally require the page's manage permission.
+ * All operations require an active session, matching tenant, and page access.
+ * View operations require at least "view" permission.
+ * Write operations require "manage" permission.
  *
- * Local IndexedDB is not a security boundary. Firestore rules must enforce
- * the real server-side permissions for cloud data.
+ * Local IndexedDB is not a security boundary. Firestore rules enforce
+ * authoritative server-side permissions for cloud data.
  */
 export function assertTenantAccess(
   tenantId: string,
@@ -73,6 +75,12 @@ export function assertTenantAccess(
     );
   }
 
+  if (!canAccessPage(access.role, page)) {
+    throw new Error(
+      "You do not have permission to view this information.",
+    );
+  }
+
   if (mode === "manage" && !canManagePage(access.role, page)) {
     throw new Error(
       "You do not have permission to modify this information.",
@@ -80,4 +88,24 @@ export function assertTenantAccess(
   }
 
   return access;
+}
+
+export function assertActorMatchesSession(
+  access: ServiceAccess,
+  actorUserId: string,
+  label = "action",
+): void {
+  if (
+    typeof actorUserId !== "string" ||
+    !actorUserId.trim() ||
+    actorUserId !== access.userId
+  ) {
+    throw new Error(`The active user does not match the ${label} actor.`);
+  }
+}
+
+export function assertPermission(allowed: boolean, message: string): void {
+  if (!allowed) {
+    throw new Error(message);
+  }
 }

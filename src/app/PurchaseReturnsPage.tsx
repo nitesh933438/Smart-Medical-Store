@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { RefreshCw, RotateCcw, Search } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
+import { canManagePage } from "./permissions";
 import { getPurchases } from "../database/local/purchaseService";
 import {
   createPurchaseReturn,
@@ -34,6 +35,7 @@ function formatMoney(paise: number): string {
 export default function PurchaseReturnsPage() {
   const { access } = useStoreAccess();
   const tenantId = access?.tenantId;
+  const canManage = canManagePage(access.role, "Purchase Returns");
 
   const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
   const [returns, setReturns] = useState<PurchaseReturnRecord[]>([]);
@@ -208,6 +210,7 @@ export default function PurchaseReturnsPage() {
       {success && <div className="rl-alert rl-alert-success">{success}</div>}
 
       <div className="rl-layout">
+        {canManage && (
         <section className="rl-card">
           <div className="rl-card-heading">
             <div className="rl-icon-box">
@@ -335,6 +338,7 @@ export default function PurchaseReturnsPage() {
             </button>
           </form>
         </section>
+        )}
 
         <section className="rl-card">
           <div className="rl-card-heading rl-history-heading">

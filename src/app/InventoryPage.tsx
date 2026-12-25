@@ -14,7 +14,8 @@ import {
 } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
-import { localDb } from "../database/local/db";
+import { canDeleteStoreRecord, canManagePage } from "./permissions";
+import { getMedicines } from "../database/local/medicineService";
 import {
   addBatch,
   adjustBatchStock,
@@ -63,10 +64,8 @@ export default function InventoryPage() {
   const tenantId = access.tenantId;
   const userId = access.userId;
 
-  const canManage =
-    access.role === "owner" ||
-    access.role === "manager" ||
-    access.role === "pharmacist";
+  const canManage = canManagePage(access.role, "Inventory & Batches");
+  const canDelete = canDeleteStoreRecord(access.role);
 
   const [batches, setBatches] = useState<BatchRecord[]>([]);
   const [medicines, setMedicines] = useState<MedicineRecord[]>([]);
@@ -107,7 +106,7 @@ export default function InventoryPage() {
     try {
       const [batchData, medicineData, summaryData] = await Promise.all([
         getBatches(tenantId),
-        localDb.medicines.where("tenantId").equals(tenantId).toArray(),
+        getMedicines(tenantId),
         getInventorySummary(tenantId),
       ]);
 
@@ -401,7 +400,7 @@ export default function InventoryPage() {
   }
 
   async function handleDelete(batch: BatchRecord) {
-    if (!tenantId || !canManage) return;
+    if (!tenantId || !canDelete) return;
 
     const confirmed = window.confirm(
       `Delete batch ${batch.batchNumber}?`,
@@ -648,14 +647,16 @@ export default function InventoryPage() {
                               <History size={15} />
                             </button>
 
-                            <button
-                              type="button"
-                              className="delete"
-                              onClick={() => void handleDelete(batch)}
-                              aria-label={`Delete batch ${batch.batchNumber}`}
-                            >
-                              <Trash2 size={15} />
-                            </button>
+                            {canDelete && (
+                              <button
+                                type="button"
+                                className="delete"
+                                onClick={() => void handleDelete(batch)}
+                                aria-label={`Delete batch ${batch.batchNumber}`}
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            )}
                           </div>
                         </td>
                       )}

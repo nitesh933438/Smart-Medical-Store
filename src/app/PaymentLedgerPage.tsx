@@ -11,6 +11,11 @@ import {
 } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
+import {
+  canRecordCustomerPayment,
+  canRecordSupplierPayment,
+  canViewSupplierLedger,
+} from "./permissions";
 
 import { getCustomers } from "../database/local/customerService";
 import { getSuppliers } from "../database/local/supplierService";
@@ -96,6 +101,10 @@ function getPaymentMethodLabel(method: PaymentMethod): string {
 export default function PaymentLedgerPage() {
   const { access } = useStoreAccess();
   const tenantId = access?.tenantId;
+  const canViewSuppliers = canViewSupplierLedger(access.role);
+  const canRecordCustomer = canRecordCustomerPayment(access.role);
+  const canRecordSupplier = canRecordSupplierPayment(access.role);
+  const canRecordAny = canRecordCustomer || canRecordSupplier;
 
   const [partyType, setPartyType] =
     useState<LedgerPartyType>("customer");
@@ -158,7 +167,7 @@ export default function PaymentLedgerPage() {
         summaryData,
       ] = await Promise.all([
         getCustomers(tenantId),
-        getSuppliers(tenantId),
+        canViewSuppliers ? getSuppliers(tenantId) : Promise.resolve([]),
         getPaymentLedger(tenantId),
         getPaymentLedgerSummary(tenantId),
       ]);
@@ -176,7 +185,7 @@ export default function PaymentLedgerPage() {
     } finally {
       setLoading(false);
     }
-  }, [tenantId]);
+  }, [tenantId, canViewSuppliers]);
 
   useEffect(() => {
     void loadData();
@@ -189,6 +198,14 @@ export default function PaymentLedgerPage() {
 
     if (!tenantId || !access?.userId) {
       setError("Store access is not available. Please sign in again.");
+      return;
+    }
+
+    if (
+      (partyType === "customer" && !canRecordCustomer) ||
+      (partyType === "supplier" && !canRecordSupplier)
+    ) {
+      setError("You do not have permission to record this payment.");
       return;
     }
 
@@ -319,15 +336,17 @@ export default function PaymentLedgerPage() {
           </strong>
         </div>
 
-        <div className="rl-stat-card">
-          <span className="rl-stat-icon rl-stat-blue">
-            <ArrowUpRight size={19} />
-          </span>
-          <span className="rl-stat-label">Supplier payments</span>
-          <strong>
-            {formatMoney(summary?.totalSupplierPaymentsPaise ?? 0)}
-          </strong>
-        </div>
+        {canViewSuppliers && (
+          <div className="rl-stat-card">
+            <span className="rl-stat-icon rl-stat-blue">
+              <ArrowUpRight size={19} />
+            </span>
+            <span className="rl-stat-label">Supplier payments</span>
+            <strong>
+              {formatMoney(summary?.totalSupplierPaymentsPaise ?? 0)}
+            </strong>
+          </div>
+        )}
 
         <div className="rl-stat-card">
           <span className="rl-stat-icon rl-stat-purple">
@@ -339,15 +358,17 @@ export default function PaymentLedgerPage() {
           </strong>
         </div>
 
-        <div className="rl-stat-card">
-          <span className="rl-stat-icon rl-stat-orange">
-            <Landmark size={19} />
-          </span>
-          <span className="rl-stat-label">Supplier payable</span>
-          <strong>
-            {formatMoney(summary?.supplierPayablePaise ?? 0)}
-          </strong>
-        </div>
+        {canViewSuppliers && (
+          <div className="rl-stat-card">
+            <span className="rl-stat-icon rl-stat-orange">
+              <Landmark size={19} />
+            </span>
+            <span className="rl-stat-label">Supplier payable</span>
+            <strong>
+              {formatMoney(summary?.supplierPayablePaise ?? 0)}
+            </strong>
+          </div>
+        )}
 
         <div className="rl-stat-card">
           <span className="rl-stat-icon rl-stat-purple">
@@ -359,15 +380,17 @@ export default function PaymentLedgerPage() {
           </strong>
         </div>
 
-        <div className="rl-stat-card">
-          <span className="rl-stat-icon rl-stat-orange">
-            <BookOpen size={19} />
-          </span>
-          <span className="rl-stat-label">Supplier advances</span>
-          <strong>
-            {formatMoney(summary?.totalSupplierAdvancePaise ?? 0)}
-          </strong>
-        </div>
+        {canViewSuppliers && (
+          <div className="rl-stat-card">
+            <span className="rl-stat-icon rl-stat-orange">
+              <BookOpen size={19} />
+            </span>
+            <span className="rl-stat-label">Supplier advances</span>
+            <strong>
+              {formatMoney(summary?.totalSupplierAdvancePaise ?? 0)}
+            </strong>
+          </div>
+        )}
 
         <div className="rl-stat-card">
           <span className="rl-stat-icon rl-stat-blue">
@@ -379,18 +402,21 @@ export default function PaymentLedgerPage() {
           </strong>
         </div>
 
-        <div className="rl-stat-card">
-          <span className="rl-stat-icon rl-stat-orange">
-            <BookOpen size={19} />
-          </span>
-          <span className="rl-stat-label">Supplier opening balance</span>
-          <strong>
-            {formatMoney(summary?.supplierOpeningBalancePaise ?? 0)}
-          </strong>
-        </div>
+        {canViewSuppliers && (
+          <div className="rl-stat-card">
+            <span className="rl-stat-icon rl-stat-orange">
+              <BookOpen size={19} />
+            </span>
+            <span className="rl-stat-label">Supplier opening balance</span>
+            <strong>
+              {formatMoney(summary?.supplierOpeningBalancePaise ?? 0)}
+            </strong>
+          </div>
+        )}
       </div>
 
       <div className="rl-layout">
+        {canRecordAny && (
         <section className="rl-card">
           <div className="rl-card-heading">
             <div className="rl-icon-box">
@@ -405,41 +431,45 @@ export default function PaymentLedgerPage() {
 
           <form className="rl-form" onSubmit={handleSubmit}>
             <div className="rl-toggle-group">
-              <button
-                type="button"
-                className={
-                  partyType === "customer"
-                    ? "rl-toggle active"
-                    : "rl-toggle"
-                }
-                onClick={() => {
-                  setPartyType("customer");
-                  setPartyId("");
-                  setError("");
-                  setSuccess("");
-                }}
-                disabled={saving}
-              >
-                Customer receipt
-              </button>
+              {canRecordCustomer && (
+                <button
+                  type="button"
+                  className={
+                    partyType === "customer"
+                      ? "rl-toggle active"
+                      : "rl-toggle"
+                  }
+                  onClick={() => {
+                    setPartyType("customer");
+                    setPartyId("");
+                    setError("");
+                    setSuccess("");
+                  }}
+                  disabled={saving}
+                >
+                  Customer receipt
+                </button>
+              )}
 
-              <button
-                type="button"
-                className={
-                  partyType === "supplier"
-                    ? "rl-toggle active"
-                    : "rl-toggle"
-                }
-                onClick={() => {
-                  setPartyType("supplier");
-                  setPartyId("");
-                  setError("");
-                  setSuccess("");
-                }}
-                disabled={saving}
-              >
-                Supplier payment
-              </button>
+              {canRecordSupplier && (
+                <button
+                  type="button"
+                  className={
+                    partyType === "supplier"
+                      ? "rl-toggle active"
+                      : "rl-toggle"
+                  }
+                  onClick={() => {
+                    setPartyType("supplier");
+                    setPartyId("");
+                    setError("");
+                    setSuccess("");
+                  }}
+                  disabled={saving}
+                >
+                  Supplier payment
+                </button>
+              )}
             </div>
 
             <label className="rl-field">
@@ -545,6 +575,7 @@ export default function PaymentLedgerPage() {
             </button>
           </form>
         </section>
+        )}
 
         <section className="rl-card">
           <div className="rl-card-heading rl-history-heading">

@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
+import { canManagePage } from "./permissions";
 import { getMedicines } from "../database/local/medicineService";
 import { getSuppliers } from "../database/local/supplierService";
 import { addAuditLog } from "../database/local/auditService";
@@ -24,6 +25,8 @@ import type {
   PurchaseRecord,
   SupplierRecord,
 } from "../types/domain";
+
+import { formatLocalDateKey } from "../utils/format";
 
 import "./PurchasesPage.css";
 
@@ -78,6 +81,7 @@ export default function PurchasesPage() {
 
   const tenantId = access.tenantId;
   const userId = access.userId;
+  const canManage = canManagePage(access.role, "Purchases");
 
   const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
   const [medicines, setMedicines] = useState<MedicineRecord[]>([]);
@@ -91,9 +95,7 @@ export default function PurchasesPage() {
 
   const [supplierId, setSupplierId] = useState("");
   const [invoiceNumber, setInvoiceNumber] = useState("");
-  const [purchaseDate, setPurchaseDate] = useState(
-    new Date().toISOString().slice(0, 10),
-  );
+  const [purchaseDate, setPurchaseDate] = useState(() => formatLocalDateKey());
   const [paidAmount, setPaidAmount] = useState("0");
   const [notes, setNotes] = useState("");
   const [draftItems, setDraftItems] = useState<DraftItem[]>([
@@ -191,7 +193,7 @@ export default function PurchasesPage() {
   const resetForm = () => {
     setSupplierId("");
     setInvoiceNumber("");
-    setPurchaseDate(new Date().toISOString().slice(0, 10));
+    setPurchaseDate(formatLocalDateKey());
     setPaidAmount("0");
     setNotes("");
     setDraftItems([{ ...emptyItem }]);
@@ -309,16 +311,18 @@ export default function PurchasesPage() {
           <p>Manage supplier invoices and incoming medicine stock.</p>
         </div>
 
-        <button
-          className="purchase-primary-btn"
-          onClick={() => {
-            resetForm();
-            setShowForm(true);
-          }}
-        >
-          <Plus size={18} />
-          New Purchase
-        </button>
+        {canManage && (
+          <button
+            className="purchase-primary-btn"
+            onClick={() => {
+              resetForm();
+              setShowForm(true);
+            }}
+          >
+            <Plus size={18} />
+            New Purchase
+          </button>
+        )}
       </div>
 
       {notice && (

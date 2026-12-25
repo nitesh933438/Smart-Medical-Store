@@ -7,7 +7,7 @@ import {
   updateDoc,
 } from "firebase/firestore";
 
-import { firestore } from "./firebase";
+import { auth, firestore } from "./firebase";
 import type { StoreRole } from "../../types/domain";
 
 export type StaffStatus = "active" | "suspended";
@@ -152,6 +152,13 @@ export async function updateStaffRole(
   const cleanTenantId = validateTenantId(tenantId);
   const cleanUserId = validateUserId(userId);
 
+  if (!auth?.currentUser) {
+    throw new Error("Please sign in first.");
+  }
+  if (auth.currentUser.uid === cleanUserId) {
+    throw new Error("You cannot modify your own staff role.");
+  }
+
   validateRole(role);
 
   const memberRef = doc(
@@ -186,6 +193,13 @@ export async function updateStaffStatus(
 
   const cleanTenantId = validateTenantId(tenantId);
   const cleanUserId = validateUserId(userId);
+
+  if (!auth?.currentUser) {
+    throw new Error("Please sign in first.");
+  }
+  if (auth.currentUser.uid === cleanUserId) {
+    throw new Error("You cannot modify your own account status.");
+  }
 
   validateStatus(status);
 

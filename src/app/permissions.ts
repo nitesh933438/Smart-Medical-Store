@@ -25,6 +25,17 @@ type RolePermissionMap = Record<
   Partial<Record<StorePage, PermissionLevel>>
 >;
 
+/**
+ * Single authoritative RBAC matrix mirrored in:
+ * - src/database/local/serviceAccess.ts
+ * - src/app/* page components
+ * - firestore.rules
+ *
+ * Unlisted role/page pairs are denied by default.
+ * Note: "cashier" has Payment Ledger "manage" scoped exclusively to customer
+ * receipts/returns (enforced by canViewSupplierLedger / canRecordSupplierPayment
+ * and Firestore rules checking partyType == "customer").
+ */
 const ROLE_PERMISSIONS: RolePermissionMap = {
   owner: {
     Overview: "manage",
@@ -44,7 +55,6 @@ const ROLE_PERMISSIONS: RolePermissionMap = {
     "Backup & Restore": "manage",
     Settings: "manage",
   },
-
   manager: {
     Overview: "view",
     Medicines: "manage",
@@ -62,7 +72,6 @@ const ROLE_PERMISSIONS: RolePermissionMap = {
     "Audit Logs": "view",
     Settings: "view",
   },
-
   pharmacist: {
     Overview: "view",
     Medicines: "manage",
@@ -75,7 +84,6 @@ const ROLE_PERMISSIONS: RolePermissionMap = {
     Suppliers: "manage",
     Reports: "view",
   },
-
   cashier: {
     Overview: "view",
     Medicines: "view",
@@ -86,7 +94,6 @@ const ROLE_PERMISSIONS: RolePermissionMap = {
     Customers: "manage",
     Reports: "view",
   },
-
   accountant: {
     Overview: "view",
     Medicines: "view",
@@ -101,13 +108,11 @@ const ROLE_PERMISSIONS: RolePermissionMap = {
     Suppliers: "view",
     Reports: "manage",
   },
-
   staff: {
     Overview: "view",
     Medicines: "view",
     "Inventory & Batches": "view",
   },
-
   super_admin: {},
 };
 
@@ -116,7 +121,6 @@ export function getPagePermission(
   page: StorePage,
 ): PermissionLevel | null {
   if (!role) return null;
-
   return ROLE_PERMISSIONS[role]?.[page] ?? null;
 }
 
@@ -132,4 +136,47 @@ export function canManagePage(
   page: StorePage,
 ): boolean {
   return getPagePermission(role, page) === "manage";
+}
+
+export function canViewCustomerLedger(role: StoreRole | null): boolean {
+  return (
+    role === "owner" ||
+    role === "manager" ||
+    role === "cashier" ||
+    role === "accountant"
+  );
+}
+
+export function canRecordCustomerPayment(role: StoreRole | null): boolean {
+  return (
+    role === "owner" ||
+    role === "manager" ||
+    role === "cashier" ||
+    role === "accountant"
+  );
+}
+
+export function canViewSupplierLedger(role: StoreRole | null): boolean {
+  return role === "owner" || role === "manager" || role === "accountant";
+}
+
+export function canRecordSupplierPayment(role: StoreRole | null): boolean {
+  return role === "owner" || role === "manager" || role === "accountant";
+}
+
+export function canDeleteStoreRecord(role: StoreRole | null): boolean {
+  return role === "owner" || role === "manager";
+}
+
+export function canRecordStockMovementType(
+  role: StoreRole | null,
+  type: "purchase" | "sale" | "return" | "adjustment" | "damage",
+): boolean {
+  if (role === "owner" || role === "manager" || role === "pharmacist") {
+    return true;
+  }
+  if (role === "cashier") {
+    return type === "sale" || type === "return";
+  }
+  return false;
 }

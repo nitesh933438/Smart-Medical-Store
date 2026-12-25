@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
+import { canDeleteStoreRecord, canManagePage } from "./permissions";
 import {
   addMedicine,
   deleteMedicine,
@@ -55,9 +56,8 @@ export default function MedicinesPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const canManage = ["owner", "manager", "pharmacist"].includes(
-    access.role || "",
-  );
+  const canManage = canManagePage(access.role, "Medicines");
+  const canDelete = canDeleteStoreRecord(access.role);
 
   async function loadMedicines(term = "") {
     if (!tenantId) return;
@@ -218,7 +218,7 @@ export default function MedicinesPage() {
   }
 
   async function handleDelete(medicine: MedicineRecord) {
-    if (!tenantId || !canManage) return;
+    if (!tenantId || !canDelete) return;
 
     const confirmed = window.confirm(
       `Delete ${medicine.name}? This action cannot be undone.`,
@@ -400,13 +400,15 @@ export default function MedicinesPage() {
                           >
                             <Edit3 size={16} />
                           </button>
-                          <button
-                            title="Delete medicine"
-                            aria-label={`Delete ${medicine.name}`}
-                            onClick={() => void handleDelete(medicine)}
-                          >
-                            <Trash2 size={16} />
-                          </button>
+                          {canDelete && (
+                            <button
+                              title="Delete medicine"
+                              aria-label={`Delete ${medicine.name}`}
+                              onClick={() => void handleDelete(medicine)}
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     )}

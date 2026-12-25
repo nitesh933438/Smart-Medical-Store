@@ -10,6 +10,7 @@ import {
   createUserWithEmailAndPassword,
   GoogleAuthProvider,
   onAuthStateChanged,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -30,7 +31,15 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   const [checking, setChecking] = useState(true);
   const [mode, setMode] = useState<Mode>("login");
   const [theme, setTheme] = useState<Theme>(() => {
-    return (localStorage.getItem("sms-auth-theme") as Theme) || "system";
+    try {
+      const saved = localStorage.getItem("sms-auth-theme");
+      if (saved === "light" || saved === "dark" || saved === "system") {
+        return saved;
+      }
+    } catch {
+      // Ignore storage access restrictions in sandboxed browsers/iframes.
+    }
+    return "system";
   });
 
   const [name, setName] = useState("");
@@ -47,14 +56,42 @@ export default function AuthGate({ children }: { children: ReactNode }) {
       return;
     }
 
-    return onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser);
+    const fallbackTimer = window.setTimeout(() => {
       setChecking(false);
-    });
+    }, 5000);
+
+    const unsubscribe = onAuthStateChanged(
+      auth,
+      (currentUser) => {
+        window.clearTimeout(fallbackTimer);
+        setUser(currentUser);
+        setChecking(false);
+      },
+      (authError) => {
+        window.clearTimeout(fallbackTimer);
+        console.error("Auth state listener error:", authError);
+        setChecking(false);
+      },
+    );
+
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
-    localStorage.setItem("sms-auth-theme", theme);
+    try {
+      localStorage.setItem("sms-auth-theme", theme);
+    } catch {
+      // Ignore storage access restrictions.
+    }
+
+    if (typeof window === "undefined" || !window.matchMedia) {
+      document.documentElement.dataset.authTheme =
+        theme === "system" ? "light" : theme;
+      return;
+    }
 
     const media = window.matchMedia("(prefers-color-scheme: dark)");
 
@@ -86,6 +123,8 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     setMessage("");
 
     try {
+      const normalizedEmail = email.trim().toLowerCase();
+
       if (mode === "signup") {
         if (name.trim().length < 2) {
           throw new Error("Please enter your full name.");
@@ -93,7 +132,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
         const credential = await createUserWithEmailAndPassword(
           auth,
-          email.trim(),
+          normalizedEmail,
           password
         );
 
@@ -101,11 +140,17 @@ export default function AuthGate({ children }: { children: ReactNode }) {
           displayName: name.trim(),
         });
 
-        notify("Your account has been created successfully.");
+        try {
+          await sendEmailVerification(credential.user);
+        } catch {
+          // Account creation succeeded; user can resend verification from the next screen.
+        }
+
+        notify("Your account has been created. Please verify your email address.");
       } else if (mode === "login") {
-        await signInWithEmailAndPassword(auth, email.trim(), password);
+        await signInWithEmailAndPassword(auth, normalizedEmail, password);
       } else {
-        await sendPasswordResetEmail(auth, email.trim());
+        await sendPasswordResetEmail(auth, normalizedEmail);
         notify("Password reset link sent. Please check your inbox.");
       }
     } catch (err) {

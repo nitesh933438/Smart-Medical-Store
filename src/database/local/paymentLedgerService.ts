@@ -3,7 +3,12 @@ import "./returnsDatabase";
 import type { Table } from "dexie";
 
 import { localDb } from "./db";
-import { assertTenantAccess } from "./serviceAccess";
+import { assertPermission, assertTenantAccess } from "./serviceAccess";
+import {
+  canRecordCustomerPayment,
+  canRecordSupplierPayment,
+  canViewSupplierLedger,
+} from "../../app/permissions";
 
 import type {
   AuditLogRecord,
@@ -325,7 +330,8 @@ async function allocateOpeningBalance(
 export async function getPaymentLedger(
   tenantId: string,
 ): Promise<PaymentLedgerRecord[]> {
-  assertTenantAccess(tenantId, "Payment Ledger", "view");
+  const access = assertTenantAccess(tenantId, "Payment Ledger", "view");
+  const allowSuppliers = canViewSupplierLedger(access.role);
 
   const table = localDb.table<PaymentLedgerRecord>("paymentLedger");
   const records = await table
@@ -333,7 +339,11 @@ export async function getPaymentLedger(
     .equals(tenantId)
     .toArray();
 
-  return records.sort((a, b) => {
+  const visibleRecords = allowSuppliers
+    ? records
+    : records.filter((record) => record.partyType === "customer");
+
+  return visibleRecords.sort((a, b) => {
     const dateDifference =
       b.transactionDate.localeCompare(a.transactionDate);
 
@@ -346,7 +356,13 @@ export async function getPartyLedger(
   partyType: LedgerPartyType,
   partyId: string,
 ): Promise<PaymentLedgerRecord[]> {
-  assertTenantAccess(tenantId, "Payment Ledger", "view");
+  const access = assertTenantAccess(tenantId, "Payment Ledger", "view");
+  if (partyType === "supplier") {
+    assertPermission(
+      canViewSupplierLedger(access.role),
+      "You do not have permission to view supplier ledger records.",
+    );
+  }
 
   if (!partyId.trim()) return [];
 
@@ -367,10 +383,11 @@ export async function getPartyLedger(
 export async function getPaymentLedgerSummary(
   tenantId: string,
 ): Promise<LedgerSummary> {
-  assertTenantAccess(tenantId, "Payment Ledger", "view");
+  const access = assertTenantAccess(tenantId, "Payment Ledger", "view");
+  const allowSuppliers = canViewSupplierLedger(access.role);
 
   const [
-    records,
+    rawRecords,
     sales,
     purchases,
     customers,
@@ -379,10 +396,18 @@ export async function getPaymentLedgerSummary(
     localDb.table<PaymentLedgerRecord>("paymentLedger")
       .where("tenantId").equals(tenantId).toArray(),
     localDb.sales.where("tenantId").equals(tenantId).toArray(),
-    localDb.purchases.where("tenantId").equals(tenantId).toArray(),
+    allowSuppliers
+      ? localDb.purchases.where("tenantId").equals(tenantId).toArray()
+      : Promise.resolve([]),
     localDb.customers.where("tenantId").equals(tenantId).toArray(),
-    localDb.suppliers.where("tenantId").equals(tenantId).toArray(),
+    allowSuppliers
+      ? localDb.suppliers.where("tenantId").equals(tenantId).toArray()
+      : Promise.resolve([]),
   ]);
+
+  const records = allowSuppliers
+    ? rawRecords
+    : rawRecords.filter((record) => record.partyType === "customer");
 
   const summary: LedgerSummary = {
     totalCustomerReceiptsPaise: 0,
@@ -494,6 +519,10 @@ export async function receiveCustomerPayment(
     input.tenantId,
     "Payment Ledger",
     "manage",
+  );
+  assertPermission(
+    canRecordCustomerPayment(access.role),
+    "You do not have permission to record customer payments.",
   );
 
   if (input.createdBy !== access.userId) {
@@ -666,6 +695,10 @@ export async function recordSupplierPayment(
     input.tenantId,
     "Payment Ledger",
     "manage",
+  );
+  assertPermission(
+    canRecordSupplierPayment(access.role),
+    "You do not have permission to record supplier payments.",
   );
 
   if (input.createdBy !== access.userId) {

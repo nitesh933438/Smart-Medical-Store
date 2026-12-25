@@ -1,17 +1,63 @@
-﻿
 rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // ------------------------------------------------------------------
+    // Core Auth & Validation Helpers
+    // ------------------------------------------------------------------
+
     function signedIn() {
       return request.auth != null;
     }
 
-    function isPlatformAdmin() {
+    function hasVerifiedEmail() {
       return signedIn()
-        && exists(/databases/$(database)/documents/platformAdmins/$(request.auth.uid))
-        && get(/databases/$(database)/documents/platformAdmins/$(request.auth.uid)).data.status == "active";
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    function authEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isNonEmptyString(value) {
+      return value is string && value.size() > 0;
+    }
+
+    function isNonEmptyStringMax(value, maxLen) {
+      return value is string && value.size() > 0 && value.size() <= maxLen;
+    }
+
+    function isOptionalStringMax(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isNonNegInt(value) {
+      return value is int && value >= 0;
+    }
+
+    function isPosInt(value) {
+      return value is int && value > 0;
+    }
+
+    function isTimestampMs(value) {
+      return value is int && value > 0;
+    }
+
+    function isValidDateKey(value) {
+      return value is string && value.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidPaymentMethod(value) {
+      return value in [
+        "cash",
+        "upi",
+        "card",
+        "bank_transfer",
+        "credit",
+        "other"
+      ];
     }
 
     function isStaffRole(roleValue) {
@@ -24,52 +70,79 @@ service cloud.firestore {
       ];
     }
 
-    function isMember(tenantId) {
+    function isPlatformAdmin() {
       return signedIn()
-        && exists(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid))
-        && get(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)).data.status == "active"
-        && exists(/databases/$(database)/documents/tenants/$(tenantId))
-        && get(/databases/$(database)/documents/tenants/$(tenantId)).data.status == "active";
-    }
-
-    function role(tenantId) {
-      return get(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)).data.role;
-    }
-
-    function hasRole(tenantId, allowed) {
-      return isMember(tenantId) && role(tenantId) in allowed;
-    }
-
-    function invitationPath(tenantId, invitationId) {
-      return /databases/$(database)/documents/tenants/$(tenantId)/staffInvitations/$(invitationId);
+        && exists(/databases/$(database)/documents/platformAdmins/$(request.auth.uid))
+        && get(/databases/$(database)/documents/platformAdmins/$(request.auth.uid)).data.status == "active";
     }
 
     function memberPath(tenantId, userId) {
       return /databases/$(database)/documents/tenants/$(tenantId)/members/$(userId);
     }
 
+    function tenantPath(tenantId) {
+      return /databases/$(database)/documents/tenants/$(tenantId);
+    }
+
+    function invitationPath(tenantId, invitationId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/staffInvitations/$(invitationId);
+    }
+
     function userPath(userId) {
       return /databases/$(database)/documents/users/$(userId);
     }
 
+    // True when the user has a membership document (active OR suspended).
+    // Used ONLY so AccessGate can display the suspended status cleanly
+    // without exposing any protected subcollection data.
+    function hasMemberDoc(tenantId) {
+      return signedIn()
+        && exists(memberPath(tenantId, request.auth.uid));
+    }
+
+    // True ONLY when BOTH the member AND the tenant are active.
+    function isMember(tenantId) {
+      return signedIn()
+        && exists(memberPath(tenantId, request.auth.uid))
+        && get(memberPath(tenantId, request.auth.uid)).data.status == "active"
+        && exists(tenantPath(tenantId))
+        && get(tenantPath(tenantId)).data.status == "active";
+    }
+
+    function role(tenantId) {
+      return get(memberPath(tenantId, request.auth.uid)).data.role;
+    }
+
+    function hasRole(tenantId, allowed) {
+      return isMember(tenantId) && role(tenantId) in allowed;
+    }
+
+    function immutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // ------------------------------------------------------------------
     // USER PROFILES
+    // ------------------------------------------------------------------
+
     match /users/{userId} {
 
       allow read: if signedIn()
-  && (
-    request.auth.uid == userId
-    || isPlatformAdmin()
-    || (
-      resource.data.tenantId is string
-      && hasRole(resource.data.tenantId, ["owner"])
-    )
-  );
+        && (
+          request.auth.uid == userId
+          || isPlatformAdmin()
+          || (
+            resource.data.tenantId is string
+            && hasRole(resource.data.tenantId, ["owner", "manager"])
+          )
+        );
 
-      // Store owner registration OR employee invitation acceptance
-      allow create: if signedIn()
+      // Store owner registration OR employee invitation acceptance.
+      // Requires verified email matching lowercase auth token email.
+      allow create: if hasVerifiedEmail()
         && request.auth.uid == userId
         && (
-
+          // Owner store registration
           (
             request.resource.data.keys().hasAll([
               "uid", "name", "email", "phone", "status",
@@ -80,19 +153,26 @@ service cloud.firestore {
               "applicationId", "createdAt", "updatedAt"
             ])
             && request.resource.data.uid == userId
-            && request.resource.data.email == request.auth.token.email
+            && isNonEmptyStringMax(request.resource.data.name, 120)
+            && request.resource.data.email is string
+            && request.resource.data.email == authEmailLower()
+            && isNonEmptyStringMax(request.resource.data.phone, 24)
             && request.resource.data.status == "pending"
             && request.resource.data.applicationId == userId
+            && isTimestampMs(request.resource.data.createdAt)
+            && isTimestampMs(request.resource.data.updatedAt)
             && getAfter(
               /databases/$(database)/documents/storeApplications/$(userId)
             ).data.userId == userId
             && getAfter(
               /databases/$(database)/documents/storeApplications/$(userId)
             ).data.status == "pending"
+            && getAfter(
+              /databases/$(database)/documents/storeApplications/$(userId)
+            ).data.ownerEmail == authEmailLower()
           )
-
           ||
-
+          // Employee invitation acceptance
           (
             request.resource.data.keys().hasAll([
               "uid", "name", "email", "tenantId",
@@ -103,23 +183,23 @@ service cloud.firestore {
               "role", "status", "createdAt", "updatedAt"
             ])
             && request.resource.data.uid == userId
-            && request.resource.data.email == request.auth.token.email
+            && isNonEmptyStringMax(request.resource.data.name, 120)
+            && request.resource.data.email is string
+            && request.resource.data.email == authEmailLower()
             && request.resource.data.status == "active"
-            && request.resource.data.tenantId is string
+            && isNonEmptyString(request.resource.data.tenantId)
             && isStaffRole(request.resource.data.role)
-
+            && isTimestampMs(request.resource.data.createdAt)
+            && isTimestampMs(request.resource.data.updatedAt)
             && getAfter(
               memberPath(request.resource.data.tenantId, userId)
             ).data.userId == userId
-
             && getAfter(
               memberPath(request.resource.data.tenantId, userId)
             ).data.role == request.resource.data.role
-
             && getAfter(
               memberPath(request.resource.data.tenantId, userId)
             ).data.status == "active"
-
             && getAfter(
               invitationPath(
                 request.resource.data.tenantId,
@@ -128,7 +208,6 @@ service cloud.firestore {
                 ).data.invitationId
               )
             ).data.status == "accepted"
-
             && getAfter(
               invitationPath(
                 request.resource.data.tenantId,
@@ -137,6 +216,14 @@ service cloud.firestore {
                 ).data.invitationId
               )
             ).data.acceptedBy == userId
+            && getAfter(
+              invitationPath(
+                request.resource.data.tenantId,
+                getAfter(
+                  memberPath(request.resource.data.tenantId, userId)
+                ).data.invitationId
+              )
+            ).data.tenantId == request.resource.data.tenantId
           )
         );
 
@@ -145,11 +232,12 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           "tenantId", "role", "status", "updatedAt"
         ])
+        && isTimestampMs(request.resource.data.updatedAt)
         && (
           (
             request.resource.data.status == "active"
             && request.resource.data.role == "owner"
-            && request.resource.data.tenantId is string
+            && isNonEmptyString(request.resource.data.tenantId)
           )
           ||
           request.resource.data.status == "rejected"
@@ -158,19 +246,25 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // ------------------------------------------------------------------
     // PLATFORM ADMINS
+    // ------------------------------------------------------------------
+
     match /platformAdmins/{userId} {
       allow read: if signedIn() && request.auth.uid == userId;
       allow create, update, delete: if false;
     }
 
+    // ------------------------------------------------------------------
     // STORE APPLICATIONS
+    // ------------------------------------------------------------------
+
     match /storeApplications/{userId} {
 
       allow read: if signedIn()
         && (request.auth.uid == userId || isPlatformAdmin());
 
-      allow create: if signedIn()
+      allow create: if hasVerifiedEmail()
         && request.auth.uid == userId
         && request.resource.data.keys().hasAll([
           "storeName", "ownerName", "ownerEmail", "phone",
@@ -182,28 +276,36 @@ service cloud.firestore {
           "address", "city", "state", "postalCode",
           "userId", "status", "createdAt", "updatedAt", "submittedAt"
         ])
+        && isNonEmptyStringMax(request.resource.data.storeName, 120)
+        && isNonEmptyStringMax(request.resource.data.ownerName, 120)
+        && isNonEmptyStringMax(request.resource.data.phone, 24)
+        && isNonEmptyStringMax(request.resource.data.address, 250)
+        && isNonEmptyStringMax(request.resource.data.city, 100)
+        && isNonEmptyStringMax(request.resource.data.state, 100)
+        && isNonEmptyStringMax(request.resource.data.postalCode, 12)
         && request.resource.data.userId == userId
-        && request.resource.data.ownerEmail == request.auth.token.email
+        && request.resource.data.ownerEmail is string
+        && request.resource.data.ownerEmail == authEmailLower()
         && request.resource.data.status == "pending"
+        && isTimestampMs(request.resource.data.createdAt)
+        && isTimestampMs(request.resource.data.updatedAt)
         && request.resource.data.submittedAt is timestamp
         && getAfter(userPath(userId)).data.applicationId == userId
-        && getAfter(userPath(userId)).data.status == "pending";
+        && getAfter(userPath(userId)).data.status == "pending"
+        && getAfter(userPath(userId)).data.email == authEmailLower();
 
       allow update: if isPlatformAdmin()
         && resource.data.status == "pending"
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           "status", "tenantId", "updatedAt"
         ])
+        && isTimestampMs(request.resource.data.updatedAt)
         && (
           (
             request.resource.data.status == "approved"
-            && request.resource.data.tenantId is string
-            && getAfter(
-              /databases/$(database)/documents/tenants/$(request.resource.data.tenantId)
-            ).data.ownerId == userId
-            && getAfter(
-              memberPath(request.resource.data.tenantId, userId)
-            ).data.role == "owner"
+            && isNonEmptyString(request.resource.data.tenantId)
+            && getAfter(tenantPath(request.resource.data.tenantId)).data.ownerId == userId
+            && getAfter(memberPath(request.resource.data.tenantId, userId)).data.role == "owner"
             && getAfter(userPath(userId)).data.status == "active"
             && getAfter(userPath(userId)).data.tenantId == request.resource.data.tenantId
           )
@@ -217,10 +319,17 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // ------------------------------------------------------------------
     // TENANTS
+    // ------------------------------------------------------------------
+
     match /tenants/{tenantId} {
 
-      allow read: if isMember(tenantId) || isPlatformAdmin();
+      // Suspended members may read ONLY this minimal tenant status doc
+      // (name, status, ownerId, timestamps) so AccessGate shows the suspended
+      // screen cleanly. All subcollections strictly require isMember(tenantId).
+      allow get: if hasMemberDoc(tenantId) || isPlatformAdmin();
+      allow list: if isPlatformAdmin();
 
       allow create: if isPlatformAdmin()
         && request.resource.data.keys().hasAll([
@@ -229,8 +338,10 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly([
           "name", "status", "ownerId", "createdAt"
         ])
+        && isNonEmptyStringMax(request.resource.data.name, 120)
         && request.resource.data.status == "active"
-        && request.resource.data.ownerId is string
+        && isNonEmptyString(request.resource.data.ownerId)
+        && isTimestampMs(request.resource.data.createdAt)
         && get(
           /databases/$(database)/documents/storeApplications/$(request.resource.data.ownerId)
         ).data.status == "pending"
@@ -242,72 +353,51 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(["status", "updatedAt"])
         && request.resource.data.status in ["active", "suspended"]
-        && request.resource.data.updatedAt is int;
+        && isTimestampMs(request.resource.data.updatedAt);
 
       allow delete: if false;
 
-
-
+      // ----------------------------------------------------------------
       // STORE SETTINGS
+      // ----------------------------------------------------------------
+
       match /settings/{documentId} {
 
-        // Active store members can read settings.
         allow read: if documentId == "general"
           && isMember(tenantId);
 
-        // Only store owner can create settings.
         allow create: if documentId == "general"
           && hasRole(tenantId, ["owner"])
           && request.resource.data.keys().hasAll([
-            "storeName",
-            "ownerName",
-            "phone",
-            "email",
-            "address",
-            "city",
-            "state",
-            "postalCode",
-            "theme",
-            "updatedAt",
-            "updatedBy"
+            "storeName", "ownerName", "phone", "email",
+            "address", "city", "state", "postalCode",
+            "theme", "updatedAt", "updatedBy"
           ])
           && request.resource.data.keys().hasOnly([
-            "storeName",
-            "ownerName",
-            "phone",
-            "email",
-            "address",
-            "city",
-            "state",
-            "postalCode",
-            "theme",
-            "updatedAt",
-            "updatedBy"
+            "storeName", "ownerName", "phone", "email",
+            "address", "city", "state", "postalCode",
+            "theme", "updatedAt", "updatedBy"
           ])
-          && request.resource.data.storeName is string
+          && isNonEmptyStringMax(request.resource.data.storeName, 120)
+          && request.resource.data.ownerName is string
+          && request.resource.data.phone is string
+          && request.resource.data.email is string
+          && request.resource.data.address is string
+          && request.resource.data.city is string
+          && request.resource.data.state is string
+          && request.resource.data.postalCode is string
           && request.resource.data.theme in ["light", "dark", "system"]
           && request.resource.data.updatedAt is timestamp
           && request.resource.data.updatedBy == request.auth.uid;
 
-        // Only store owner can update settings.
         allow update: if documentId == "general"
           && hasRole(tenantId, ["owner"])
-          && request.resource.data.diff(resource.data)
-            .affectedKeys()
-            .hasOnly([
-              "storeName",
-              "ownerName",
-              "phone",
-              "email",
-              "address",
-              "city",
-              "state",
-              "postalCode",
-              "theme",
-              "updatedAt",
-              "updatedBy"
-            ])
-          && request.resource.data.storeName is string
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            "storeName", "ownerName", "phone", "email",
+            "address", "city", "state", "postalCode",
+            "theme", "updatedAt", "updatedBy"
+          ])
+          && isNonEmptyStringMax(request.resource.data.storeName, 120)
           && request.resource.data.theme in ["light", "dark", "system"]
           && request.resource.data.updatedAt is timestamp
           && request.resource.data.updatedBy == request.auth.uid;
@@ -315,75 +405,73 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-
-
+      // ----------------------------------------------------------------
       // TENANT MEMBERS
+      // ----------------------------------------------------------------
+
       match /members/{userId} {
 
+        // Users can always read their own membership doc (to detect suspension).
+        // Owners and managers can view the store team (manager is read-only).
         allow read: if signedIn()
-  && (
-    request.auth.uid == userId
-    || (
-      isMember(tenantId)
-      && hasRole(tenantId, ["owner"])
-    )
-  );
-
-        // Owner creation OR invited employee acceptance
-        allow create: if signedIn()
           && (
-
-            (
-              isPlatformAdmin()
-              && request.resource.data.keys().hasAll([
-                "userId", "role", "status", "createdAt"
-              ])
-              && request.resource.data.keys().hasOnly([
-                "userId", "role", "status", "createdAt"
-              ])
-              && request.resource.data.userId == userId
-              && request.resource.data.role == "owner"
-              && request.resource.data.status == "active"
-              && getAfter(
-                /databases/$(database)/documents/tenants/$(tenantId)
-              ).data.ownerId == userId
-            )
-
-            ||
-
-            (
-              request.auth.uid == userId
-              && request.resource.data.keys().hasAll([
-                "userId", "role", "status", "createdAt", "invitationId"
-              ])
-              && request.resource.data.keys().hasOnly([
-                "userId", "role", "status", "createdAt", "invitationId"
-              ])
-              && request.resource.data.userId == userId
-              && isStaffRole(request.resource.data.role)
-              && request.resource.data.status == "active"
-              && request.resource.data.invitationId is string
-
-              && getAfter(
-                invitationPath(tenantId, request.resource.data.invitationId)
-              ).data.status == "accepted"
-
-              && getAfter(
-                invitationPath(tenantId, request.resource.data.invitationId)
-              ).data.acceptedBy == userId
-
-              && getAfter(
-                invitationPath(tenantId, request.resource.data.invitationId)
-              ).data.email == request.auth.token.email
-
-              && getAfter(
-                invitationPath(tenantId, request.resource.data.invitationId)
-              ).data.role == request.resource.data.role
-            )
+            request.auth.uid == userId
+            || hasRole(tenantId, ["owner", "manager"])
           );
 
-        // Owner can manage non-owner staff roles and status
+        allow create: if (
+          // Platform admin creates owner during store approval
+          (
+            isPlatformAdmin()
+            && request.resource.data.keys().hasAll([
+              "userId", "role", "status", "createdAt"
+            ])
+            && request.resource.data.keys().hasOnly([
+              "userId", "role", "status", "createdAt"
+            ])
+            && request.resource.data.userId == userId
+            && request.resource.data.role == "owner"
+            && request.resource.data.status == "active"
+            && isTimestampMs(request.resource.data.createdAt)
+            && getAfter(tenantPath(tenantId)).data.ownerId == userId
+          )
+          ||
+          // Invited employee acceptance (requires verified email + lowercase match)
+          (
+            hasVerifiedEmail()
+            && request.auth.uid == userId
+            && request.resource.data.keys().hasAll([
+              "userId", "role", "status", "createdAt", "invitationId"
+            ])
+            && request.resource.data.keys().hasOnly([
+              "userId", "role", "status", "createdAt", "invitationId"
+            ])
+            && request.resource.data.userId == userId
+            && isStaffRole(request.resource.data.role)
+            && request.resource.data.status == "active"
+            && isTimestampMs(request.resource.data.createdAt)
+            && isNonEmptyString(request.resource.data.invitationId)
+            && getAfter(
+              invitationPath(tenantId, request.resource.data.invitationId)
+            ).data.status == "accepted"
+            && getAfter(
+              invitationPath(tenantId, request.resource.data.invitationId)
+            ).data.acceptedBy == userId
+            && getAfter(
+              invitationPath(tenantId, request.resource.data.invitationId)
+            ).data.email.lower() == authEmailLower()
+            && getAfter(
+              invitationPath(tenantId, request.resource.data.invitationId)
+            ).data.role == request.resource.data.role
+            && getAfter(
+              invitationPath(tenantId, request.resource.data.invitationId)
+            ).data.tenantId == tenantId
+          )
+        );
+
+        // Only active owner can update non-owner staff role/status (never self).
         allow update: if hasRole(tenantId, ["owner"])
+          && request.auth.uid != userId
           && resource.data.role != "owner"
           && request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(["role", "status"])
@@ -393,19 +481,20 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // ----------------------------------------------------------------
       // STAFF INVITATIONS
+      // ----------------------------------------------------------------
+
       match /staffInvitations/{invitationId} {
 
-        allow read: if signedIn()
-          && (
-            hasRole(tenantId, ["owner"])
-            || (
-              resource.data.email == request.auth.token.email
-              && resource.data.status == "pending"
-            )
+        allow read: if hasRole(tenantId, ["owner", "manager"])
+          || (
+            hasVerifiedEmail()
+            && resource.data.email is string
+            && resource.data.email.lower() == authEmailLower()
+            && resource.data.status == "pending"
           );
 
-        // Only active owner can create staff invitations
         allow create: if hasRole(tenantId, ["owner"])
           && request.resource.data.keys().hasAll([
             "tenantId", "email", "role",
@@ -416,16 +505,15 @@ service cloud.firestore {
             "status", "createdBy", "createdAt"
           ])
           && request.resource.data.tenantId == tenantId
-          && request.resource.data.email is string
-          && request.resource.data.role is string
+          && isNonEmptyStringMax(request.resource.data.email, 254)
+          && request.resource.data.email == request.resource.data.email.lower()
           && isStaffRole(request.resource.data.role)
           && request.resource.data.status == "pending"
           && request.resource.data.createdBy == request.auth.uid
-          && request.resource.data.createdAt is int;
+          && isTimestampMs(request.resource.data.createdAt);
 
-        // Owner cancellation OR invited employee acceptance
         allow update: if (
-
+          // Active owner cancels pending invitation
           (
             hasRole(tenantId, ["owner"])
             && resource.data.status == "pending"
@@ -433,104 +521,671 @@ service cloud.firestore {
               .hasOnly(["status"])
             && request.resource.data.status == "cancelled"
           )
-
           ||
-
+          // Invited verified employee accepts pending invitation
           (
-            signedIn()
+            hasVerifiedEmail()
             && resource.data.status == "pending"
-            && resource.data.email == request.auth.token.email
+            && resource.data.tenantId == tenantId
+            && resource.data.email is string
+            && resource.data.email.lower() == authEmailLower()
             && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly(["status", "acceptedBy", "acceptedAt"])
             && request.resource.data.status == "accepted"
             && request.resource.data.acceptedBy == request.auth.uid
-            && request.resource.data.acceptedAt is int
-
-            && getAfter(
-              userPath(request.auth.uid)
-            ).data.tenantId == tenantId
-
-            && getAfter(
-              userPath(request.auth.uid)
-            ).data.role == resource.data.role
-
-            && getAfter(
-              memberPath(tenantId, request.auth.uid)
-            ).data.invitationId == invitationId
-
-            && getAfter(
-              memberPath(tenantId, request.auth.uid)
-            ).data.status == "active"
+            && isTimestampMs(request.resource.data.acceptedAt)
+            && getAfter(userPath(request.auth.uid)).data.tenantId == tenantId
+            && getAfter(userPath(request.auth.uid)).data.role == resource.data.role
+            && getAfter(memberPath(tenantId, request.auth.uid)).data.invitationId == invitationId
+            && getAfter(memberPath(tenantId, request.auth.uid)).data.status == "active"
+            && getAfter(memberPath(tenantId, request.auth.uid)).data.role == resource.data.role
           )
         );
 
         allow delete: if false;
       }
 
+      // ----------------------------------------------------------------
       // MEDICINES
+      // ----------------------------------------------------------------
+
       match /medicines/{documentId} {
         allow read: if isMember(tenantId);
-        allow create, update: if hasRole(tenantId, ["owner", "manager", "pharmacist"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && request.resource.data.tenantId == tenantId
+          && request.resource.data.id == documentId
+          && isNonEmptyStringMax(request.resource.data.name, 200)
+          && isOptionalStringMax(request.resource.data, "genericName", 200)
+          && isOptionalStringMax(request.resource.data, "manufacturer", 200)
+          && isOptionalStringMax(request.resource.data, "sku", 100)
+          && isOptionalStringMax(request.resource.data, "barcode", 100)
+          && (!("status" in request.resource.data) || request.resource.data.status in ["active", "inactive"])
+          && isTimestampMs(request.resource.data.createdAt)
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "name", "genericName", "manufacturer",
+            "sku", "category", "dosageForm", "strength", "packSize",
+            "barcode", "description", "prescriptionRequired", "status",
+            "createdAt", "updatedAt"
+          ]);
+
+        allow update: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && resource.data.tenantId == tenantId
+          && immutableFieldsUnchanged(["id", "tenantId", "createdAt"])
+          && isNonEmptyStringMax(request.resource.data.name, 200)
+          && (!("status" in request.resource.data) || request.resource.data.status in ["active", "inactive"])
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "name", "genericName", "manufacturer",
+            "sku", "category", "dosageForm", "strength", "packSize",
+            "barcode", "description", "prescriptionRequired", "status",
+            "createdAt", "updatedAt"
+          ]);
+
         allow delete: if hasRole(tenantId, ["owner", "manager"]);
       }
 
+      // ----------------------------------------------------------------
       // BATCHES
+      // ----------------------------------------------------------------
+
       match /batches/{documentId} {
         allow read: if isMember(tenantId);
-        allow create, update: if hasRole(tenantId, ["owner", "manager", "pharmacist"]);
-        allow delete: if hasRole(tenantId, ["owner", "manager"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "medicineId", "batchNumber",
+            "expiryMonth", "expiryYear", "mrpPaise", "purchasePaise",
+            "quantity", "createdAt", "updatedAt"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "medicineId", "batchNumber",
+            "expiryMonth", "expiryYear", "mrpPaise", "purchasePaise",
+            "quantity", "createdAt", "updatedAt"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyString(request.resource.data.medicineId)
+          && isNonEmptyStringMax(request.resource.data.batchNumber, 80)
+          && request.resource.data.expiryMonth is int
+          && request.resource.data.expiryMonth >= 1
+          && request.resource.data.expiryMonth <= 12
+          && request.resource.data.expiryYear is int
+          && request.resource.data.expiryYear >= 2000
+          && isNonNegInt(request.resource.data.mrpPaise)
+          && isNonNegInt(request.resource.data.purchasePaise)
+          && request.resource.data.purchasePaise <= request.resource.data.mrpPaise
+          && isNonNegInt(request.resource.data.quantity)
+          && isTimestampMs(request.resource.data.createdAt)
+          && isTimestampMs(request.resource.data.updatedAt);
+
+        allow update: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && resource.data.tenantId == tenantId
+          && immutableFieldsUnchanged(["id", "tenantId", "medicineId", "createdAt"])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "medicineId", "batchNumber",
+            "expiryMonth", "expiryYear", "mrpPaise", "purchasePaise",
+            "quantity", "createdAt", "updatedAt"
+          ])
+          && isNonEmptyStringMax(request.resource.data.batchNumber, 80)
+          && request.resource.data.expiryMonth is int
+          && request.resource.data.expiryMonth >= 1
+          && request.resource.data.expiryMonth <= 12
+          && request.resource.data.expiryYear is int
+          && request.resource.data.expiryYear >= 2000
+          && isNonNegInt(request.resource.data.mrpPaise)
+          && isNonNegInt(request.resource.data.purchasePaise)
+          && request.resource.data.purchasePaise <= request.resource.data.mrpPaise
+          && isNonNegInt(request.resource.data.quantity)
+          && isTimestampMs(request.resource.data.updatedAt);
+
+        // Only owner/manager may delete an empty batch record.
+        allow delete: if hasRole(tenantId, ["owner", "manager"])
+          && resource.data.quantity == 0;
       }
 
-      // STOCK MOVEMENTS
+      // ----------------------------------------------------------------
+      // STOCK MOVEMENTS (strictly append-only)
+      // ----------------------------------------------------------------
+
       match /stockMovements/{documentId} {
         allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
-        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"]);
+
+        allow create: if request.resource.data.keys().hasAll([
+            "id", "tenantId", "medicineId", "batchId", "type",
+            "quantityChange", "operationId", "createdAt", "createdBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "medicineId", "batchId", "type",
+            "quantityChange", "referenceId", "operationId", "note",
+            "createdAt", "createdBy"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyString(request.resource.data.medicineId)
+          && isNonEmptyString(request.resource.data.batchId)
+          && isNonEmptyString(request.resource.data.operationId)
+          && request.resource.data.quantityChange is int
+          && request.resource.data.quantityChange != 0
+          && isTimestampMs(request.resource.data.createdAt)
+          && request.resource.data.createdBy == request.auth.uid
+          && (
+            (
+              hasRole(tenantId, ["owner", "manager", "pharmacist"])
+              && request.resource.data.type in ["purchase", "sale", "return", "adjustment", "damage"]
+            )
+            ||
+            (
+              hasRole(tenantId, ["cashier"])
+              && (
+                (request.resource.data.type == "sale" && request.resource.data.quantityChange < 0)
+                || (request.resource.data.type == "return" && request.resource.data.quantityChange > 0)
+              )
+            )
+          );
+
         allow update, delete: if false;
       }
 
-      // SALES
+      // ----------------------------------------------------------------
+      // SALES & SALE ITEMS (strictly immutable)
+      // ----------------------------------------------------------------
+
       match /sales/{documentId} {
-        allow read: if hasRole(tenantId, ["owner", "manager", "cashier", "accountant"]);
-        allow create: if hasRole(tenantId, ["owner", "manager", "cashier"]);
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "cashier", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "cashier"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "invoiceNumber", "customerName", "saleDate",
+            "subtotalPaise", "discountPaise", "taxPaise", "totalPaise",
+            "paidPaise", "duePaise", "paymentMethod", "status",
+            "createdAt", "updatedAt", "createdBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "invoiceNumber", "customerId", "customerName",
+            "customerPhone", "saleDate", "items", "subtotalPaise",
+            "discountPaise", "taxPaise", "totalPaise", "paidPaise",
+            "duePaise", "paymentMethod", "status", "notes",
+            "createdAt", "updatedAt", "createdBy"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyStringMax(request.resource.data.invoiceNumber, 80)
+          && isNonEmptyStringMax(request.resource.data.customerName, 160)
+          && isTimestampMs(request.resource.data.saleDate)
+          && isNonNegInt(request.resource.data.subtotalPaise)
+          && isNonNegInt(request.resource.data.discountPaise)
+          && isNonNegInt(request.resource.data.taxPaise)
+          && isNonNegInt(request.resource.data.totalPaise)
+          && isNonNegInt(request.resource.data.paidPaise)
+          && isNonNegInt(request.resource.data.duePaise)
+          && (request.resource.data.paidPaise + request.resource.data.duePaise == request.resource.data.totalPaise)
+          && isValidPaymentMethod(request.resource.data.paymentMethod)
+          && request.resource.data.status in ["completed", "cancelled"]
+          && isTimestampMs(request.resource.data.createdAt)
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.createdBy == request.auth.uid;
+
         allow update, delete: if false;
       }
 
-      // PURCHASES
+      match /saleItems/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "cashier", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "cashier"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "saleId", "medicineId", "batchId",
+            "medicineName", "batchNumber", "expiryMonth", "expiryYear",
+            "quantity", "unitPricePaise", "discountPaise", "taxPaise",
+            "lineTotalPaise", "createdAt"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "saleId", "medicineId", "batchId",
+            "medicineName", "batchNumber", "expiryMonth", "expiryYear",
+            "quantity", "unitPricePaise", "discountPaise", "taxPaise",
+            "lineTotalPaise", "createdAt"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyString(request.resource.data.saleId)
+          && isPosInt(request.resource.data.quantity)
+          && isNonNegInt(request.resource.data.unitPricePaise)
+          && isNonNegInt(request.resource.data.discountPaise)
+          && isNonNegInt(request.resource.data.taxPaise)
+          && isNonNegInt(request.resource.data.lineTotalPaise)
+          && isTimestampMs(request.resource.data.createdAt);
+
+        allow update, delete: if false;
+      }
+
+      // ----------------------------------------------------------------
+      // PURCHASES & PURCHASE ITEMS (strictly immutable)
+      // ----------------------------------------------------------------
+
       match /purchases/{documentId} {
         allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
-        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "invoiceNumber", "supplierId", "supplierName",
+            "purchaseDate", "subtotalPaise", "discountPaise", "taxPaise",
+            "totalPaise", "paidPaise", "duePaise", "status",
+            "createdAt", "updatedAt", "createdBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "invoiceNumber", "supplierId", "supplierName",
+            "purchaseDate", "items", "subtotalPaise", "discountPaise",
+            "taxPaise", "totalPaise", "paidPaise", "duePaise", "status",
+            "notes", "createdAt", "updatedAt", "createdBy"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyStringMax(request.resource.data.invoiceNumber, 80)
+          && isNonEmptyString(request.resource.data.supplierId)
+          && isNonEmptyStringMax(request.resource.data.supplierName, 160)
+          && isTimestampMs(request.resource.data.purchaseDate)
+          && isNonNegInt(request.resource.data.subtotalPaise)
+          && isNonNegInt(request.resource.data.discountPaise)
+          && isNonNegInt(request.resource.data.taxPaise)
+          && isNonNegInt(request.resource.data.totalPaise)
+          && isNonNegInt(request.resource.data.paidPaise)
+          && isNonNegInt(request.resource.data.duePaise)
+          && (request.resource.data.paidPaise + request.resource.data.duePaise == request.resource.data.totalPaise)
+          && request.resource.data.status in ["draft", "completed", "cancelled"]
+          && isTimestampMs(request.resource.data.createdAt)
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.createdBy == request.auth.uid;
+
         allow update, delete: if false;
       }
 
+      match /purchaseItems/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "purchaseId", "medicineId", "batchId",
+            "medicineName", "batchNumber", "expiryMonth", "expiryYear",
+            "quantity", "purchasePricePaise", "mrpPaise", "discountPaise",
+            "taxPaise", "lineTotalPaise", "createdAt"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "purchaseId", "medicineId", "batchId",
+            "medicineName", "batchNumber", "expiryMonth", "expiryYear",
+            "quantity", "purchasePricePaise", "mrpPaise", "discountPaise",
+            "taxPaise", "lineTotalPaise", "createdAt"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyString(request.resource.data.purchaseId)
+          && isPosInt(request.resource.data.quantity)
+          && isNonNegInt(request.resource.data.purchasePricePaise)
+          && isNonNegInt(request.resource.data.mrpPaise)
+          && request.resource.data.purchasePricePaise <= request.resource.data.mrpPaise
+          && isNonNegInt(request.resource.data.discountPaise)
+          && isNonNegInt(request.resource.data.taxPaise)
+          && isNonNegInt(request.resource.data.lineTotalPaise)
+          && isTimestampMs(request.resource.data.createdAt);
+
+        allow update, delete: if false;
+      }
+
+      // ----------------------------------------------------------------
+      // SALES RETURNS & SALES RETURN ITEMS (strictly immutable)
+      // ----------------------------------------------------------------
+
+      match /salesReturns/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "cashier", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "cashier"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "saleId", "invoiceNumber", "customerName",
+            "returnDate", "totalReturnPaise", "refundMethod", "status",
+            "reason", "notes", "createdAt", "createdBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "saleId", "invoiceNumber", "customerId",
+            "customerName", "returnDate", "items", "totalReturnPaise",
+            "refundMethod", "status", "reason", "notes",
+            "createdAt", "createdBy"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyString(request.resource.data.saleId)
+          && isNonEmptyStringMax(request.resource.data.invoiceNumber, 80)
+          && isValidDateKey(request.resource.data.returnDate)
+          && isPosInt(request.resource.data.totalReturnPaise)
+          && isValidPaymentMethod(request.resource.data.refundMethod)
+          && request.resource.data.status in ["completed", "cancelled"]
+          && isTimestampMs(request.resource.data.createdAt)
+          && request.resource.data.createdBy == request.auth.uid;
+
+        allow update, delete: if false;
+      }
+
+      match /salesReturnItems/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "cashier", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "cashier"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "returnId", "saleId", "saleItemId",
+            "medicineId", "batchId", "medicineName", "batchNumber",
+            "quantity", "unitPricePaise", "returnAmountPaise",
+            "restockable", "createdAt"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "returnId", "saleId", "saleItemId",
+            "medicineId", "batchId", "medicineName", "batchNumber",
+            "quantity", "unitPricePaise", "returnAmountPaise",
+            "restockable", "createdAt"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isPosInt(request.resource.data.quantity)
+          && isNonNegInt(request.resource.data.unitPricePaise)
+          && isNonNegInt(request.resource.data.returnAmountPaise)
+          && request.resource.data.restockable is bool
+          && isTimestampMs(request.resource.data.createdAt);
+
+        allow update, delete: if false;
+      }
+
+      // ----------------------------------------------------------------
+      // PURCHASE RETURNS & PURCHASE RETURN ITEMS (strictly immutable)
+      // ----------------------------------------------------------------
+
+      match /purchaseReturns/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "purchaseId", "invoiceNumber", "supplierId",
+            "supplierName", "returnDate", "totalReturnPaise", "status",
+            "reason", "notes", "createdAt", "createdBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "purchaseId", "invoiceNumber", "supplierId",
+            "supplierName", "returnDate", "items", "totalReturnPaise",
+            "status", "reason", "notes", "createdAt", "createdBy"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyString(request.resource.data.purchaseId)
+          && isNonEmptyString(request.resource.data.supplierId)
+          && isValidDateKey(request.resource.data.returnDate)
+          && isPosInt(request.resource.data.totalReturnPaise)
+          && request.resource.data.status in ["completed", "cancelled"]
+          && isTimestampMs(request.resource.data.createdAt)
+          && request.resource.data.createdBy == request.auth.uid;
+
+        allow update, delete: if false;
+      }
+
+      match /purchaseReturnItems/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "returnId", "purchaseId", "purchaseItemId",
+            "medicineId", "batchId", "medicineName", "batchNumber",
+            "quantity", "purchasePricePaise", "returnAmountPaise", "createdAt"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "returnId", "purchaseId", "purchaseItemId",
+            "medicineId", "batchId", "medicineName", "batchNumber",
+            "quantity", "purchasePricePaise", "returnAmountPaise", "createdAt"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isPosInt(request.resource.data.quantity)
+          && isNonNegInt(request.resource.data.purchasePricePaise)
+          && isNonNegInt(request.resource.data.returnAmountPaise)
+          && isTimestampMs(request.resource.data.createdAt);
+
+        allow update, delete: if false;
+      }
+
+      // ----------------------------------------------------------------
+      // PAYMENT LEDGER (strictly immutable; cashier scoped to customer only)
+      // ----------------------------------------------------------------
+
+      match /paymentLedger/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "accountant"])
+          || (
+            hasRole(tenantId, ["cashier"])
+            && resource.data.partyType == "customer"
+          );
+
+        allow create: if request.resource.data.keys().hasAll([
+            "id", "tenantId", "partyType", "partyId", "partyName",
+            "entryType", "amountPaise", "allocatedPaise", "advancePaise",
+            "paymentMethod", "notes", "transactionDate",
+            "createdAt", "createdBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "partyType", "partyId", "partyName",
+            "entryType", "amountPaise", "allocatedPaise", "advancePaise",
+            "paymentMethod", "referenceId", "referenceNumber", "notes",
+            "transactionDate", "createdAt", "createdBy"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyString(request.resource.data.partyId)
+          && isNonEmptyStringMax(request.resource.data.partyName, 160)
+          && isPosInt(request.resource.data.amountPaise)
+          && isNonNegInt(request.resource.data.allocatedPaise)
+          && isNonNegInt(request.resource.data.advancePaise)
+          && isValidPaymentMethod(request.resource.data.paymentMethod)
+          && isValidDateKey(request.resource.data.transactionDate)
+          && isTimestampMs(request.resource.data.createdAt)
+          && request.resource.data.createdBy == request.auth.uid
+          && (
+            (
+              request.resource.data.partyType == "customer"
+              && request.resource.data.entryType in [
+                "customer_receipt",
+                "sales_return_credit",
+                "sales_return_refund",
+                "customer_opening_balance"
+              ]
+              && (
+                hasRole(tenantId, ["owner", "manager", "accountant"])
+                || (
+                  hasRole(tenantId, ["cashier"])
+                  && request.resource.data.entryType in [
+                    "customer_receipt",
+                    "sales_return_credit",
+                    "sales_return_refund"
+                  ]
+                )
+              )
+            )
+            ||
+            (
+              request.resource.data.partyType == "supplier"
+              && request.resource.data.entryType in [
+                "supplier_payment",
+                "purchase_return_credit",
+                "supplier_opening_balance"
+              ]
+              && hasRole(tenantId, ["owner", "manager", "accountant"])
+            )
+          );
+
+        allow update, delete: if false;
+      }
+
+      // ----------------------------------------------------------------
       // CUSTOMERS
+      // ----------------------------------------------------------------
+
       match /customers/{documentId} {
-        allow read: if hasRole(tenantId, ["owner", "manager", "cashier"]);
-        allow create, update: if hasRole(tenantId, ["owner", "manager", "cashier"]);
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "cashier", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "cashier"])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyStringMax(request.resource.data.name, 160)
+          && isNonEmptyStringMax(request.resource.data.phone, 24)
+          && isNonNegInt(request.resource.data.openingBalancePaise)
+          && request.resource.data.status in ["active", "inactive"]
+          && isTimestampMs(request.resource.data.createdAt)
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "name", "phone", "alternatePhone", "email",
+            "address", "city", "state", "postalCode", "openingBalancePaise",
+            "status", "notes", "createdAt", "updatedAt", "createdBy"
+          ]);
+
+        allow update: if hasRole(tenantId, ["owner", "manager", "cashier"])
+          && resource.data.tenantId == tenantId
+          && immutableFieldsUnchanged(["id", "tenantId", "createdAt", "createdBy"])
+          && isNonEmptyStringMax(request.resource.data.name, 160)
+          && isNonEmptyStringMax(request.resource.data.phone, 24)
+          && isNonNegInt(request.resource.data.openingBalancePaise)
+          && request.resource.data.status in ["active", "inactive"]
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "name", "phone", "alternatePhone", "email",
+            "address", "city", "state", "postalCode", "openingBalancePaise",
+            "status", "notes", "createdAt", "updatedAt", "createdBy"
+          ]);
+
         allow delete: if hasRole(tenantId, ["owner", "manager"]);
       }
 
+      // ----------------------------------------------------------------
       // SUPPLIERS
+      // ----------------------------------------------------------------
+
       match /suppliers/{documentId} {
         allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
-        allow create, update: if hasRole(tenantId, ["owner", "manager", "pharmacist"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyStringMax(request.resource.data.name, 160)
+          && isNonEmptyStringMax(request.resource.data.phone, 24)
+          && isNonNegInt(request.resource.data.openingBalancePaise)
+          && request.resource.data.status in ["active", "inactive"]
+          && isTimestampMs(request.resource.data.createdAt)
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "name", "companyName", "phone",
+            "alternatePhone", "email", "gstin", "address", "city",
+            "state", "postalCode", "openingBalancePaise", "status",
+            "notes", "createdAt", "updatedAt", "createdBy"
+          ]);
+
+        allow update: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && resource.data.tenantId == tenantId
+          && immutableFieldsUnchanged(["id", "tenantId", "createdAt", "createdBy"])
+          && isNonEmptyStringMax(request.resource.data.name, 160)
+          && isNonEmptyStringMax(request.resource.data.phone, 24)
+          && isNonNegInt(request.resource.data.openingBalancePaise)
+          && request.resource.data.status in ["active", "inactive"]
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "name", "companyName", "phone",
+            "alternatePhone", "email", "gstin", "address", "city",
+            "state", "postalCode", "openingBalancePaise", "status",
+            "notes", "createdAt", "updatedAt", "createdBy"
+          ]);
+
         allow delete: if hasRole(tenantId, ["owner", "manager"]);
       }
 
+      // ----------------------------------------------------------------
       // EXPENSES
+      // ----------------------------------------------------------------
+
       match /expenses/{documentId} {
         allow read: if hasRole(tenantId, ["owner", "manager", "accountant"]);
-        allow create: if hasRole(tenantId, ["owner", "manager", "accountant"]);
-        allow update, delete: if hasRole(tenantId, ["owner", "manager"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "accountant"])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && request.resource.data.category in [
+            "rent", "salary", "electricity", "transport",
+            "maintenance", "office_supplies", "other"
+          ]
+          && isNonEmptyStringMax(request.resource.data.title, 200)
+          && isPosInt(request.resource.data.amountPaise)
+          && isValidPaymentMethod(request.resource.data.paymentMethod)
+          && isTimestampMs(request.resource.data.expenseDate)
+          && isTimestampMs(request.resource.data.createdAt)
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "category", "title", "amountPaise",
+            "paymentMethod", "expenseDate", "description",
+            "referenceNumber", "createdAt", "updatedAt", "createdBy"
+          ]);
+
+        allow update: if hasRole(tenantId, ["owner", "manager"])
+          && resource.data.tenantId == tenantId
+          && immutableFieldsUnchanged(["id", "tenantId", "createdAt", "createdBy"])
+          && request.resource.data.category in [
+            "rent", "salary", "electricity", "transport",
+            "maintenance", "office_supplies", "other"
+          ]
+          && isNonEmptyStringMax(request.resource.data.title, 200)
+          && isPosInt(request.resource.data.amountPaise)
+          && isValidPaymentMethod(request.resource.data.paymentMethod)
+          && isTimestampMs(request.resource.data.expenseDate)
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "category", "title", "amountPaise",
+            "paymentMethod", "expenseDate", "description",
+            "referenceNumber", "createdAt", "updatedAt", "createdBy"
+          ]);
+
+        allow delete: if hasRole(tenantId, ["owner", "manager"]);
       }
 
-      // AUDIT LOGS
+      // ----------------------------------------------------------------
+      // AUDIT LOGS (strictly append-only; actor cannot be spoofed)
+      // ----------------------------------------------------------------
+
       match /auditLogs/{documentId} {
         allow read: if hasRole(tenantId, ["owner", "manager"]);
-        allow create: if isMember(tenantId);
+
+        allow create: if isMember(tenantId)
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "entity", "entityId", "action",
+            "description", "performedBy", "performedByName", "createdAt"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "entity", "entityId", "action",
+            "description", "performedBy", "performedByName",
+            "createdAt", "metadata"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && request.resource.data.entity in [
+            "medicine", "batch", "sale", "purchase", "expense",
+            "customer", "supplier", "staff", "store", "user",
+            "system", "sales_return", "purchase_return", "payment_ledger"
+          ]
+          && isNonEmptyString(request.resource.data.entityId)
+          && request.resource.data.action in [
+            "create", "update", "delete", "approve", "reject",
+            "suspend", "activate", "login", "logout", "role_change",
+            "status_change", "return", "payment", "opening_balance"
+          ]
+          && isNonEmptyStringMax(request.resource.data.description, 500)
+          && request.resource.data.performedBy == request.auth.uid
+          && isNonEmptyStringMax(request.resource.data.performedByName, 160)
+          && isTimestampMs(request.resource.data.createdAt)
+          && (!("metadata" in request.resource.data) || request.resource.data.metadata is map);
+
         allow update, delete: if false;
       }
 
-      // DENY UNKNOWN TENANT COLLECTIONS
+      // DENY ALL UNKNOWN TENANT SUBCOLLECTIONS
       match /{document=**} {
         allow read, write: if false;
       }

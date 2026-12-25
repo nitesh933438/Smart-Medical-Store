@@ -9,7 +9,7 @@ import {
 } from "react";
 
 import type { User } from "firebase/auth";
-import { signOut } from "firebase/auth";
+import { sendEmailVerification, signOut } from "firebase/auth";
 import { doc, onSnapshot, getDoc } from "firebase/firestore";
 
 import { auth, firestore } from "../database/cloud/firebase";
@@ -47,6 +47,7 @@ export function useStoreAccess() {
 
 type AccessState =
   | { status: "loading" }
+  | { status: "verify_email" }
   | { status: "registration" }
   | { status: "pending" }
   | { status: "suspended" }
@@ -80,6 +81,8 @@ export default function AccessGate({
   const [invitationId, setInvitationId] = useState("");
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState("");
+  const [verifyNotice, setVerifyNotice] = useState("");
+  const [verifyBusy, setVerifyBusy] = useState(false);
 
   useEffect(() => {
     clearServiceAccess();
@@ -309,7 +312,9 @@ export default function AccessGate({
               stopStoreListeners();
               latestProfile = null;
               currentTenantId = "";
-              setState({ status: "registration" });
+              setState({
+                status: user.emailVerified ? "registration" : "verify_email",
+              });
               return;
             }
 
@@ -384,6 +389,74 @@ export default function AccessGate({
       <div className="auth-loading">
         <div className="auth-spinner" />
         <span>Verifying your store access...</span>
+      </div>
+    );
+  }
+
+  if (state.status === "verify_email") {
+    const handleResend = async () => {
+      setVerifyBusy(true);
+      setVerifyNotice("");
+      try {
+        await sendEmailVerification(user);
+        setVerifyNotice("Verification email sent. Please check your inbox and spam folder.");
+      } catch {
+        setVerifyNotice("Could not send verification email right now. Please try again shortly.");
+      } finally {
+        setVerifyBusy(false);
+      }
+    };
+
+    const handleRefreshVerification = async () => {
+      setVerifyBusy(true);
+      setVerifyNotice("");
+      try {
+        await user.reload();
+        if (auth?.currentUser?.emailVerified) {
+          setAttempt((value) => value + 1);
+        } else {
+          setVerifyNotice("Email is not verified yet. Open the link from your inbox and try again.");
+        }
+      } catch {
+        setVerifyNotice("Unable to refresh account status. Please try again.");
+      } finally {
+        setVerifyBusy(false);
+      }
+    };
+
+    return (
+      <div className="auth-loading">
+        <div style={{ maxWidth: 440, textAlign: "center", padding: 24 }}>
+          <h2>Verify your email address</h2>
+          <p>
+            Before registering a store or accepting a staff invitation, please
+            verify <strong>{user.email}</strong>.
+          </p>
+          {verifyNotice && (
+            <p role="status" style={{ fontSize: 13, opacity: 0.85 }}>
+              {verifyNotice}
+            </p>
+          )}
+          <div style={{ display: "grid", gap: 10, marginTop: 18 }}>
+            <button
+              type="button"
+              onClick={() => void handleRefreshVerification()}
+              disabled={verifyBusy}
+            >
+              {verifyBusy ? "Checking..." : "I have verified — continue"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleResend()}
+              disabled={verifyBusy}
+            >
+              Resend verification email
+            </button>
+            <button type="button" onClick={handleSignOut} disabled={verifyBusy}>
+              Sign out
+            </button>
+          </div>
+        </div>
       </div>
     );
   }

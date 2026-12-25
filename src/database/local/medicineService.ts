@@ -250,7 +250,10 @@ export async function deleteMedicine(
   tenantId: string,
   medicineId: string,
 ): Promise<void> {
-  assertTenantAccess(tenantId, "Medicines", "manage");
+  const access = assertTenantAccess(tenantId, "Medicines", "manage");
+  if (access.role !== "owner" && access.role !== "manager") {
+    throw new Error("Only the store owner or manager can delete medicines.");
+  }
 
   validateText(tenantId, "Store");
   validateText(medicineId, "Medicine ID");
@@ -268,8 +271,8 @@ export async function deleteMedicine(
       }
 
       const batches = await localDb.batches
-        .where("medicineId")
-        .equals(medicineId)
+        .where("[tenantId+medicineId]")
+        .equals([tenantId, medicineId])
         .toArray();
 
       if (batches.some((batch) => batch.quantity > 0)) {

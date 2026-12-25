@@ -1,5 +1,6 @@
 
-import { assertTenantAccess } from "./serviceAccess";
+import { assertPermission, assertTenantAccess } from "./serviceAccess";
+import { canDeleteStoreRecord } from "../../app/permissions";
 
 import Dexie from "dexie";
 
@@ -161,14 +162,14 @@ export async function searchExpenses(
 export async function addExpense(
   input: CreateExpenseInput
 ): Promise<ExpenseRecord> {
-  assertTenantAccess(input.tenantId, "Expenses", "manage");
+  const access = assertTenantAccess(input.tenantId, "Expenses", "manage");
 
   if (!input.tenantId.trim()) {
     throw new Error("Store information is required.");
   }
 
-  if (!input.createdBy.trim()) {
-    throw new Error("User information is required.");
+  if (!input.createdBy.trim() || input.createdBy !== access.userId) {
+    throw new Error("The active user does not match the expense creator.");
   }
 
   validateExpense(input);
@@ -264,7 +265,11 @@ export async function deleteExpense(
   tenantId: string,
   expenseId: string
 ): Promise<void> {
-  assertTenantAccess(tenantId, "Expenses", "manage");
+  const access = assertTenantAccess(tenantId, "Expenses", "manage");
+  assertPermission(
+    canDeleteStoreRecord(access.role),
+    "Only the store owner or manager can delete expenses.",
+  );
 
   const existing = await localDb.expenses.get(expenseId);
 

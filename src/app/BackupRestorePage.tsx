@@ -12,11 +12,14 @@ import {
 } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
+import { canManagePage } from "./permissions";
 import {
   createStoreBackup,
   parseStoreBackup,
   restoreStoreBackup,
 } from "../database/local/backupService";
+
+import { formatLocalDateKey } from "../utils/format";
 
 import "./BackupRestorePage.css";
 
@@ -31,7 +34,7 @@ export default function BackupRestorePage() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [restoreCompleted, setRestoreCompleted] = useState(false);
 
-  const canManage = access.role === "owner";
+  const canManage = canManagePage(access.role, "Backup & Restore");
 
   async function handleDownloadBackup() {
     if (!access.tenantId) {
@@ -55,9 +58,7 @@ export default function BackupRestorePage() {
       const link = document.createElement("a");
 
       link.href = url;
-      link.download = `smart-medical-store-backup-${new Date()
-        .toISOString()
-        .slice(0, 10)}.json`;
+      link.download = `smart-medical-store-backup-${formatLocalDateKey()}.json`;
 
       document.body.appendChild(link);
       link.click();

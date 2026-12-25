@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
+import { canDeleteStoreRecord, canManagePage } from "./permissions";
 import {
   addSupplier,
   deleteSupplier,
@@ -68,6 +69,8 @@ export default function SuppliersPage() {
   const { access } = useStoreAccess();
   const tenantId = access.tenantId;
   const userId = access.userId;
+  const canManage = canManagePage(access.role, "Suppliers");
+  const canDelete = canDeleteStoreRecord(access.role);
 
   const [suppliers, setSuppliers] = useState<SupplierRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -323,10 +326,12 @@ export default function SuppliersPage() {
           <p>Manage medicine distributors and supplier accounts.</p>
         </div>
 
-        <button className="supplier-primary-btn" onClick={openAddForm}>
-          <Plus size={18} />
-          Add Supplier
-        </button>
+        {canManage && (
+          <button className="supplier-primary-btn" onClick={openAddForm}>
+            <Plus size={18} />
+            Add Supplier
+          </button>
+        )}
       </div>
 
       {notice && (
@@ -408,7 +413,7 @@ export default function SuppliersPage() {
                   <th>Location</th>
                   <th>Opening Balance</th>
                   <th>Status</th>
-                  <th>Actions</th>
+                  {canManage && <th>Actions</th>}
                 </tr>
               </thead>
 
@@ -444,37 +449,41 @@ export default function SuppliersPage() {
                       </span>
                     </td>
 
-                    <td>
-                      <div className="supplier-actions">
-                        <button
-                          className="supplier-icon-btn"
-                          title="Edit supplier"
-                          onClick={() => openEditForm(supplier)}
-                        >
-                          <Pencil size={16} />
-                        </button>
+                    {canManage && (
+                      <td>
+                        <div className="supplier-actions">
+                          <button
+                            className="supplier-icon-btn"
+                            title="Edit supplier"
+                            onClick={() => openEditForm(supplier)}
+                          >
+                            <Pencil size={16} />
+                          </button>
 
-                        <button
-                          className="supplier-icon-btn"
-                          title={
-                            supplier.status === "active"
-                              ? "Deactivate supplier"
-                              : "Activate supplier"
-                          }
-                          onClick={() => void toggleStatus(supplier)}
-                        >
-                          <Power size={16} />
-                        </button>
+                          <button
+                            className="supplier-icon-btn"
+                            title={
+                              supplier.status === "active"
+                                ? "Deactivate supplier"
+                                : "Activate supplier"
+                            }
+                            onClick={() => void toggleStatus(supplier)}
+                          >
+                            <Power size={16} />
+                          </button>
 
-                        <button
-                          className="supplier-icon-btn danger"
-                          title="Delete supplier"
-                          onClick={() => void removeSupplier(supplier)}
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      </div>
-                    </td>
+                          {canDelete && (
+                            <button
+                              className="supplier-icon-btn danger"
+                              title="Delete supplier"
+                              onClick={() => void removeSupplier(supplier)}
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -606,7 +615,7 @@ export default function SuppliersPage() {
                 </label>
 
                 <label>
-                  Opening Balance (â‚¹)
+                  Opening Balance (₹)
                   <input
                     type="number"
                     min="0"

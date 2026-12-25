@@ -60,6 +60,7 @@ import "./ReturnsLedgerPage.css";
 
 import {
   canAccessPage,
+  canManagePage,
   type StorePage,
 } from "./permissions";
 
@@ -120,10 +121,17 @@ function Dashboard() {
   const [themePreference, setThemePreference] =
     useState<ThemePreference>(readSavedTheme);
 
-  const [systemDark, setSystemDark] = useState(() =>
-    typeof window !== "undefined" &&
-    window.matchMedia("(prefers-color-scheme: dark)").matches
-  );
+  const [systemDark, setSystemDark] = useState(() => {
+    try {
+      return (
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-color-scheme: dark)").matches
+      );
+    } catch {
+      return false;
+    }
+  });
 
   const dark =
     themePreference === "dark" ||
@@ -165,6 +173,13 @@ function Dashboard() {
 
   // Operating system theme changes
   useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+
     const media = window.matchMedia(
       "(prefers-color-scheme: dark)"
     );
@@ -353,49 +368,57 @@ function Dashboard() {
                 </div>
 
                 <div className="quick-grid">
-                  <button
-                    type="button"
-                    onClick={() => openPage("New Sale")}
-                  >
-                    <span className="quick-icon teal">
-                      <ShoppingCart />
-                    </span>
-                    <b>Create a sale</b>
-                    <small>Open sales workspace</small>
-                  </button>
+                  {canManagePage(access.role, "New Sale") && (
+                    <button
+                      type="button"
+                      onClick={() => openPage("New Sale")}
+                    >
+                      <span className="quick-icon teal">
+                        <ShoppingCart />
+                      </span>
+                      <b>Create a sale</b>
+                      <small>Open sales workspace</small>
+                    </button>
+                  )}
 
-                  <button
-                    type="button"
-                    onClick={() => openPage("Medicines")}
-                  >
-                    <span className="quick-icon blue">
-                      <PackagePlus />
-                    </span>
-                    <b>Add medicine</b>
-                    <small>Open medicine catalog</small>
-                  </button>
+                  {canManagePage(access.role, "Medicines") && (
+                    <button
+                      type="button"
+                      onClick={() => openPage("Medicines")}
+                    >
+                      <span className="quick-icon blue">
+                        <PackagePlus />
+                      </span>
+                      <b>Add medicine</b>
+                      <small>Open medicine catalog</small>
+                    </button>
+                  )}
 
-                  <button
-                    type="button"
-                    onClick={() => openPage("Purchases")}
-                  >
-                    <span className="quick-icon purple">
-                      <Boxes />
-                    </span>
-                    <b>Record purchase</b>
-                    <small>Open purchase workspace</small>
-                  </button>
+                  {canManagePage(access.role, "Purchases") && (
+                    <button
+                      type="button"
+                      onClick={() => openPage("Purchases")}
+                    >
+                      <span className="quick-icon purple">
+                        <Boxes />
+                      </span>
+                      <b>Record purchase</b>
+                      <small>Open purchase workspace</small>
+                    </button>
+                  )}
 
-                  <button
-                    type="button"
-                    onClick={() => openPage("Customers")}
-                  >
-                    <span className="quick-icon amber">
-                      <Users />
-                    </span>
-                    <b>Add customer</b>
-                    <small>Open customer records</small>
-                  </button>
+                  {canManagePage(access.role, "Customers") && (
+                    <button
+                      type="button"
+                      onClick={() => openPage("Customers")}
+                    >
+                      <span className="quick-icon amber">
+                        <Users />
+                      </span>
+                      <b>Add customer</b>
+                      <small>Open customer records</small>
+                    </button>
+                  )}
                 </div>
               </article>
 

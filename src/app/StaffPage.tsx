@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
+import { canAccessPage, canManagePage } from "./permissions";
 
 import {
   createStaffInvitation,
@@ -53,7 +54,8 @@ export default function StaffPage() {
   const { access } = useStoreAccess();
   const tenantId = access.tenantId;
   const userId = access.userId;
-  const isOwner = access.role === "owner";
+  const canView = canAccessPage(access.role, "Staff & Permissions");
+  const canManage = canManagePage(access.role, "Staff & Permissions");
 
   const [members, setMembers] = useState<StaffMember[]>([]);
   const [invitations, setInvitations] = useState<StaffInvitation[]>([]);
@@ -91,7 +93,7 @@ export default function StaffPage() {
   };
 
   const loadData = useCallback(async () => {
-    if (!tenantId || !isOwner) {
+    if (!tenantId || !canView) {
       setLoading(false);
       return;
     }
@@ -116,7 +118,7 @@ export default function StaffPage() {
     } finally {
       setLoading(false);
     }
-  }, [tenantId, isOwner]);
+  }, [tenantId, canView]);
 
   useEffect(() => {
     void loadData();
@@ -127,7 +129,7 @@ export default function StaffPage() {
   ) {
     event.preventDefault();
 
-    if (!tenantId || !userId || creating) {
+    if (!tenantId || !userId || !canManage || creating) {
       if (!tenantId || !userId) {
         setError("Store information is unavailable.");
       }
@@ -184,7 +186,7 @@ export default function StaffPage() {
   }
 
   async function handleCancelInvitation(invitation: StaffInvitation) {
-    if (!tenantId || busyAction) return;
+    if (!tenantId || !canManage || busyAction) return;
 
     const confirmed = window.confirm(
       "Are you sure you want to cancel this invitation?"
@@ -239,7 +241,7 @@ export default function StaffPage() {
     member: StaffMember,
     role: StaffRole
   ) {
-    if (!tenantId || busyAction || member.role === role) return;
+    if (!tenantId || !canManage || busyAction || member.role === role) return;
 
     setBusyAction(member.userId);
     setError("");
@@ -285,7 +287,7 @@ export default function StaffPage() {
   }
 
   async function handleStatusChange(member: StaffMember) {
-    if (!tenantId || busyAction) return;
+    if (!tenantId || !canManage || busyAction) return;
 
     const nextStatus =
       member.status === "active" ? "suspended" : "active";
@@ -357,14 +359,13 @@ export default function StaffPage() {
     }
   }
 
-  if (!isOwner) {
+  if (!canView) {
     return (
       <section className="panel staff-access-denied">
         <ShieldCheck size={32} />
-        <h2>Owner permission required</h2>
+        <h2>Restricted access</h2>
         <p>
-          Only the store owner can manage staff invitations and
-          permissions.
+          Only the store owner and manager can view staff information.
         </p>
       </section>
     );
@@ -432,64 +433,66 @@ export default function StaffPage() {
         </article>
       </div>
 
-      <div className="staff-card">
-        <div className="staff-card-heading">
-          <div>
-            <h2>Invite a team member</h2>
-            <p>
-              Create an invitation for an employee's email address.
-            </p>
+      {canManage && (
+        <div className="staff-card">
+          <div className="staff-card-heading">
+            <div>
+              <h2>Invite a team member</h2>
+              <p>
+                Create an invitation for an employee's email address.
+              </p>
+            </div>
+            <div className="staff-heading-icon">
+              <Plus size={20} />
+            </div>
           </div>
-          <div className="staff-heading-icon">
-            <Plus size={20} />
-          </div>
-        </div>
 
-        <form
-          className="staff-invite-form"
-          onSubmit={handleCreateInvitation}
-        >
-          <label>
-            Employee email
-            <input
-              type="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              placeholder="employee@example.com"
-              required
-            />
-          </label>
-
-          <label>
-            Assign role
-            <select
-              value={selectedRole}
-              onChange={(event) =>
-                setSelectedRole(event.target.value as InvitationRole)
-              }
-            >
-              {roles.map((role) => (
-                <option value={role} key={role}>
-                  {roleLabels[role]}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <button
-            type="submit"
-            disabled={creating || !email.trim()}
+          <form
+            className="staff-invite-form"
+            onSubmit={handleCreateInvitation}
           >
-            <Plus size={17} />
-            {creating ? "Creating..." : "Create invitation"}
-          </button>
-        </form>
+            <label>
+              Employee email
+              <input
+                type="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                placeholder="employee@example.com"
+                required
+              />
+            </label>
 
-        <p className="staff-form-note">
-          Share the Store ID and Invitation ID with the employee
-          manually. Automatic email delivery will be added separately.
-        </p>
-      </div>
+            <label>
+              Assign role
+              <select
+                value={selectedRole}
+                onChange={(event) =>
+                  setSelectedRole(event.target.value as InvitationRole)
+                }
+              >
+                {roles.map((role) => (
+                  <option value={role} key={role}>
+                    {roleLabels[role]}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <button
+              type="submit"
+              disabled={creating || !email.trim()}
+            >
+              <Plus size={17} />
+              {creating ? "Creating..." : "Create invitation"}
+            </button>
+          </form>
+
+          <p className="staff-form-note">
+            Share the Store ID and Invitation ID with the employee
+            manually. Automatic email delivery will be added separately.
+          </p>
+        </div>
+      )}
 
       <div className="staff-card">
         <div className="staff-card-heading">
@@ -542,17 +545,19 @@ export default function StaffPage() {
                           )}
                         </button>
 
-                        <button
-                          type="button"
-                          title="Cancel invitation"
-                          className="danger"
-                          disabled={Boolean(busyAction)}
-                          onClick={() =>
-                            void handleCancelInvitation(invitation)
-                          }
-                        >
-                          <X size={16} />
-                        </button>
+                        {canManage && (
+                          <button
+                            type="button"
+                            title="Cancel invitation"
+                            className="danger"
+                            disabled={Boolean(busyAction)}
+                            onClick={() =>
+                              void handleCancelInvitation(invitation)
+                            }
+                          >
+                            <X size={16} />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -588,7 +593,7 @@ export default function StaffPage() {
                   <th>Employee</th>
                   <th>Role</th>
                   <th>Status</th>
-                  <th>Manage</th>
+                  {canManage && <th>Manage</th>}
                 </tr>
               </thead>
 
@@ -610,22 +615,26 @@ export default function StaffPage() {
                     </td>
 
                     <td>
-                      <select
-                        value={member.role}
-                        disabled={Boolean(busyAction)}
-                        onChange={(event) =>
-                          void handleRoleChange(
-                            member,
-                            event.target.value as StaffRole
-                          )
-                        }
-                      >
-                        {roles.map((role) => (
-                          <option value={role} key={role}>
-                            {roleLabels[role]}
-                          </option>
-                        ))}
-                      </select>
+                      {canManage ? (
+                        <select
+                          value={member.role}
+                          disabled={Boolean(busyAction) || member.userId === userId}
+                          onChange={(event) =>
+                            void handleRoleChange(
+                              member,
+                              event.target.value as StaffRole
+                            )
+                          }
+                        >
+                          {roles.map((role) => (
+                            <option value={role} key={role}>
+                              {roleLabels[role]}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span>{roleLabels[member.role]}</span>
+                      )}
                     </td>
 
                     <td>
@@ -634,21 +643,23 @@ export default function StaffPage() {
                       </span>
                     </td>
 
-                    <td>
-                      <button
-                        type="button"
-                        className={`staff-status-button ${
-                          member.status === "active" ? "suspend" : "activate"
-                        }`}
-                        disabled={Boolean(busyAction)}
-                        onClick={() => void handleStatusChange(member)}
-                      >
-                        <UserMinus size={15} />
-                        {member.status === "active"
-                          ? "Suspend"
-                          : "Activate"}
-                      </button>
-                    </td>
+                    {canManage && (
+                      <td>
+                        <button
+                          type="button"
+                          className={`staff-status-button ${
+                            member.status === "active" ? "suspend" : "activate"
+                          }`}
+                          disabled={Boolean(busyAction) || member.userId === userId}
+                          onClick={() => void handleStatusChange(member)}
+                        >
+                          <UserMinus size={15} />
+                          {member.status === "active"
+                            ? "Suspend"
+                            : "Activate"}
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

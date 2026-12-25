@@ -1,6 +1,7 @@
 
 import { assertTenantAccess } from "./serviceAccess";
 import { localDb } from "./db";
+import { formatLocalDateKey } from "../../utils/format";
 
 import type {
   BatchRecord,
@@ -167,9 +168,12 @@ export async function searchSales(
 }
 
 export async function createSale(input: CreateSaleInput) {
-  assertTenantAccess(input.tenantId, "New Sale", "manage");
+  const access = assertTenantAccess(input.tenantId, "New Sale", "manage");
 
   validateActor(input.createdBy);
+  if (input.createdBy !== access.userId) {
+    throw new Error("The active user does not match the sale creator.");
+  }
   validateInput(input);
 
   return localDb.transaction(
@@ -489,7 +493,8 @@ export async function getSaleItems(
   tenantId: string,
   saleId: string,
 ) {
-  if (!tenantId || !saleId) return [];
+  assertTenantAccess(tenantId, "New Sale", "view");
+  if (!saleId.trim()) return [];
 
   const sale = await getSaleById(tenantId, saleId);
 
@@ -559,7 +564,7 @@ export async function getDailySalesSummary(
     );
 
     return {
-      date: date.toISOString().slice(0, 10),
+      date: formatLocalDateKey(date),
       label: date.toLocaleDateString("en-IN", {
         day: "2-digit",
         month: "short",

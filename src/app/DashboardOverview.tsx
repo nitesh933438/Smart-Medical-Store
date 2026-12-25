@@ -21,7 +21,9 @@ import {
   getInventorySummary,
 } from "../database/local/inventoryService";
 import { getAuditLogs } from "../database/local/auditService";
-import { localDb } from "../database/local/db";
+import { getMedicines } from "../database/local/medicineService";
+import { useStoreAccess } from "./AccessGate";
+import { canAccessPage } from "./permissions";
 import type { AuditLogRecord } from "../types/domain";
 
 import "./DashboardOverview.css";
@@ -93,6 +95,9 @@ function formatDate(timestamp: number) {
 }
 
 export default function DashboardOverview({ tenantId }: Props) {
+  const { access } = useStoreAccess();
+  const role = access.role;
+
   const [data, setData] = useState<DashboardData>(emptyData);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -113,6 +118,12 @@ export default function DashboardOverview({ tenantId }: Props) {
     }
 
     try {
+      const canViewSales = canAccessPage(role, "New Sale");
+      const canViewPurchases = canAccessPage(role, "Purchases");
+      const canViewInventory = canAccessPage(role, "Inventory & Batches");
+      const canViewMedicines = canAccessPage(role, "Medicines");
+      const canViewAuditLogs = canAccessPage(role, "Audit Logs");
+
       const [
         sales,
         purchases,
@@ -122,13 +133,21 @@ export default function DashboardOverview({ tenantId }: Props) {
         inventorySummary,
         dailySales,
       ] = await Promise.all([
-        getSales(tenantId),
-        getPurchases(tenantId),
-        getBatches(tenantId),
-        localDb.medicines.where("tenantId").equals(tenantId).toArray(),
-        getAuditLogs(tenantId, 8),
-        getInventorySummary(tenantId),
-        getDailySalesSummary(tenantId, 7),
+        canViewSales ? getSales(tenantId) : Promise.resolve([]),
+        canViewPurchases ? getPurchases(tenantId) : Promise.resolve([]),
+        canViewInventory ? getBatches(tenantId) : Promise.resolve([]),
+        canViewMedicines ? getMedicines(tenantId) : Promise.resolve([]),
+        canViewAuditLogs ? getAuditLogs(tenantId, 8) : Promise.resolve([]),
+        canViewInventory
+          ? getInventorySummary(tenantId)
+          : Promise.resolve({
+              totalBatches: 0,
+              totalUnits: 0,
+              expiredBatches: 0,
+              expiringSoon: 0,
+              stockValuePaise: 0,
+            }),
+        canViewSales ? getDailySalesSummary(tenantId, 7) : Promise.resolve([]),
       ]);
 
       const now = new Date();
@@ -252,7 +271,7 @@ export default function DashboardOverview({ tenantId }: Props) {
         setLoading(false);
       }
     }
-  }, [tenantId]);
+  }, [tenantId, role]);
 
   useEffect(() => {
     mounted.current = true;

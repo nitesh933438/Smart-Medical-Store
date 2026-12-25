@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
+import { canAccessPage } from "./permissions";
 import { getAuditLogs } from "../database/local/auditService";
 import type { AuditLogRecord } from "../types/domain";
 import "./AuditLogsPage.css";
@@ -21,10 +22,7 @@ export default function AuditLogsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const canView =
-    access.role === "owner" ||
-    access.role === "manager" ||
-    access.isSuperAdmin;
+  const canView = canAccessPage(access.role, "Audit Logs");
 
   async function loadLogs() {
     if (!access.tenantId || !canView) {

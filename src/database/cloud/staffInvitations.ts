@@ -100,6 +100,16 @@ export async function createStaffInvitation(
     throw new Error("You cannot invite your own account.");
   }
 
+  const existingPendingQuery = query(
+    collection(db, "tenants", cleanTenantId, "staffInvitations"),
+    where("status", "==", "pending"),
+    where("email", "==", cleanEmail),
+  );
+  const existingPending = await getDocs(existingPendingQuery);
+  if (!existingPending.empty) {
+    throw new Error("A pending invitation already exists for this email address.");
+  }
+
   const invitationRef = doc(
     collection(db, "tenants", cleanTenantId, "staffInvitations")
   );
@@ -217,6 +227,12 @@ export async function acceptStaffInvitation(
 
   if (!email) {
     throw new Error("Your account must have an email address.");
+  }
+
+  if (!user.emailVerified) {
+    throw new Error(
+      "Please verify your email address before accepting a staff invitation."
+    );
   }
 
   const invitationRef = doc(

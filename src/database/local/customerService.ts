@@ -1,6 +1,7 @@
-﻿import "./returnsDatabase";
+import "./returnsDatabase";
 import Dexie from "dexie";
-import { assertTenantAccess } from "./serviceAccess";
+import { assertPermission, assertTenantAccess } from "./serviceAccess";
+import { canDeleteStoreRecord } from "../../app/permissions";
 import { localDb } from "./db";
 import type {
   AuditLogRecord,
@@ -434,7 +435,11 @@ export async function deleteCustomer(
   tenantId: string,
   customerId: string,
 ): Promise<void> {
-  assertTenantAccess(tenantId, "Customers", "manage");
+  const access = assertTenantAccess(tenantId, "Customers", "manage");
+  assertPermission(
+    canDeleteStoreRecord(access.role),
+    "Only the store owner or manager can delete customers.",
+  );
 
   await localDb.transaction(
     "rw",
