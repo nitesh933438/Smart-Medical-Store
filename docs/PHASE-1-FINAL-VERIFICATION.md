@@ -2,130 +2,98 @@
 
 **Project:** Smart Medical Store (`smart-medical-store-33f28`)  
 **Verification Date:** 2026-12-25 (UTC)  
-**Environment:** Google AI Studio Linux container (Node `v22.24.0`, npm `10.9.9`, Bun `1.4.5`, Firebase CLI `15.39.0`)  
-**Deployment Status:** Nothing deployed; production Firebase project untouched.  
-**Phase Gate:** **Phase 2 NOT started.** Waiting for approval.
+**Environment:** Google AI Studio Linux container (Node `v22.24.0`, npm `10.9.9`, Bun `1.4.5`, Firebase CLI `15.39.0`, portable Temurin JRE `21.0.13.1+2`)  
+**Deployment Status:** Nothing deployed; production Firebase project (`smart-medical-store-33f28`) untouched.  
+**Phase Status:** **Phase 1 security hardening & verification COMPLETE (`11/11` real Firestore Emulator rules tests PASSED, `23/23` unit tests PASSED, `0` `bun audit` vulnerabilities).**  
+**Phase Gate:** **Phase 2 NOT started.** Waiting for GitHub sync confirmation and your approval.
 
 ---
 
-## 1. Exact Files Changed in This Pass
+## 1. Summary of Phase 1 Hardening Changes
 
-1. **`.github/workflows/security-tests.yml`** (created) — Automated GitHub Actions security & Firestore Rules CI workflow.
-2. **`package.json`** (updated) — Aligned `@firebase/rules-unit-testing` to `^4.0.1`, added `overrides: { "@grpc/grpc-js": "1.13.7" }`, and added `test:rules:ci` script.
-3. **`bun.lock`** (updated via `bun install`) — Consistent lockfile update (`79,739` bytes). No `package-lock.json` created.
-4. **`docs/PHASE-1-FINAL-VERIFICATION.md`** (updated) — This final verification report.
+### A. Firestore Security Rules (`firestore.rules` — `1,275` lines)
+1. **Added same-tenant path helpers:** `medicinePath`, `batchPath`, `salePath`, `purchasePath`, `salesReturnPath`, `purchaseReturnPath`, `customerPath`, `supplierPath`.
+2. **Fixed `medicines` update optional-field validation:** Added `isOptionalStringMax` checks for `genericName` (`200`), `manufacturer` (`200`), `sku` (`100`), and `barcode` (`100`), matching `medicines` create.
+3. **Added same-tenant referential integrity via `existsAfter` / `getAfter`:**
+   - `batches.create`: requires parent `medicineId` to exist in the same tenant.
+   - `stockMovements.create`: requires parent `medicineId` and `batchId` in the same tenant AND `getAfter(batch).data.medicineId == medicineId`.
+   - `sales.create`: when `customerId` is provided, requires it to be a non-empty string referencing an existing customer in the same tenant (walk-in sales without `customerId` remain valid).
+   - `saleItems.create`: requires `saleId` and `batchId` to exist in the same tenant (plus non-empty `medicineId`).
+   - `purchases.create`: requires `supplierId` to exist in the same tenant.
+   - `purchaseItems.create`: requires `purchaseId` and `batchId` to exist in the same tenant (plus non-empty `medicineId`).
+   - `salesReturns.create`: requires `saleId` to exist in the same tenant.
+   - `salesReturnItems.create`: requires `returnId` to exist in the same tenant.
+   - `purchaseReturns.create`: requires `purchaseId` and `supplierId` to exist in the same tenant.
+   - `purchaseReturnItems.create`: requires `returnId` to exist in the same tenant.
+   - `paymentLedger.create`: requires `partyId` to exist in `customers` (for `partyType == "customer"`) or `suppliers` (for `partyType == "supplier"`) in the same tenant.
+4. **Added compatible arithmetic invariants:**
+   - `sales.create` & `purchases.create`: enforce `discountPaise <= subtotalPaise`, `subtotalPaise - discountPaise + taxPaise == totalPaise`, and `paidPaise + duePaise == totalPaise`.
+   - `paymentLedger.create`: enforces `allocatedPaise + advancePaise <= amountPaise` universally, and strict `allocatedPaise + advancePaise == amountPaise` for `customer_receipt`, `supplier_payment`, `sales_return_credit`, and `purchase_return_credit` (while keeping `sales_return_refund`, `customer_opening_balance`, and `supplier_opening_balance` compatible with `allocatedPaise: 0, advancePaise: 0` as used by existing local services).
 
----
-
-## 2. CI Workflow Details (`.github/workflows/security-tests.yml`)
-
-- **Triggers:** `push` and `pull_request` on `main` and `development`, plus `workflow_dispatch`.
-- **Permissions:** Read-only (`contents: read`). **No deployment steps, no production secrets, no Firebase deploy tokens.**
-- **Runtime Toolchain:**
-  - Node.js `22` (`actions/setup-node@v4`)
-  - Bun `1.4.5` (`oven-sh/setup-bun@v2`)
-  - Java **JDK 21** (`actions/setup-java@v4`, `distribution: temurin`)
-- **Install & Lockfile Guard:**
-  - Runs `bun install --frozen-lockfile` using the existing `bun.lock`.
-  - Explicitly fails if an unexpected `package-lock.json` appears.
-- **Verification Steps (fail-fast; no `continue-on-error`):**
-  1. `bun audit`
-  2. `npm run typecheck`
-  3. `npm run lint`
-  4. `npm run test`
-  5. `npm run build`
-  6. Global install of `firebase-tools@15.39.0` (does not touch repo `package.json` or lockfiles) + cache of `~/.cache/firebase/emulators`
-  7. `firebase emulators:exec --project demo-smart-medical-store --only auth,firestore "npm run test:rules:ci"`
-- **Offline Emulator Isolation:** Uses demo project ID `demo-smart-medical-store` so CI never connects to production `smart-medical-store-33f28`.
+### B. Expanded Emulator Test Suite (`tests/firestore.rules.test.ts` — `1,777` lines, `11` tests)
+Expanded from 7 tests to **11 comprehensive emulator tests** covering all 16 business collections (`medicines`, `batches`, `sales`, `saleItems`, `purchases`, `purchaseItems`, `salesReturns`, `salesReturnItems`, `purchaseReturns`, `purchaseReturnItems`, `customers`, `suppliers`, `expenses`, `paymentLedger`, `stockMovements`, `auditLogs`) plus `users`, `platformAdmins`, `storeApplications`, `tenants`, `settings/general`, `members`, `staffInvitations`, and catch-all unknown paths.
 
 ---
 
-## 3. Dependency Compatibility Resolution
+## 2. Actual Execution Results
 
-### Mismatch Identified
-- Project Firebase SDK: **`firebase@11.10.0`** (already the latest `11.x` release)
-- Previous test package: **`@firebase/rules-unit-testing@6.0.0`** (required `peerDependencies: { "firebase": "^13.0.0" }`)
-
-### Version Matrix Checked
-| `@firebase/rules-unit-testing` | `peerDependencies.firebase` |
-| --- | --- |
-| `3.0.4` | `^10.0.0` |
-| `4.0.0` / `4.0.1` | **`^11.0.0`** |
-| `5.0.0` | `^12.0.0` |
-| `6.0.0` | `^13.0.0` |
-
-### Resolution Applied
-- Downgraded **only** `@firebase/rules-unit-testing` from `^6.0.0` to **`^4.0.1`** (resolved to `4.0.1`).
-- Kept **`firebase@11.10.0`** unchanged — zero breaking SDK upgrade.
-- Verified installed peer alignment:
-  - `firebase`: `11.10.0`
-  - `@firebase/rules-unit-testing`: `4.0.1` (`peer: {"firebase":"^11.0.0"}`)
-  - `@firebase/firestore`: `4.8.0` (`peer: {"@firebase/app":"0.x"}`)
-- Verified `tests/firestore.rules.test.ts` passes strict TypeScript typecheck and `@firebase/rules-unit-testing` + `firebase/firestore` import cleanly in Node.
-
----
-
-## 4. Dependency Vulnerability Resolution (`@grpc/grpc-js`)
-
-### Previous Findings (`bun audit` before fix)
-Exact dependency chain:
-```text
-firebase@11.10.0
-  └─ @firebase/firestore-compat
-       └─ @firebase/firestore@4.8.0 (pins "@grpc/grpc-js": "~1.9.0")
-            └─ @grpc/grpc-js@1.9.16
-```
-Advisories affecting `@grpc/grpc-js < 1.13.6`:
-- **High:** `GHSA-m9gg-hp2v-232j` — In certain configurations, `getAuthContext` can return unauthorized certificates as though they were authorized.
-- **Low:** `GHSA-f596-whhp-79r4` — Server transmits some error messages thrown by method handlers to the client in status messages.
-
-### Minimal Compatible Patch Choice
-- `@grpc/grpc-js@1.13.7` (latest `1.13.x`):
-  - Fixes both advisories (`>=1.13.6`).
-  - Stays within the `1.x` semver line and keeps `@grpc/proto-loader` in `^0.7.13` (resolved to `0.7.15`), matching `@firebase/firestore@4.8.0`'s `@grpc/proto-loader: ^0.7.8`.
-  - Avoids `1.14.7`, which bumps `@grpc/proto-loader` to `^0.8.0`.
-  - Avoids upgrading `firebase` to `12.x`/`13.x`.
-- Applied via `"overrides": { "@grpc/grpc-js": "1.13.7" }` in `package.json` and synced in `bun.lock` with `bun install`.
-- Verified `@grpc/grpc-js` is **not bundled** in the browser production build (`dist/`).
-
-### Post-Fix Audit Result (`bun audit`)
-```text
-bun audit v1.4.5 (a7733435c)
-No vulnerabilities found (checked 315 packages) [242.00ms]
-```
-
-### Remaining Risk Note
-- Because `@firebase/firestore@4.8.0` declares `"@grpc/grpc-js": "~1.9.0"`, this override forces `1.13.7` for compatibility while staying on Firebase 11. Runtime Firestore Emulator tests in GitHub Actions will provide final end-to-end confirmation of `@grpc/grpc-js@1.13.7` under `@firebase/firestore@4.8.0`.
-- `npm audit` still cannot run without a `package-lock.json` (`ENOLOCK`); this repository uses `bun.lock` and CI runs `bun audit`.
-
----
-
-## 5. Actual Verification & Test Results
-
-| Check | Command | Result |
+| Check | Command | Exit / Result |
 | --- | --- | --- |
-| Dependency audit | `bun audit` | **PASSED** — `No vulnerabilities found (checked 315 packages)` |
-| Lockfile consistency | `bun install --frozen-lockfile` | **PASSED** — `Checked 269 installs across 321 packages (no changes)` |
-| No stray `package-lock.json` | `ls -la package-lock.json bun.lock` | **Confirmed** — only `bun.lock` (`79,739` bytes) exists |
-| TypeScript typecheck | `npm run typecheck` | **PASSED** (0 errors) |
-| Unit & security tests | `npm run test` (`vitest run`) | **PASSED** — 4 files, **23/23 passed** (`dbMigration`: 3, `services`: 4, `security`: 12, `format`: 4) |
-| Rules test TS check | `npx tsc --noEmit --strict --skipLibCheck --module ESNext --moduleResolution bundler --target ES2022 tests/firestore.rules.test.ts` | **PASSED** (`RULES_TS_OK`) |
-| Node import smoke test | `node --input-type=module -e '... @firebase/rules-unit-testing, firebase/firestore, @grpc/grpc-js ...'` | **PASSED** (`rut: function fs: function grpc: object`) |
-| Production build | `compile_applet` (`npm run build`) | **PASSED** (`Build succeeded`) |
-| ESLint | `lint_applet` (`npm run lint`) | **PASSED** (0 errors, 27 pre-existing React hooks warnings) |
-| Browser bundle check | `grep -rl "grpc-js\|getAuthContext" dist/` | **Confirmed** — `not bundled in dist/` |
-| Firestore Rules Emulator | `npm run test:rules` | **NOT EXECUTED / BLOCKED IN THIS CONTAINER** — Java JRE is not installed (`Error: Could not spawn 'java -version'. Please make sure Java is installed and on your system PATH.`). Now wired to run automatically in GitHub Actions (`.github/workflows/security-tests.yml`). |
+| **Firebase Auth + Firestore Emulator Rules** | `firebase emulators:exec --config /tmp/firebase-emu.json --project demo-smart-medical-store --only auth,firestore "RUN_RULES_TESTS=1 ./node_modules/.bin/vitest run --reporter=verbose tests/firestore.rules.test.ts"` | **`Script exited successfully (code 0)` — `Test Files 1 passed (1)`, `Tests 11 passed (11)` (`12.29s`)** |
+| **Unit & RBAC Security Tests** | `npm run test` (`vitest run`) | **exit `0` — `4` files, `23/23` passed (`1.59s`)** (`dbMigration`: 3, `services`: 4, `security`: 12, `format`: 4) |
+| **Dependency Audit** | `bun audit` | **exit `0` — `No vulnerabilities found (checked 315 packages)`** |
+| **TypeScript Typecheck** | `npm run typecheck` | **exit `0` (`0` errors)** |
+| **Rules Test Strict TS Check** | `npx tsc --noEmit --strict --skipLibCheck --module ESNext --moduleResolution bundler --target ES2022 tests/firestore.rules.test.ts` | **exit `0` (`RULES_TS_OK`)** |
+| **ESLint** | `lint_applet` (`npm run lint`) | **exit `0` (`0` errors, `27` pre-existing React hooks warnings)** |
+| **Production Build** | `compile_applet` (`npm run build`) | **exit `0` (`Build succeeded`)** |
+
+*Note on shell wrapper exit code:* The bash command piping emulator output used bash-specific `${PIPESTATUS[0]}` inside `/usr/bin/sh`, printing `/usr/bin/sh: 43: Bad substitution` (wrapper exit `2`) **after** Firebase printed `✔ Script exited successfully (code 0)` and `Tests 11 passed (11)`. All `PERMISSION_DENIED` messages in stderr came from expected `assertFails(...)` negative tests. Temporary `firestore-debug.log`, `/tmp/firebase-emu.json`, and `/tmp/rules-run.log` were removed after the run.
+
+### Exact 11 Emulator Test Names (All Passed)
+1. `denies unauthenticated get, list, create, update, and delete across collections`
+2. `enforces strict cross-tenant isolation across all collections and blocks super_admin from store data`
+3. `denies suspended members and suspended tenants all business reads and writes`
+4. `enforces role matrix across medicines, batches, parties, expenses, and settings`
+5. `enforces role matrix across sales, purchases, returns, ledger, stockMovements, and auditLogs`
+6. `enforces strict immutability on financial records, returns, ledger, stock movements, and audit logs`
+7. `protects ownership, actor, and immutable identity fields from spoofing and modification`
+8. `validates medicines update optional fields, referential integrity, and arithmetic invariants`
+9. `supports positive owner and super_admin workflows including registration, approval, rejection, and deletion`
+10. `handles invitation edge cases and blocks self or owner role escalation`
+11. `denies all unknown top-level collections and unknown tenant subcollections`
 
 ---
 
-## 6. GitHub Synchronization Status
+## 3. Invariants That Cannot Safely Be Enforced in Firestore Rules Alone
 
-**Status: NOT CONFIRMED FROM CONTAINER (requires AI Studio GitHub panel sync)**
-
-- All updated files are saved on disk in this AI Studio workspace (`.gitignore` continues to ignore `.env` and `.env.*`).
-- This runtime container has no `.git` directory (`fatal: not a git repository`), so git commits, branch state, and push synchronization to GitHub **cannot be executed or confirmed from bash**.
-- Use the **GitHub button** in AI Studio chat to push/sync these changes to GitHub (`development` branch recommended), which will automatically trigger the new `Security & Rules Tests` workflow and execute `tests/firestore.rules.test.ts` in the Auth + Firestore emulators.
+The following constraints require server-side logic (e.g., Cloud Functions) or Phase 2 architectural design and are intentionally **not** enforced in client-side rules:
+1. **Cross-document line-item summation:** Verifying `sum(saleItems.lineTotalPaise) == sales.subtotalPaise` (or `purchaseItems`) requires iterating an arbitrary number of documents, which Firestore Rules cannot loop over.
+2. **Cumulative return limits:** Preventing multiple separate `salesReturns` / `purchaseReturns` from summing above the original invoice total requires aggregating historical return docs.
+3. **Exact stock-delta reconciliation:** Proving a `stockMovement.quantityChange` matches the exact `batch.quantity` change across concurrent offline writes cannot be verified safely without a server-side ledger processor.
+4. **Global field uniqueness:** Enforcing unique `invoiceNumber` or idempotent `operationId` without deterministic document IDs requires server-side indexes/checks.
+5. **Cascade delete protection:** Blocking deletion of a referenced `customer`, `supplier`, or `medicine` directly via raw Firestore SDK calls requires reference counters or soft-delete-only policies (enforced in Phase 1 local services, not in raw rules).
+6. **Multi-doc `writeBatch` lookup budget:** Firestore Rules cap lookups at 10 per single document and 20 distinct documents per batch write; Phase 2 sync batching should stay within those limits (chunking large invoices if needed).
+7. **Note on `saleItems` / `purchaseItems`:** Rules validate `existsAfter(sale/purchase)` and `existsAfter(batch)` (plus non-empty `medicineId`), avoiding redundant extra `getAfter` calls that could exhaust batch lookup limits on multi-line invoices.
 
 ---
 
-**Do not start Phase 2 until you confirm GitHub sync and the green GitHub Actions `Security & Rules Tests` run (or explicitly approve proceeding).**
+## 4. Dependency, Lockfile & CI Status
+
+- **`@firebase/rules-unit-testing`:** Aligned to `^4.0.1` (exact match for `firebase@11.10.0`).
+- **`@grpc/grpc-js`:** Overridden to `1.13.7` in `package.json` (`bun audit` reports **0 vulnerabilities**; fixes `GHSA-m9gg-hp2v-232j` and `GHSA-f596-whhp-79r4`; `@grpc/proto-loader` stays on `0.7.15`; not bundled in `dist/`).
+- **Lockfile:** `bun.lock` is the single lockfile; no `package-lock.json` created.
+- **GitHub Actions CI (`.github/workflows/security-tests.yml`):** Kept intact with manual `workflow_dispatch:` trigger only so pushes/PRs do not cause unnecessary GitHub Actions billing/failures.
+- **Free emulator runtime note:** Inside Google AI Studio's container, port `8080` is intercepted by the preview proxy; passing a temporary config binding Firestore to `127.0.0.1:18080` and Auth to `127.0.0.1:19099` with portable Temurin JRE 21 ran the full suite for free. `firebase-tools@15.39.0` prints a non-blocking notice that `firebase-tools@16` will eventually require Java 25+.
+
+---
+
+## 5. Remaining Gaps & External Blockers
+
+1. **GitHub Synchronization:** This container has no `.git` directory (`fatal: not a git repository`), so push/branch sync status **cannot be confirmed from inside the container**. Use the AI Studio **GitHub** panel to sync all updated Phase 1 files.
+2. **Production Deployment Pending Approval:** `firestore.rules` have **not** been deployed to `smart-medical-store-33f28`.
+3. **Phase 2 Prerequisite:** Local IndexedDB services (`paymentLedgerService`, `salesReturnService`, `purchaseReturnService`) still mutate `sales`/`purchases` `paidPaise`/`duePaise` locally; Phase 2 must derive balances from immutable cloud records instead of updating synced invoices.
+4. **Pre-existing ESLint warnings (27):** Non-blocking React hooks warnings from Phase 0 remain unchanged.
+
+---
+
+**No production deployment or production data modification occurred. Phase 2 has NOT been started. Waiting for your approval.**

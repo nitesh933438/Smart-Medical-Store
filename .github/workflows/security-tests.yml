@@ -1,10 +1,8 @@
 name: Security & Rules Tests
 
 on:
-  push:
-    branches: [main, development]
-  pull_request:
-    branches: [main, development]
+  # Manual-only to prevent unnecessary GitHub Actions usage/billing on pushes and PRs.
+  # All security and emulator test steps remain unchanged and can be run on demand.
   workflow_dispatch:
 
 permissions:

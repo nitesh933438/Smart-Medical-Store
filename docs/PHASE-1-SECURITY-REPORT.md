@@ -1,7 +1,7 @@
 # Phase 1 — Security, Firestore Rules & Unified RBAC Report
 
 **Project:** Smart Medical Store (`smart-medical-store-33f28`)  
-**Phase Status:** Implemented & locally verified (Firestore Emulator execution blocked by missing Java runtime in this container)  
+**Phase Status:** Implemented & verified (`11/11` real Firestore Emulator rules tests PASSED, `23/23` unit tests PASSED, `0` `bun audit` vulnerabilities)  
 **Deployment Status:** Nothing deployed; production Firebase project untouched.
 
 ---
@@ -48,12 +48,13 @@
 - `src/app/SalesPage.tsx`, `src/app/PurchasesPage.tsx`, `src/app/SalesReturnsPage.tsx`, `src/app/PurchaseReturnsPage.tsx`, `src/app/CustomersPage.tsx`, `src/app/SuppliersPage.tsx` — Gated create/edit/status/delete controls with `canManagePage` and `canDeleteStoreRecord`.
 
 ### Security Rules & Tests
-- `firestore.rules` — Complete strict rewrite covering every collection, role, ownership field, immutability rule, email verification, lowercase matching, and default deny-all.
+- `firestore.rules` (`1,275` lines) — Strict rules covering every collection, role, ownership field, immutability rule, email verification, lowercase matching, `medicines` update optional-field checks, same-tenant `existsAfter`/`getAfter` referential integrity, compatible arithmetic invariants (`sales`, `purchases`, `paymentLedger`), and default deny-all.
 - `tests/security.test.ts` — 12 Vitest unit tests covering RBAC matrix, tenant isolation, inventory security, actor spoofing, delete restrictions, cashier ledger scoping, and cross-tenant backup rejection.
-- `tests/firestore.rules.test.ts` — 7 comprehensive `@firebase/rules-unit-testing` test cases ready for emulator execution.
+- `tests/firestore.rules.test.ts` (`1,777` lines) — 11 comprehensive `@firebase/rules-unit-testing` emulator tests covering all 16 business collections plus auth/profile/admin/settings/invitation/catch-all paths.
 - `vitest.config.ts` — Excludes `tests/firestore.rules.test.ts` from default `npm run test` unless `RUN_RULES_TESTS=1`.
-- `package.json` — Added `@firebase/rules-unit-testing` (devDependency) and `test:rules` script.
-- `docs/PHASE-1-SECURITY-REPORT.md` — This report.
+- `package.json` — Aligned `@firebase/rules-unit-testing` to `^4.0.1`, added `@grpc/grpc-js: 1.13.7` override, and added `test:rules` / `test:rules:ci` scripts.
+- `.github/workflows/security-tests.yml` — Manual `workflow_dispatch:` CI workflow (no automatic paid runs on push/PR).
+- `docs/PHASE-1-SECURITY-REPORT.md` & `docs/PHASE-1-FINAL-VERIFICATION.md` — Synchronized final reports.
 
 ---
 
@@ -114,18 +115,18 @@ All business subcollections live under `/tenants/{tenantId}/...` and strictly re
 | `settings/general` | Active member | Active `owner` | Active `owner` | Denied | `updatedBy == uid`, valid theme |
 | `members/{userId}` | Self (active/suspended) or active `owner`/`manager` | Platform admin (owner) or verified invitee (staff) | Active `owner` (not self, not owner) | Denied | Prevents self-escalation |
 | `staffInvitations/{id}` | Active `owner`/`manager`, or verified invited email (`pending`) | Active `owner` (lowercase email) | Active `owner` cancel, or verified invitee accept | Denied | Atomic acceptance cross-checks |
-| `medicines/{id}` | Active member | `owner`, `manager`, `pharmacist` | `owner`, `manager`, `pharmacist` | `owner`, `manager` | Immutable `id`, `tenantId`, `createdAt` |
-| `batches/{id}` | Active member | `owner`, `manager`, `pharmacist` | `owner`, `manager`, `pharmacist` | `owner`, `manager` (`quantity == 0`) | `purchasePaise <= mrpPaise`, non-neg qty, immutable keys |
-| `stockMovements/{id}` | `owner`, `manager`, `pharmacist`, `accountant` | `owner`/`manager`/`pharmacist` (all types); `cashier` (`sale < 0` or `return > 0`) | Denied | Denied | Strictly append-only, `createdBy == uid` |
-| `sales/{id}` | `owner`, `manager`, `pharmacist`, `cashier`, `accountant` | `owner`, `manager`, `cashier` | Denied | Denied | `paidPaise + duePaise == totalPaise`, immutable |
-| `saleItems/{id}` | `owner`, `manager`, `pharmacist`, `cashier`, `accountant` | `owner`, `manager`, `cashier` | Denied | Denied | Positive qty, immutable |
-| `purchases/{id}` | `owner`, `manager`, `pharmacist`, `accountant` | `owner`, `manager`, `pharmacist` | Denied | Denied | `paidPaise + duePaise == totalPaise`, immutable |
-| `purchaseItems/{id}` | `owner`, `manager`, `pharmacist`, `accountant` | `owner`, `manager`, `pharmacist` | Denied | Denied | `purchasePricePaise <= mrpPaise`, immutable |
-| `salesReturns/{id}` | `owner`, `manager`, `pharmacist`, `cashier`, `accountant` | `owner`, `manager`, `cashier` | Denied | Denied | Valid date key, positive return paise, immutable |
-| `salesReturnItems/{id}` | `owner`, `manager`, `pharmacist`, `cashier`, `accountant` | `owner`, `manager`, `cashier` | Denied | Denied | Positive qty, boolean `restockable`, immutable |
-| `purchaseReturns/{id}` | `owner`, `manager`, `pharmacist`, `accountant` | `owner`, `manager`, `pharmacist` | Denied | Denied | Valid date key, positive return paise, immutable |
-| `purchaseReturnItems/{id}` | `owner`, `manager`, `pharmacist`, `accountant` | `owner`, `manager`, `pharmacist` | Denied | Denied | Positive qty, immutable |
-| `paymentLedger/{id}` | `owner`, `manager`, `accountant`; `cashier` (`partyType == "customer"`) | `owner`/`manager`/`accountant` (all); `cashier` (customer receipts/returns only) | Denied | Denied | Strictly immutable, `createdBy == uid` |
+| `medicines/{id}` | Active member | `owner`, `manager`, `pharmacist` | `owner`, `manager`, `pharmacist` | `owner`, `manager` | Immutable `id`, `tenantId`, `createdAt`; optional string max lengths enforced on create and update |
+| `batches/{id}` | Active member | `owner`, `manager`, `pharmacist` | `owner`, `manager`, `pharmacist` | `owner`, `manager` (`quantity == 0`) | `existsAfter(medicine)`, `purchasePaise <= mrpPaise`, non-neg qty, immutable keys |
+| `stockMovements/{id}` | `owner`, `manager`, `pharmacist`, `accountant` | `owner`/`manager`/`pharmacist` (all types); `cashier` (`sale < 0` or `return > 0`) | Denied | Denied | `existsAfter(medicine)` + `getAfter(batch).medicineId == medicineId`, append-only, `createdBy == uid` |
+| `sales/{id}` | `owner`, `manager`, `pharmacist`, `cashier`, `accountant` | `owner`, `manager`, `cashier` | Denied | Denied | `discount <= subtotal`, `subtotal - discount + tax == total`, `paid + due == total`, optional `customerId` must exist, immutable |
+| `saleItems/{id}` | `owner`, `manager`, `pharmacist`, `cashier`, `accountant` | `owner`, `manager`, `cashier` | Denied | Denied | `existsAfter(sale)` + `existsAfter(batch)`, positive qty, immutable |
+| `purchases/{id}` | `owner`, `manager`, `pharmacist`, `accountant` | `owner`, `manager`, `pharmacist` | Denied | Denied | `existsAfter(supplier)`, `discount <= subtotal`, `subtotal - discount + tax == total`, `paid + due == total`, immutable |
+| `purchaseItems/{id}` | `owner`, `manager`, `pharmacist`, `accountant` | `owner`, `manager`, `pharmacist` | Denied | Denied | `existsAfter(purchase)` + `existsAfter(batch)`, `purchasePricePaise <= mrpPaise`, immutable |
+| `salesReturns/{id}` | `owner`, `manager`, `pharmacist`, `cashier`, `accountant` | `owner`, `manager`, `cashier` | Denied | Denied | `existsAfter(sale)`, valid date key, positive return paise, immutable |
+| `salesReturnItems/{id}` | `owner`, `manager`, `pharmacist`, `cashier`, `accountant` | `owner`, `manager`, `cashier` | Denied | Denied | `existsAfter(salesReturn)`, positive qty, boolean `restockable`, immutable |
+| `purchaseReturns/{id}` | `owner`, `manager`, `pharmacist`, `accountant` | `owner`, `manager`, `pharmacist` | Denied | Denied | `existsAfter(purchase)` + `existsAfter(supplier)`, valid date key, positive return paise, immutable |
+| `purchaseReturnItems/{id}` | `owner`, `manager`, `pharmacist`, `accountant` | `owner`, `manager`, `pharmacist` | Denied | Denied | `existsAfter(purchaseReturn)`, positive qty, immutable |
+| `paymentLedger/{id}` | `owner`, `manager`, `accountant`; `cashier` (`partyType == "customer"`) | `owner`/`manager`/`accountant` (all); `cashier` (customer receipts/returns only) | Denied | Denied | `existsAfter(customer/supplier)`, `allocated + advance <= amount` (strict `==` for receipts/payments/credits), immutable, `createdBy == uid` |
 | `customers/{id}` | `owner`, `manager`, `pharmacist`, `cashier`, `accountant` | `owner`, `manager`, `cashier` | `owner`, `manager`, `cashier` | `owner`, `manager` | Immutable `id`, `tenantId`, `createdAt`, `createdBy` |
 | `suppliers/{id}` | `owner`, `manager`, `pharmacist`, `accountant` | `owner`, `manager`, `pharmacist` | `owner`, `manager`, `pharmacist` | `owner`, `manager` | Immutable `id`, `tenantId`, `createdAt`, `createdBy` |
 | `expenses/{id}` | `owner`, `manager`, `accountant` | `owner`, `manager`, `accountant` | `owner`, `manager` | `owner`, `manager` | Positive amount, immutable ownership fields |
@@ -135,27 +136,26 @@ All business subcollections live under `/tenants/{tenantId}/...` and strictly re
 
 ## 5. Test Cases & Actual Execution Results
 
-### Executed Checks
 - **`npm run typecheck`** — **PASSED** (0 errors).
-- **`npm run build` (`compile_applet`)** — **PASSED** (production bundle compiled cleanly).
+- **`npm run build` (`compile_applet`)** — **PASSED** (`Build succeeded`).
 - **`npm run lint` (`lint_applet`)** — **PASSED** (0 errors, 27 pre-existing React hooks warnings).
-- **`npm run test` (Vitest)** — **PASSED** (4 test files, **23/23 passed** in 996ms):
+- **`bun audit`** — **PASSED** (`No vulnerabilities found (checked 315 packages)` after overriding `@grpc/grpc-js` to `1.13.7`).
+- **`npm run test` (Vitest)** — **PASSED** (4 test files, **23/23 passed** in `1.59s`):
   - `tests/dbMigration.test.ts`: 3 passed.
   - `tests/format.test.ts`: 4 passed.
   - `tests/services.test.ts`: 4 passed.
-  - `tests/security.test.ts`: 12 passed (unified RBAC matrix, tenant isolation, `getSaleItems` empty-tenant guard, `inventoryService` role/actor/quantity/immutability/stock-and-history-delete guards, actor spoofing in sales/purchases/expenses, owner/manager-only delete restrictions, cross-tenant medicine deletion isolation, cashier supplier ledger isolation, and cross-tenant backup rejection).
-
-### Blocked / Not Executed in This Environment
-- **`npm run test:rules` (`tests/firestore.rules.test.ts`)** — **NOT EXECUTED (Environment Blocker):** Java JRE is not installed in this container (`/usr` and `/opt` contain no `java` binary), and the Firebase Firestore Emulator requires Java. The 7-test suite covers unauthenticated denial, cross-tenant isolation, `super_admin` restriction, suspended member/tenant isolation, role & immutability checks on medicines/batches, cashier `paymentLedger` and `stockMovements` scoping, forged `auditLogs` rejection, role self-escalation prevention, unverified email denial, and mixed-case invitation acceptance. Run locally with Java installed via `npm run test:rules`.
-- **`npm audit`** — **NOT EXECUTED (Environment Blocker):** No `package-lock.json` exists in this workspace (`ENOLOCK`). Run locally after generating/restoring the lockfile.
+  - `tests/security.test.ts`: 12 passed.
+- **Firebase Auth + Firestore Emulator (`tests/firestore.rules.test.ts`)** — **PASSED** (exit code `0`, **11/11 passed** in `12.29s`) executed free inside Google AI Studio using portable Eclipse Temurin JRE `21.0.13.1+2` against offline demo project `demo-smart-medical-store` on ports `18080`/`19099` (see `docs/PHASE-1-FINAL-VERIFICATION.md` for all 11 exact test names).
+- **Rules test strict TypeScript check** — **PASSED** (`RULES_TS_OK`).
 
 ---
 
 ## 6. Remaining Risks, Architecture Notes & Blockers
 
-1. **Git branch (`development`) not created here:** This workspace has no `.git` directory (`fatal: not a git repository`), so `development` could not be created in-container. Create `development` locally from `main` before committing Phase 1 changes.
+1. **GitHub synchronization:** This workspace has no `.git` directory (`fatal: not a git repository`), so git push/branch status (`development` vs `main`) must be confirmed via the AI Studio GitHub panel.
 2. **Local transaction mutation vs. immutable cloud rules (Phase 2 prerequisite):** Local `paymentLedgerService`, `salesReturnService`, and `purchaseReturnService` still update `sales`/`purchases` `paidPaise`/`duePaise` in IndexedDB for offline display. `firestore.rules` deliberately keeps `sales`, `purchases`, `salesReturns`, `purchaseReturns`, and `paymentLedger` strictly immutable (`allow update, delete: if false;`). **Phase 2** must derive invoice balances from immutable invoice + return + payment ledger records instead of mutating synced invoice documents.
 3. **Expense update alignment:** `firestore.rules` intentionally limits `expenses` updates to `owner | manager` (stricter than `permissions.ts` which allows `accountant` to manage expenses). Accountants can create expenses; retroactively altering existing expenses is restricted to `owner | manager`.
-4. **Local IndexedDB is not a security boundary:** Client-side guards prevent accidental cross-tenant mixing and enforce UI/service discipline; `firestore.rules` remains the authoritative enforcement layer for cloud data.
-5. **Pre-existing ESLint warnings (27):** React compiler/hooks warnings (`set-state-in-effect`, `exhaustive-deps`, `purity`) from Phase 0 remain non-blocking and out of scope for Phase 1.
-6. **Firestore Rules Emulator verification pending locally:** Because Java is unavailable here, `tests/firestore.rules.test.ts` has NOT been executed yet and **must** be executed locally with `npm run test:rules` before deploying rules to Firebase.
+4. **Invariants outside Firestore Rules scope:** Cross-line-item totals, cumulative return caps, exact stock-delta reconciliation, global invoice/operation uniqueness, and cascade-delete protection against raw SDK calls require server-side logic (or Phase 2 batch/schema design).
+5. **Local IndexedDB is not a security boundary:** Client-side guards prevent accidental cross-tenant mixing and enforce UI/service discipline; `firestore.rules` remains the authoritative enforcement layer for cloud data.
+6. **Pre-existing ESLint warnings (27):** Non-blocking React hooks warnings from Phase 0 remain out of scope for Phase 1.
+7. **Production deployment not executed:** `firestore.rules` remain local/un-deployed pending approval.

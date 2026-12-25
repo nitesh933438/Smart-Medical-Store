@@ -121,6 +121,38 @@ service cloud.firestore {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
 
+    function medicinePath(tenantId, medicineId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/medicines/$(medicineId);
+    }
+
+    function batchPath(tenantId, batchId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/batches/$(batchId);
+    }
+
+    function salePath(tenantId, saleId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/sales/$(saleId);
+    }
+
+    function purchasePath(tenantId, purchaseId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/purchases/$(purchaseId);
+    }
+
+    function salesReturnPath(tenantId, returnId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/salesReturns/$(returnId);
+    }
+
+    function purchaseReturnPath(tenantId, returnId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/purchaseReturns/$(returnId);
+    }
+
+    function customerPath(tenantId, customerId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/customers/$(customerId);
+    }
+
+    function supplierPath(tenantId, supplierId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/suppliers/$(supplierId);
+    }
+
     // ------------------------------------------------------------------
     // USER PROFILES
     // ------------------------------------------------------------------
@@ -574,6 +606,10 @@ service cloud.firestore {
           && resource.data.tenantId == tenantId
           && immutableFieldsUnchanged(["id", "tenantId", "createdAt"])
           && isNonEmptyStringMax(request.resource.data.name, 200)
+          && isOptionalStringMax(request.resource.data, "genericName", 200)
+          && isOptionalStringMax(request.resource.data, "manufacturer", 200)
+          && isOptionalStringMax(request.resource.data, "sku", 100)
+          && isOptionalStringMax(request.resource.data, "barcode", 100)
           && (!("status" in request.resource.data) || request.resource.data.status in ["active", "inactive"])
           && isTimestampMs(request.resource.data.updatedAt)
           && request.resource.data.keys().hasOnly([
@@ -607,6 +643,7 @@ service cloud.firestore {
           && request.resource.data.id == documentId
           && request.resource.data.tenantId == tenantId
           && isNonEmptyString(request.resource.data.medicineId)
+          && existsAfter(medicinePath(tenantId, request.resource.data.medicineId))
           && isNonEmptyStringMax(request.resource.data.batchNumber, 80)
           && request.resource.data.expiryMonth is int
           && request.resource.data.expiryMonth >= 1
@@ -665,6 +702,9 @@ service cloud.firestore {
           && request.resource.data.tenantId == tenantId
           && isNonEmptyString(request.resource.data.medicineId)
           && isNonEmptyString(request.resource.data.batchId)
+          && existsAfter(medicinePath(tenantId, request.resource.data.medicineId))
+          && existsAfter(batchPath(tenantId, request.resource.data.batchId))
+          && getAfter(batchPath(tenantId, request.resource.data.batchId)).data.medicineId == request.resource.data.medicineId
           && isNonEmptyString(request.resource.data.operationId)
           && request.resource.data.quantityChange is int
           && request.resource.data.quantityChange != 0
@@ -720,7 +760,13 @@ service cloud.firestore {
           && isNonNegInt(request.resource.data.totalPaise)
           && isNonNegInt(request.resource.data.paidPaise)
           && isNonNegInt(request.resource.data.duePaise)
+          && request.resource.data.discountPaise <= request.resource.data.subtotalPaise
+          && (request.resource.data.subtotalPaise - request.resource.data.discountPaise + request.resource.data.taxPaise == request.resource.data.totalPaise)
           && (request.resource.data.paidPaise + request.resource.data.duePaise == request.resource.data.totalPaise)
+          && (!("customerId" in request.resource.data)
+            || (request.resource.data.customerId is string
+              && request.resource.data.customerId.size() > 0
+              && existsAfter(customerPath(tenantId, request.resource.data.customerId))))
           && isValidPaymentMethod(request.resource.data.paymentMethod)
           && request.resource.data.status in ["completed", "cancelled"]
           && isTimestampMs(request.resource.data.createdAt)
@@ -749,6 +795,10 @@ service cloud.firestore {
           && request.resource.data.id == documentId
           && request.resource.data.tenantId == tenantId
           && isNonEmptyString(request.resource.data.saleId)
+          && existsAfter(salePath(tenantId, request.resource.data.saleId))
+          && isNonEmptyString(request.resource.data.medicineId)
+          && isNonEmptyString(request.resource.data.batchId)
+          && existsAfter(batchPath(tenantId, request.resource.data.batchId))
           && isPosInt(request.resource.data.quantity)
           && isNonNegInt(request.resource.data.unitPricePaise)
           && isNonNegInt(request.resource.data.discountPaise)
@@ -783,6 +833,7 @@ service cloud.firestore {
           && request.resource.data.tenantId == tenantId
           && isNonEmptyStringMax(request.resource.data.invoiceNumber, 80)
           && isNonEmptyString(request.resource.data.supplierId)
+          && existsAfter(supplierPath(tenantId, request.resource.data.supplierId))
           && isNonEmptyStringMax(request.resource.data.supplierName, 160)
           && isTimestampMs(request.resource.data.purchaseDate)
           && isNonNegInt(request.resource.data.subtotalPaise)
@@ -791,6 +842,8 @@ service cloud.firestore {
           && isNonNegInt(request.resource.data.totalPaise)
           && isNonNegInt(request.resource.data.paidPaise)
           && isNonNegInt(request.resource.data.duePaise)
+          && request.resource.data.discountPaise <= request.resource.data.subtotalPaise
+          && (request.resource.data.subtotalPaise - request.resource.data.discountPaise + request.resource.data.taxPaise == request.resource.data.totalPaise)
           && (request.resource.data.paidPaise + request.resource.data.duePaise == request.resource.data.totalPaise)
           && request.resource.data.status in ["draft", "completed", "cancelled"]
           && isTimestampMs(request.resource.data.createdAt)
@@ -819,6 +872,10 @@ service cloud.firestore {
           && request.resource.data.id == documentId
           && request.resource.data.tenantId == tenantId
           && isNonEmptyString(request.resource.data.purchaseId)
+          && existsAfter(purchasePath(tenantId, request.resource.data.purchaseId))
+          && isNonEmptyString(request.resource.data.medicineId)
+          && isNonEmptyString(request.resource.data.batchId)
+          && existsAfter(batchPath(tenantId, request.resource.data.batchId))
           && isPosInt(request.resource.data.quantity)
           && isNonNegInt(request.resource.data.purchasePricePaise)
           && isNonNegInt(request.resource.data.mrpPaise)
@@ -853,6 +910,7 @@ service cloud.firestore {
           && request.resource.data.id == documentId
           && request.resource.data.tenantId == tenantId
           && isNonEmptyString(request.resource.data.saleId)
+          && existsAfter(salePath(tenantId, request.resource.data.saleId))
           && isNonEmptyStringMax(request.resource.data.invoiceNumber, 80)
           && isValidDateKey(request.resource.data.returnDate)
           && isPosInt(request.resource.data.totalReturnPaise)
@@ -882,6 +940,8 @@ service cloud.firestore {
           ])
           && request.resource.data.id == documentId
           && request.resource.data.tenantId == tenantId
+          && isNonEmptyString(request.resource.data.returnId)
+          && existsAfter(salesReturnPath(tenantId, request.resource.data.returnId))
           && isPosInt(request.resource.data.quantity)
           && isNonNegInt(request.resource.data.unitPricePaise)
           && isNonNegInt(request.resource.data.returnAmountPaise)
@@ -913,6 +973,8 @@ service cloud.firestore {
           && request.resource.data.tenantId == tenantId
           && isNonEmptyString(request.resource.data.purchaseId)
           && isNonEmptyString(request.resource.data.supplierId)
+          && existsAfter(purchasePath(tenantId, request.resource.data.purchaseId))
+          && existsAfter(supplierPath(tenantId, request.resource.data.supplierId))
           && isValidDateKey(request.resource.data.returnDate)
           && isPosInt(request.resource.data.totalReturnPaise)
           && request.resource.data.status in ["completed", "cancelled"]
@@ -938,6 +1000,8 @@ service cloud.firestore {
           ])
           && request.resource.data.id == documentId
           && request.resource.data.tenantId == tenantId
+          && isNonEmptyString(request.resource.data.returnId)
+          && existsAfter(purchaseReturnPath(tenantId, request.resource.data.returnId))
           && isPosInt(request.resource.data.quantity)
           && isNonNegInt(request.resource.data.purchasePricePaise)
           && isNonNegInt(request.resource.data.returnAmountPaise)
@@ -976,6 +1040,16 @@ service cloud.firestore {
           && isPosInt(request.resource.data.amountPaise)
           && isNonNegInt(request.resource.data.allocatedPaise)
           && isNonNegInt(request.resource.data.advancePaise)
+          && (request.resource.data.allocatedPaise + request.resource.data.advancePaise <= request.resource.data.amountPaise)
+          && (
+            !(request.resource.data.entryType in [
+              "customer_receipt",
+              "supplier_payment",
+              "sales_return_credit",
+              "purchase_return_credit"
+            ])
+            || (request.resource.data.allocatedPaise + request.resource.data.advancePaise == request.resource.data.amountPaise)
+          )
           && isValidPaymentMethod(request.resource.data.paymentMethod)
           && isValidDateKey(request.resource.data.transactionDate)
           && isTimestampMs(request.resource.data.createdAt)
@@ -983,6 +1057,7 @@ service cloud.firestore {
           && (
             (
               request.resource.data.partyType == "customer"
+              && existsAfter(customerPath(tenantId, request.resource.data.partyId))
               && request.resource.data.entryType in [
                 "customer_receipt",
                 "sales_return_credit",
@@ -1004,6 +1079,7 @@ service cloud.firestore {
             ||
             (
               request.resource.data.partyType == "supplier"
+              && existsAfter(supplierPath(tenantId, request.resource.data.partyId))
               && request.resource.data.entryType in [
                 "supplier_payment",
                 "purchase_return_credit",
