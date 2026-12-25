@@ -3,132 +3,129 @@
 **Project:** Smart Medical Store (`smart-medical-store-33f28`)  
 **Verification Date:** 2026-12-25 (UTC)  
 **Environment:** Google AI Studio Linux container (Node `v22.24.0`, npm `10.9.9`, Bun `1.4.5`, Firebase CLI `15.39.0`)  
-**Phase Status:** Phase 1 code & unit verification complete; **Firestore Emulator rules execution remains blocked by missing Java in this container**  
-**Production Safety:** No production Firestore rules deployed; no production Firebase data modified; Phase 2 not started.
+**Deployment Status:** Nothing deployed; production Firebase project untouched.  
+**Phase Gate:** **Phase 2 NOT started.** Waiting for approval.
 
 ---
 
-## 1. Configuration & File Inspection
+## 1. Exact Files Changed in This Pass
 
-| File | Status | Notes |
-| --- | --- | --- |
-| `package.json` | Present | Version `0.1.0`, `"type": "module"`, scripts include `dev`, `build`, `preview`, `typecheck`, `lint`, `test`, `test:watch`, `test:rules`. Runtime deps: `dexie ^4.0.11`, `firebase ^11.10.0`, `lucide-react ^0.468.0`, `react ^19.0.0`, `react-dom ^19.0.0`. |
-| `package-lock.json` | **Missing** | No `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, or `bun.lockb` exists. |
-| `bun.lock` | **Present** (`79,512` bytes) | Actual lockfile managed by Bun (`1.4.5`) in this workspace. |
-| `firebase.json` | Present | Firestore rules mapped to `firestore.rules`; Hosting serves `dist` with SPA rewrite; Emulators configured for `auth` (`9099`), `firestore` (`8080`), `hosting` (`5000`), `ui` (`4000`), `singleProjectMode: true`. |
-| `firestore.rules` | Present (`1,199` lines) | Phase 1 strict RBAC & tenant isolation rules saved on disk; not deployed. |
-| `vitest.config.ts` | Present | Node environment with `./tests/setup.ts`; excludes `tests/firestore.rules.test.ts` unless `RUN_RULES_TESTS=1`. |
-| `tests/firestore.rules.test.ts` | Present (`454` lines, 7 tests) | Ready for emulator execution, but note peer-dependency mismatch below. |
-| `tests/security.test.ts` | Present (`574` lines, 12 tests) | Passed under Vitest. |
-| `docs/PHASE-1-SECURITY-REPORT.md` | Present (`17,947` bytes) | Saved on disk. |
-| `.gitignore` | Present | Ignores `node_modules`, `dist`, `.env`, `.env.*`, `.firebase`, `.DS_Store`; keeps `!.env.example`. |
-| `.env.example` | Present (`317` bytes) | Template file present; no secret values logged or committed in this report. |
+1. **`.github/workflows/security-tests.yml`** (created) — Automated GitHub Actions security & Firestore Rules CI workflow.
+2. **`package.json`** (updated) — Aligned `@firebase/rules-unit-testing` to `^4.0.1`, added `overrides: { "@grpc/grpc-js": "1.13.7" }`, and added `test:rules:ci` script.
+3. **`bun.lock`** (updated via `bun install`) — Consistent lockfile update (`79,739` bytes). No `package-lock.json` created.
+4. **`docs/PHASE-1-FINAL-VERIFICATION.md`** (updated) — This final verification report.
 
 ---
 
-## 2. Firebase Emulator Suite & Java Availability
+## 2. CI Workflow Details (`.github/workflows/security-tests.yml`)
 
-| Check | Actual Result |
+- **Triggers:** `push` and `pull_request` on `main` and `development`, plus `workflow_dispatch`.
+- **Permissions:** Read-only (`contents: read`). **No deployment steps, no production secrets, no Firebase deploy tokens.**
+- **Runtime Toolchain:**
+  - Node.js `22` (`actions/setup-node@v4`)
+  - Bun `1.4.5` (`oven-sh/setup-bun@v2`)
+  - Java **JDK 21** (`actions/setup-java@v4`, `distribution: temurin`)
+- **Install & Lockfile Guard:**
+  - Runs `bun install --frozen-lockfile` using the existing `bun.lock`.
+  - Explicitly fails if an unexpected `package-lock.json` appears.
+- **Verification Steps (fail-fast; no `continue-on-error`):**
+  1. `bun audit`
+  2. `npm run typecheck`
+  3. `npm run lint`
+  4. `npm run test`
+  5. `npm run build`
+  6. Global install of `firebase-tools@15.39.0` (does not touch repo `package.json` or lockfiles) + cache of `~/.cache/firebase/emulators`
+  7. `firebase emulators:exec --project demo-smart-medical-store --only auth,firestore "npm run test:rules:ci"`
+- **Offline Emulator Isolation:** Uses demo project ID `demo-smart-medical-store` so CI never connects to production `smart-medical-store-33f28`.
+
+---
+
+## 3. Dependency Compatibility Resolution
+
+### Mismatch Identified
+- Project Firebase SDK: **`firebase@11.10.0`** (already the latest `11.x` release)
+- Previous test package: **`@firebase/rules-unit-testing@6.0.0`** (required `peerDependencies: { "firebase": "^13.0.0" }`)
+
+### Version Matrix Checked
+| `@firebase/rules-unit-testing` | `peerDependencies.firebase` |
 | --- | --- |
-| `firebase --version` | `15.39.0` (installed) |
-| `java -version` / `which java` | **Not installed** (`java: not found`, no binary found under `/usr` or `/opt`) |
-| `JAVA_HOME` | `<unset>` |
-| `~/.cache/firebase/emulators` | **Does not exist** (no cached emulator JAR downloaded yet) |
+| `3.0.4` | `^10.0.0` |
+| `4.0.0` / `4.0.1` | **`^11.0.0`** |
+| `5.0.0` | `^12.0.0` |
+| `6.0.0` | `^13.0.0` |
+
+### Resolution Applied
+- Downgraded **only** `@firebase/rules-unit-testing` from `^6.0.0` to **`^4.0.1`** (resolved to `4.0.1`).
+- Kept **`firebase@11.10.0`** unchanged — zero breaking SDK upgrade.
+- Verified installed peer alignment:
+  - `firebase`: `11.10.0`
+  - `@firebase/rules-unit-testing`: `4.0.1` (`peer: {"firebase":"^11.0.0"}`)
+  - `@firebase/firestore`: `4.8.0` (`peer: {"@firebase/app":"0.x"}`)
+- Verified `tests/firestore.rules.test.ts` passes strict TypeScript typecheck and `@firebase/rules-unit-testing` + `firebase/firestore` import cleanly in Node.
 
 ---
 
-## 3. Firestore Rules Test Execution (`npm run test:rules`)
+## 4. Dependency Vulnerability Resolution (`@grpc/grpc-js`)
 
-**Result: NOT PASSED / BLOCKED (not executed against emulator)**
-
-Command executed:
-```bash
-timeout 25 npm run test:rules
-```
-
-Verbatim output:
+### Previous Findings (`bun audit` before fix)
+Exact dependency chain:
 ```text
-> smart-medical-store@0.1.0 test:rules
-> firebase emulators:exec --only firestore "RUN_RULES_TESTS=1 vitest run tests/firestore.rules.test.ts"
-
-i  emulators: Shutting down emulators.
-Error: Could not spawn `java -version`. Please make sure Java is installed and on your system PATH.
+firebase@11.10.0
+  └─ @firebase/firestore-compat
+       └─ @firebase/firestore@4.8.0 (pins "@grpc/grpc-js": "~1.9.0")
+            └─ @grpc/grpc-js@1.9.16
 ```
+Advisories affecting `@grpc/grpc-js < 1.13.6`:
+- **High:** `GHSA-m9gg-hp2v-232j` — In certain configurations, `getAuthContext` can return unauthorized certificates as though they were authorized.
+- **Low:** `GHSA-f596-whhp-79r4` — Server transmits some error messages thrown by method handlers to the client in status messages.
 
-**Exact Blocker:** The Google AI Studio container does not include a Java Runtime Environment (JRE/JDK), which the Firebase Firestore Emulator requires to boot. Therefore, the 7 tests in `tests/firestore.rules.test.ts` **have not been executed and cannot be claimed as passing**.
+### Minimal Compatible Patch Choice
+- `@grpc/grpc-js@1.13.7` (latest `1.13.x`):
+  - Fixes both advisories (`>=1.13.6`).
+  - Stays within the `1.x` semver line and keeps `@grpc/proto-loader` in `^0.7.13` (resolved to `0.7.15`), matching `@firebase/firestore@4.8.0`'s `@grpc/proto-loader: ^0.7.8`.
+  - Avoids `1.14.7`, which bumps `@grpc/proto-loader` to `^0.8.0`.
+  - Avoids upgrading `firebase` to `12.x`/`13.x`.
+- Applied via `"overrides": { "@grpc/grpc-js": "1.13.7" }` in `package.json` and synced in `bun.lock` with `bun install`.
+- Verified `@grpc/grpc-js` is **not bundled** in the browser production build (`dist/`).
 
-### Additional Compatibility Finding
-Inspecting `node_modules` and `bun.lock` revealed a peer-dependency mismatch:
-- Installed `firebase`: **`11.10.0`** (`package.json`: `"firebase": "^11.10.0"`)
-- Installed `@firebase/rules-unit-testing`: **`6.0.0`** (`package.json`: `"@firebase/rules-unit-testing": "^6.0.0"`)
-- `@firebase/rules-unit-testing@6.0.0` declares `peerDependencies: { "firebase": "^13.0.0" }`
-
-Once an emulator-capable environment (with Java) is used, `@firebase/rules-unit-testing` should be aligned with the installed `firebase` major version (or verified for runtime compatibility) before trusting emulator results.
-
----
-
-## 4. Verification Checks That Passed
-
-| Command | Result |
-| --- | --- |
-| `npm run typecheck` (`tsc -b --pretty`) | **PASSED** (exit code `0`, no errors) |
-| `npm run test` (`vitest run`) | **PASSED** — 4 test files, **23/23 tests passed** in `976ms`: `dbMigration.test.ts` (3), `services.test.ts` (4), `security.test.ts` (12), `format.test.ts` (4) |
-| `npm run build` (`compile_applet`, verified prior turn) | **PASSED** |
-| `npm run lint` (`lint_applet`, verified prior turn) | **PASSED** (0 errors, 27 pre-existing React hooks warnings) |
-
----
-
-## 5. Lockfile & Dependency Security Audit
-
-### `npm audit`
-**Result: Blocked by missing `package-lock.json`**
-```text
-npm error code ENOLOCK
-npm error audit This command requires an existing lockfile.
-npm error audit Try creating one first with: npm i --package-lock-only
-npm error audit Original error: loadVirtual requires existing shrinkwrap file
-```
-
-### `bun audit` (using existing `bun.lock`)
-**Result: Executed — 2 vulnerabilities found (1 high, 1 low)**
+### Post-Fix Audit Result (`bun audit`)
 ```text
 bun audit v1.4.5 (a7733435c)
-
-@grpc/grpc-js@1.9.16
-  firebase > @firebase/firestore-compat > @firebase/firestore > @grpc/grpc-js
-  high: @grpc/grpc-js: In certain configurations, getAuthContext can return unauthorized certificates as though they were authorized (<1.13.6) - https://github.com/advisories/GHSA-m9gg-hp2v-232j
-  low: @grpc/grpc-js: The server transmits some error messages thrown by method handlers to the client in status messages (<1.13.6) - https://github.com/advisories/GHSA-f596-whhp-79r4
-
-2 vulnerabilities (1 high, 1 low)
+No vulnerabilities found (checked 315 packages) [242.00ms]
 ```
 
-**Risk Assessment & Constraint:**
-- `@firebase/firestore@4.8.0` pins `"@grpc/grpc-js": "~1.9.0"`, so a patch upgrade inside that tilde range will not reach `1.13.6`.
-- A `grep` check of `dist/` confirmed `@grpc/grpc-js` / `getAuthContext` is **not bundled in the browser production build** (`not bundled in dist/`). It is a transitive Node.js dependency used in server/test contexts.
-- Resolving it requires upgrading `firebase` (or an explicit lockfile override), which was intentionally **not** applied during verification to avoid unapproved breaking changes.
+### Remaining Risk Note
+- Because `@firebase/firestore@4.8.0` declares `"@grpc/grpc-js": "~1.9.0"`, this override forces `1.13.7` for compatibility while staying on Firebase 11. Runtime Firestore Emulator tests in GitHub Actions will provide final end-to-end confirmation of `@grpc/grpc-js@1.13.7` under `@firebase/firestore@4.8.0`.
+- `npm audit` still cannot run without a `package-lock.json` (`ENOLOCK`); this repository uses `bun.lock` and CI runs `bun audit`.
 
 ---
 
-## 6. GitHub Repository Synchronization Status
+## 5. Actual Verification & Test Results
 
-**Result: Cannot be verified from inside the container**
-
-- Running `git status` returned: `fatal: not a git repository (or any of the parent directories): .git`.
-- Checking for `.git` confirmed no Git metadata directory exists inside the workspace container.
-- All Phase 1 source files, rules, tests, and documentation **are saved on disk** in the AI Studio workspace, and `.gitignore` properly excludes `.env` and `.env.*` (so secrets like `.env.local` are ignored when syncing).
-- **Required action:** Sync and verify the commit/branch status using the **AI Studio GitHub panel** (button provided in chat).
-
----
-
-## 7. Remaining Blockers Before Phase 2 / Deployment
-
-1. **Firestore Rules Emulator execution blocked (Java missing):** `npm run test:rules` cannot execute inside Google AI Studio's Linux container because Java JRE/JDK is absent. It must be run in an environment with Java (e.g., GitHub Actions CI workflow with Java + Firebase Emulator, or another Java-enabled runner) before deploying `firestore.rules`.
-2. **Peer dependency mismatch:** `@firebase/rules-unit-testing@6.0.0` requires `firebase@^13.0.0`, while `package.json` uses `firebase@^11.10.0`.
-3. **Transitive dependency vulnerabilities (Node-only):** `bun audit` flagged 2 advisories (1 high, 1 low) in `@grpc/grpc-js@1.9.16` pulled in via `firebase@^11.10.0`.
-4. **GitHub sync confirmation:** No `.git` directory exists in this runtime container, so synchronization and branch protection (`development` vs `main`) must be confirmed via the AI Studio GitHub panel.
-5. **Pre-existing ESLint warnings:** 27 non-blocking React hooks warnings remain unchanged from Phase 0.
-6. **Lockfile choice:** Project currently uses `bun.lock` rather than `package-lock.json` (`npm audit` requires `package-lock.json`; `bun audit` works directly).
+| Check | Command | Result |
+| --- | --- | --- |
+| Dependency audit | `bun audit` | **PASSED** — `No vulnerabilities found (checked 315 packages)` |
+| Lockfile consistency | `bun install --frozen-lockfile` | **PASSED** — `Checked 269 installs across 321 packages (no changes)` |
+| No stray `package-lock.json` | `ls -la package-lock.json bun.lock` | **Confirmed** — only `bun.lock` (`79,739` bytes) exists |
+| TypeScript typecheck | `npm run typecheck` | **PASSED** (0 errors) |
+| Unit & security tests | `npm run test` (`vitest run`) | **PASSED** — 4 files, **23/23 passed** (`dbMigration`: 3, `services`: 4, `security`: 12, `format`: 4) |
+| Rules test TS check | `npx tsc --noEmit --strict --skipLibCheck --module ESNext --moduleResolution bundler --target ES2022 tests/firestore.rules.test.ts` | **PASSED** (`RULES_TS_OK`) |
+| Node import smoke test | `node --input-type=module -e '... @firebase/rules-unit-testing, firebase/firestore, @grpc/grpc-js ...'` | **PASSED** (`rut: function fs: function grpc: object`) |
+| Production build | `compile_applet` (`npm run build`) | **PASSED** (`Build succeeded`) |
+| ESLint | `lint_applet` (`npm run lint`) | **PASSED** (0 errors, 27 pre-existing React hooks warnings) |
+| Browser bundle check | `grep -rl "grpc-js\|getAuthContext" dist/` | **Confirmed** — `not bundled in dist/` |
+| Firestore Rules Emulator | `npm run test:rules` | **NOT EXECUTED / BLOCKED IN THIS CONTAINER** — Java JRE is not installed (`Error: Could not spawn 'java -version'. Please make sure Java is installed and on your system PATH.`). Now wired to run automatically in GitHub Actions (`.github/workflows/security-tests.yml`). |
 
 ---
 
-**No changes were deployed to Firebase. Phase 2 has not been started. Awaiting your approval.**
+## 6. GitHub Synchronization Status
+
+**Status: NOT CONFIRMED FROM CONTAINER (requires AI Studio GitHub panel sync)**
+
+- All updated files are saved on disk in this AI Studio workspace (`.gitignore` continues to ignore `.env` and `.env.*`).
+- This runtime container has no `.git` directory (`fatal: not a git repository`), so git commits, branch state, and push synchronization to GitHub **cannot be executed or confirmed from bash**.
+- Use the **GitHub button** in AI Studio chat to push/sync these changes to GitHub (`development` branch recommended), which will automatically trigger the new `Security & Rules Tests` workflow and execute `tests/firestore.rules.test.ts` in the Auth + Firestore emulators.
+
+---
+
+**Do not start Phase 2 until you confirm GitHub sync and the green GitHub Actions `Security & Rules Tests` run (or explicitly approve proceeding).**

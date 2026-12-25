@@ -1,0 +1,82 @@
+name: Security & Rules Tests
+
+on:
+  push:
+    branches: [main, development]
+  pull_request:
+    branches: [main, development]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck, Unit Tests, Build & Firestore Rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Setup Java (JDK 21) for Firebase Emulators
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install dependencies from bun.lock
+        run: bun install --frozen-lockfile
+
+      - name: Verify no unexpected package-lock.json was generated
+        run: |
+          if [ -f package-lock.json ]; then
+            echo "Unexpected package-lock.json detected. Use bun.lock consistently."
+            exit 1
+          fi
+
+      - name: Run dependency security audit (Bun)
+        run: bun audit
+
+      - name: Run TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Run unit and security tests
+        run: npm run test
+
+      - name: Run production build
+        run: npm run build
+
+      - name: Install Firebase CLI globally (no repo lockfile changes)
+        run: npm install --global --no-audit --no-fund firebase-tools@15.39.0
+
+      - name: Cache Firebase Emulator binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: firebase-emulators-${{ runner.os }}-15.39.0
+
+      - name: Run Firestore Security Rules tests in Auth + Firestore Emulators
+        run: |
+          firebase emulators:exec \
+            --project demo-smart-medical-store \
+            --only auth,firestore \
+            "npm run test:rules:ci"
