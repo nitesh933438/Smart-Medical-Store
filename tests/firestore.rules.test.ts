@@ -421,7 +421,11 @@ beforeAll(async () => {
   );
   testEnv = await initializeTestEnvironment({
     projectId: PROJECT_ID,
-    firestore: { rules },
+    firestore: {
+      host: "127.0.0.1",
+      port: 8080,
+      rules,
+    },
   });
 });
 
