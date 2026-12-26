@@ -41,10 +41,14 @@ jobs:
       - name: Install dependencies from bun.lock
         run: bun install --frozen-lockfile
 
-      - name: Verify no unexpected package-lock.json was generated
+      - name: Verify committed bun.lock and reject obsolete package-lock.json
         run: |
+          if [ ! -f bun.lock ]; then
+            echo "Missing bun.lock. Bun is required as the package manager."
+            exit 1
+          fi
           if [ -f package-lock.json ]; then
-            echo "Unexpected package-lock.json detected. Use bun.lock consistently."
+            echo "Unexpected package-lock.json detected. Remove obsolete package-lock.json from Git (git rm package-lock.json) and use bun.lock consistently."
             exit 1
           fi
 
@@ -52,19 +56,21 @@ jobs:
         run: bun audit
 
       - name: Run TypeScript typecheck
-        run: npm run typecheck
+        run: bun run typecheck
 
       - name: Run ESLint
-        run: npm run lint
+        run: bun run lint
 
       - name: Run unit and security tests
-        run: npm run test
+        run: bun run test
 
       - name: Run production build
-        run: npm run build
+        run: bun run build
 
-      - name: Install Firebase CLI globally (no repo lockfile changes)
-        run: npm install --global --no-audit --no-fund firebase-tools@15.39.0
+      - name: Install Firebase CLI globally via Bun (no repo lockfile changes)
+        run: |
+          bun add --global firebase-tools@15.39.0
+          echo "$(bun pm bin -g)" >> "$GITHUB_PATH"
 
       - name: Cache Firebase Emulator binaries
         uses: actions/cache@v4
@@ -74,7 +80,8 @@ jobs:
 
       - name: Run Firestore Security Rules tests in Auth + Firestore Emulators
         run: |
+          firebase --version
           firebase emulators:exec \
             --project demo-smart-medical-store \
             --only auth,firestore \
-            "npm run test:rules:ci"
+            "bun run test:rules:ci"

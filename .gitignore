@@ -5,3 +5,4 @@ dist
 !.env.example
 .firebase
 .DS_Store
+package-lock.json
