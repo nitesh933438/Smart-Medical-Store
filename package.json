@@ -39,5 +39,10 @@
   },
   "overrides": {
     "@grpc/grpc-js": "1.13.7"
-  }
+  },
+  "trustedDependencies": [
+    "@firebase/util",
+    "esbuild",
+    "protobufjs"
+  ]
 }
