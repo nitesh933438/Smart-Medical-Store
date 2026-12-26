@@ -35,7 +35,11 @@ function formatMoney(paise: number): string {
   }).format(paise / 100);
 }
 
-export default function SalesReturnsPage() {
+export default function SalesReturnsPage({
+  onIssueCreditNote,
+}: {
+  onIssueCreditNote?: (record: SalesReturnRecord) => void;
+} = {}) {
   const { access } = useStoreAccess();
   const tenantId = access?.tenantId;
   const canManage = canManagePage(access.role, "Sales Returns");
@@ -404,6 +408,7 @@ export default function SalesReturnsPage() {
                     <th>Amount</th>
                     <th>Settlement</th>
                     <th>Status</th>
+                    {onIssueCreditNote && <th>GST Note</th>}
                   </tr>
                 </thead>
 
@@ -422,6 +427,19 @@ export default function SalesReturnsPage() {
                       <td>
                         <span className="rl-status">{record.status}</span>
                       </td>
+                      {onIssueCreditNote && (
+                        <td>
+                          {record.status === "completed" && (
+                            <button
+                              type="button"
+                              className="rl-secondary-btn"
+                              onClick={() => onIssueCreditNote(record)}
+                            >
+                              Issue Credit Note
+                            </button>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>

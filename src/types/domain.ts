@@ -1,4 +1,10 @@
-﻿
+
+import type {
+  BatchComplianceStatus,
+  DrugSchedule,
+  GstSupplyType,
+} from "./complianceTypes";
+
 export type StoreRole =
   | "super_admin"
   | "owner"
@@ -29,6 +35,15 @@ export interface MedicineRecord {
   barcode?: string;
   description?: string;
   prescriptionRequired?: boolean;
+  classificationDecisionReason?: string;
+  classificationReviewedBy?: string;
+  classificationReviewedAt?: number;
+  schedule?: DrugSchedule;
+  hsnCode?: string;
+  gstRateBps?: number; // Integer basis points: 0, 500 (5%), 1200 (12%), 1800 (18%), 2800 (28%)
+  gstInclusive?: boolean;
+  restrictedWarning?: string;
+  barcodeType?: "EAN-13" | "CODE128" | "MANUAL";
   status?: "active" | "inactive";
   createdAt: number;
   updatedAt: number;
@@ -39,11 +54,16 @@ export interface BatchRecord {
   tenantId: string;
   medicineId: string;
   batchNumber: string;
+  batchBarcode?: string;
   expiryMonth: number;
   expiryYear: number;
   mrpPaise: number;
   purchasePaise: number;
   quantity: number;
+  status?: BatchComplianceStatus;
+  recallReason?: string;
+  recalledAt?: number;
+  recalledBy?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -66,6 +86,13 @@ export interface PurchaseItemRecord {
   discountPaise: number;
   taxPaise: number;
   lineTotalPaise: number;
+  hsnCode?: string;
+  gstRateBps?: number;
+  gstInclusive?: boolean;
+  taxableValuePaise?: number;
+  cgstPaise?: number;
+  sgstPaise?: number;
+  igstPaise?: number;
   createdAt: number;
 }
 
@@ -75,14 +102,24 @@ export interface PurchaseRecord {
   invoiceNumber: string;
   supplierId: string;
   supplierName: string;
+  supplierGstin?: string;
   purchaseDate: number;
+  financialYear?: string;
+  supplyType?: GstSupplyType;
+  placeOfSupplyState?: string;
   items: PurchaseItemRecord[];
   subtotalPaise: number;
   discountPaise: number;
   taxPaise: number;
+  taxableValuePaise?: number;
+  cgstPaise?: number;
+  sgstPaise?: number;
+  igstPaise?: number;
+  roundOffPaise?: number;
   totalPaise: number;
   paidPaise: number;
   duePaise: number;
+  paymentMethod?: PaymentMethod;
   status: PurchaseStatus;
   notes?: string;
   createdAt: number;
@@ -104,6 +141,12 @@ export interface StockMovementRecord {
   createdBy: string;
 }
 
+export type SyncOperationStatus =
+  | "pending"
+  | "syncing"
+  | "synced"
+  | "failed";
+
 export interface SyncOperation {
   id: string;
   tenantId: string;
@@ -113,7 +156,17 @@ export interface SyncOperation {
   payload: unknown;
   createdAt: number;
   attempts: number;
-  status: "pending" | "syncing" | "failed";
+  status: SyncOperationStatus;
+  operationId?: string;
+  actorId?: string;
+  updatedAt?: number;
+  syncedAt?: number;
+  nextRetryAt?: number;
+  lastError?: string;
+  lastErrorCode?: string;
+  conflictReason?: string;
+  schemaVersion?: number;
+  contentHash?: string;
 }
 
 export type StoreApplicationStatus =
@@ -217,6 +270,16 @@ export interface SaleItemRecord {
   discountPaise: number;
   taxPaise: number;
   lineTotalPaise: number;
+  hsnCode?: string;
+  gstRateBps?: number;
+  gstInclusive?: boolean;
+  taxableValuePaise?: number;
+  cgstPaise?: number;
+  sgstPaise?: number;
+  igstPaise?: number;
+  schedule?: DrugSchedule;
+  drugLicenceId?: string;
+  restrictedRegisterId?: string;
   createdAt: number;
 }
 
@@ -224,19 +287,31 @@ export interface SaleRecord {
   id: string;
   tenantId: string;
   invoiceNumber: string;
+  financialYear?: string;
   customerId?: string;
   customerName: string;
   customerPhone?: string;
+  customerGstin?: string;
+  supplyType?: GstSupplyType;
+  placeOfSupplyState?: string;
+  prescriptionId?: string;
+  prescriptionReference?: string;
   saleDate: number;
   items: SaleItemRecord[];
   subtotalPaise: number;
   discountPaise: number;
   taxPaise: number;
+  taxableValuePaise?: number;
+  cgstPaise?: number;
+  sgstPaise?: number;
+  igstPaise?: number;
+  roundOffPaise?: number;
   totalPaise: number;
   paidPaise: number;
   duePaise: number;
   paymentMethod: PaymentMethod;
   status: SaleStatus;
+  cloudAuthStatus?: "cloud_verified" | "pending_cloud_verification" | "local_unrestricted";
   notes?: string;
   createdAt: number;
   updatedAt: number;
@@ -281,7 +356,20 @@ export type AuditAction =
   | "status_change"
   | "return"
   | "payment"
-  | "opening_balance";
+  | "opening_balance"
+  | "reversal"
+  | "adjustment"
+  | "recall"
+  | "dispense"
+  | "licence_status"
+  | "print"
+  | "export"
+  | "post"
+  | "reconcile"
+  | "close"
+  | "reopen"
+  | "restore"
+  | "validate";
 
 export type AuditEntity =
   | "medicine"
@@ -297,7 +385,16 @@ export type AuditEntity =
   | "system"
   | "sales_return"
   | "purchase_return"
-  | "payment_ledger";
+  | "payment_ledger"
+  | "drug_licence"
+  | "prescription"
+  | "restricted_register"
+  | "gst_note"
+  | "barcode"
+  | "account"
+  | "journal_entry"
+  | "reconciliation"
+  | "backup";
 
 export interface AuditLogRecord {
   id: string;

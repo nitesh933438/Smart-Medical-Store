@@ -20,6 +20,8 @@ import {
 } from "firebase/auth";
 
 import { auth, firebaseConfigured } from "../database/cloud/firebase";
+import { hasBlockingPendingRecoveryForSignOut } from "../database/local/restrictedRecoveryStore";
+import { getServiceAccess } from "../database/local/serviceAccess";
 import "./AuthGate.css";
 import AccessGate from "./AccessGate";
 
@@ -49,6 +51,10 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState(false);
+  const [signOutPrompt, setSignOutPrompt] = useState<{
+    blocked: boolean;
+    reason: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!auth) {
@@ -225,22 +231,97 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     );
   }
 
+  async function handleSignOutClick() {
+    if (!auth) return;
+    let sessionOpts:
+      | { tenantId?: string; userId?: string; role?: ReturnType<typeof getServiceAccess>["role"] }
+      | undefined;
+    try {
+      const access = getServiceAccess();
+      sessionOpts = {
+        tenantId: access.tenantId,
+        userId: access.userId,
+        role: access.role,
+      };
+    } catch {
+      sessionOpts = undefined;
+    }
+
+    const check = await hasBlockingPendingRecoveryForSignOut(sessionOpts);
+    if (check.blocked && check.reason) {
+      setSignOutPrompt({ blocked: true, reason: check.reason });
+      return;
+    }
+    if (check.warningOnly && check.reason) {
+      setSignOutPrompt({ blocked: false, reason: check.reason });
+      return;
+    }
+
+    setSignOutPrompt(null);
+    await signOut(auth);
+  }
+
   if (user) {
-  return (
-    <AccessGate user={user}>
-      <div className="authenticated-app">
-        {children}
-        <button
-          type="button"
-          className="auth-logout"
-          onClick={() => auth && signOut(auth)}
-        >
-          Sign out · {user.displayName || user.email}
-        </button>
-      </div>
-    </AccessGate>
-  );
-}
+    return (
+      <AccessGate user={user}>
+        <div className="authenticated-app">
+          {children}
+          {signOutPrompt && (
+            <div
+              role="alert"
+              style={{
+                position: "fixed",
+                bottom: 58,
+                right: 16,
+                zIndex: 1200,
+                maxWidth: 420,
+                padding: "12px 14px",
+                borderRadius: 10,
+                background: "#fff1f2",
+                border: "1px solid #fda4af",
+                color: "#881337",
+                fontSize: 12,
+                boxShadow: "0 10px 28px rgba(0,0,0,0.18)",
+              }}
+            >
+              <strong>
+                {signOutPrompt.blocked
+                  ? "Sign-out blocked: Local sale recovery pending"
+                  : "Shared terminal recovery notice"}
+              </strong>
+              <p style={{ margin: "6px 0 8px" }}>{signOutPrompt.reason}</p>
+              <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                <button
+                  type="button"
+                  onClick={() => setSignOutPrompt(null)}
+                >
+                  Stay Signed In
+                </button>
+                {!signOutPrompt.blocked && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSignOutPrompt(null);
+                      if (auth) void signOut(auth);
+                    }}
+                  >
+                    Sign Out Anyway
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            className="auth-logout"
+            onClick={() => void handleSignOutClick()}
+          >
+            Sign out · {user.displayName || user.email}
+          </button>
+        </div>
+      </AccessGate>
+    );
+  }
 
   return (
     <main className="auth-page">

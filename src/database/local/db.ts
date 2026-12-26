@@ -16,9 +16,59 @@ import type {
   SyncOperation,
   TenantRecord,
 } from "../../types/domain";
+import type { PaymentAllocationRecord } from "../../types/paymentLedgerTypes";
+import type {
+  DrugLicenceRecord,
+  GstNoteRecord,
+  PrescriptionRecord,
+  RestrictedRegisterEntry,
+} from "../../types/complianceTypes";
+import type {
+  AccountRecord,
+  BankStatementLineRecord,
+  JournalEntryRecord,
+  ReconciliationHistoryRecord,
+  ReconciliationRecord,
+} from "../../types/accountingTypes";
 
 export const BATCHES_INDEXES_V12 =
   "id, tenantId, medicineId, batchNumber, expiryYear, expiryMonth, quantity, [tenantId+medicineId], [tenantId+expiryYear+expiryMonth], [tenantId+medicineId+expiryYear+expiryMonth]";
+
+export const BATCHES_INDEXES_V14 =
+  "id, tenantId, medicineId, batchNumber, batchBarcode, status, expiryYear, expiryMonth, quantity, [tenantId+medicineId], [tenantId+batchBarcode], [tenantId+expiryYear+expiryMonth], [tenantId+medicineId+expiryYear+expiryMonth]";
+
+export const SYNC_QUEUE_INDEXES_V13 =
+  "id, tenantId, entity, recordId, operation, status, operationId, nextRetryAt, createdAt, [tenantId+status], [tenantId+operationId], [tenantId+status+nextRetryAt]";
+
+export const PAYMENT_ALLOCATIONS_INDEXES_V13 =
+  "id, tenantId, operationId, ledgerEntryId, partyType, partyId, targetType, targetId, createdAt, [tenantId+targetType+targetId], [tenantId+partyType+partyId], [tenantId+ledgerEntryId], [tenantId+operationId]";
+
+export const DRUG_LICENCES_INDEXES_V14 =
+  "id, tenantId, licenceNumber, category, status, validUntil, retentionFeeDueDate, [tenantId+status], [tenantId+category]";
+
+export const PRESCRIPTIONS_INDEXES_V14 =
+  "id, tenantId, referenceNumber, prescriptionDate, customerId, createdAt, [tenantId+prescriptionDate], [tenantId+referenceNumber], [tenantId+customerId]";
+
+export const RESTRICTED_REGISTER_INDEXES_V14 =
+  "id, tenantId, operationId, schedule, saleId, saleDate, medicineId, batchId, prescriptionId, createdAt, [tenantId+schedule+saleDate], [tenantId+saleId], [tenantId+prescriptionId]";
+
+export const GST_NOTES_INDEXES_V14 =
+  "id, tenantId, operationId, noteType, noteNumber, financialYear, noteDate, referenceId, returnId, createdAt, [tenantId+noteType+noteDate], [tenantId+financialYear], [tenantId+referenceId]";
+
+export const ACCOUNTS_INDEXES_V15 =
+  "id, tenantId, code, group, subType, isActive, [tenantId+code], [tenantId+group], [tenantId+subType]";
+
+export const JOURNAL_ENTRIES_INDEXES_V15 =
+  "id, tenantId, operationId, entryNumber, entryDate, financialYear, sourceType, sourceId, status, createdAt, [tenantId+operationId], [tenantId+entryDate], [tenantId+sourceType+sourceId], [tenantId+financialYear], [tenantId+status]";
+
+export const RECONCILIATIONS_INDEXES_V15 =
+  "id, tenantId, operationId, accountId, bookType, status, periodStart, periodEnd, [tenantId+accountId], [tenantId+status]";
+
+export const BANK_STATEMENT_LINES_INDEXES_V15 =
+  "id, tenantId, reconciliationId, accountId, lineDate, fingerprint, matchStatus, [tenantId+reconciliationId], [tenantId+fingerprint], [tenantId+accountId]";
+
+export const RECONCILIATION_HISTORY_INDEXES_V15 =
+  "id, tenantId, reconciliationId, action, createdAt, [tenantId+reconciliationId], [tenantId+createdAt]";
 
 export class SmartMedicalDB extends Dexie {
   tenants!: Table<TenantRecord, string>;
@@ -34,6 +84,16 @@ export class SmartMedicalDB extends Dexie {
   expenses!: Table<ExpenseRecord, string>;
   syncQueue!: Table<SyncOperation, string>;
   auditLogs!: Table<AuditLogRecord, string>;
+  paymentAllocations!: Table<PaymentAllocationRecord, string>;
+  drugLicences!: Table<DrugLicenceRecord, string>;
+  prescriptions!: Table<PrescriptionRecord, string>;
+  restrictedRegister!: Table<RestrictedRegisterEntry, string>;
+  gstNotes!: Table<GstNoteRecord, string>;
+  accounts!: Table<AccountRecord, string>;
+  journalEntries!: Table<JournalEntryRecord, string>;
+  reconciliations!: Table<ReconciliationRecord, string>;
+  bankStatementLines!: Table<BankStatementLineRecord, string>;
+  reconciliationHistory!: Table<ReconciliationHistoryRecord, string>;
 
   constructor(databaseName = "SmartMedicalStoreDB") {
     super(databaseName);
@@ -225,6 +285,53 @@ this.version(10).stores({
 // Version 12 adds the compound index required by purchaseService.createPurchase.
 this.version(12).stores({
   batches: BATCHES_INDEXES_V12,
+});
+
+// Version 13 adds idempotent syncQueue indexes and append-only paymentAllocations
+// so completed invoices and paymentLedger entries remain strictly immutable.
+this.version(13)
+  .stores({
+    syncQueue: SYNC_QUEUE_INDEXES_V13,
+    paymentAllocations: PAYMENT_ALLOCATIONS_INDEXES_V13,
+  })
+  .upgrade(async (tx) => {
+    const now = Date.now();
+    await tx
+      .table<SyncOperation>("syncQueue")
+      .toCollection()
+      .modify((op) => {
+        if (!op.operationId) {
+          op.operationId = `legacy:${op.id}`;
+        }
+        if (!op.updatedAt) {
+          op.updatedAt = op.createdAt || now;
+        }
+        if (!op.schemaVersion) {
+          op.schemaVersion = 1;
+        }
+      });
+  });
+
+// Version 14 adds Indian pharmacy compliance stores (drugLicences, prescriptions,
+// restrictedRegister, gstNotes) and batchBarcode/status indexes on batches.
+// All v1-v13 data is preserved unchanged.
+this.version(14).stores({
+  batches: BATCHES_INDEXES_V14,
+  drugLicences: DRUG_LICENCES_INDEXES_V14,
+  prescriptions: PRESCRIPTIONS_INDEXES_V14,
+  restrictedRegister: RESTRICTED_REGISTER_INDEXES_V14,
+  gstNotes: GST_NOTES_INDEXES_V14,
+});
+
+// Version 15 adds Phase 4 double-entry accounting (accounts, journalEntries)
+// and cash/bank reconciliation (reconciliations, bankStatementLines,
+// reconciliationHistory). All v1-v14 data is preserved unchanged.
+this.version(15).stores({
+  accounts: ACCOUNTS_INDEXES_V15,
+  journalEntries: JOURNAL_ENTRIES_INDEXES_V15,
+  reconciliations: RECONCILIATIONS_INDEXES_V15,
+  bankStatementLines: BANK_STATEMENT_LINES_INDEXES_V15,
+  reconciliationHistory: RECONCILIATION_HISTORY_INDEXES_V15,
 });
 
 

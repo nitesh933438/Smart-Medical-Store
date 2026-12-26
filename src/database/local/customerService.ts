@@ -3,6 +3,9 @@ import Dexie from "dexie";
 import { assertPermission, assertTenantAccess } from "./serviceAccess";
 import { canDeleteStoreRecord } from "../../app/permissions";
 import { localDb } from "./db";
+import { deriveOpeningBalance } from "./accountingService";
+import { postPaymentLedgerJournalInTx } from "./accountingEngine";
+import { buildSyncOperation } from "./syncQueueService";
 import type {
   AuditLogRecord,
   CustomerRecord,
@@ -81,18 +84,17 @@ function createSyncOperation(
   operation: SyncOperation["operation"],
   payload: unknown,
   now: number,
+  actorId?: string,
 ): SyncOperation {
-  return {
-    id: createId(),
+  return buildSyncOperation({
     tenantId,
     entity,
     recordId,
     operation,
     payload,
     createdAt: now,
-    attempts: 0,
-    status: "pending",
-  };
+    actorId,
+  });
 }
 
 async function saveCustomerOpeningBalance(
@@ -101,70 +103,101 @@ async function saveCustomerOpeningBalance(
   now: number,
 ): Promise<void> {
   const ledgerTable = localDb.table<PaymentLedgerRecord>("paymentLedger");
+  const allocationsTable = localDb.paymentAllocations;
   const auditTable = localDb.table<AuditLogRecord>("auditLogs");
   const syncTable = localDb.table<SyncOperation>("syncQueue");
   const referenceId = `opening:customer:${customer.id}`;
 
-  const records = await ledgerTable
-    .where("[tenantId+referenceId]")
-    .equals([customer.tenantId, referenceId])
-    .toArray();
+  const [partyLedger, partyAllocations] = await Promise.all([
+    ledgerTable
+      .where("[tenantId+partyType+partyId]")
+      .equals([customer.tenantId, "customer", customer.id])
+      .toArray(),
+    allocationsTable
+      .where("[tenantId+partyType+partyId]")
+      .equals([customer.tenantId, "customer", customer.id])
+      .toArray(),
+  ]);
 
-  const existing = records.find(
+  const existing = partyLedger.find(
     (record) =>
-      record.partyType === "customer" &&
-      record.partyId === customer.id &&
-      record.entryType === "customer_opening_balance",
+      record.entryType === "customer_opening_balance" &&
+      record.referenceId === referenceId,
   );
 
-  const oldBalance = existing?.amountPaise ?? 0;
   const newBalance = customer.openingBalancePaise ?? 0;
-  const allocatedPaise = existing?.allocatedPaise ?? 0;
+  const derived = deriveOpeningBalance(
+    "customer",
+    customer.id,
+    partyLedger,
+    partyAllocations,
+    0,
+  );
+  const oldBalance = existing ? derived.netOpeningPaise : 0;
 
   if (
     !Number.isSafeInteger(newBalance) ||
     newBalance < 0 ||
-    !Number.isSafeInteger(allocatedPaise) ||
-    allocatedPaise < 0 ||
-    newBalance < allocatedPaise
+    newBalance < derived.allocatedPaise
   ) {
     throw new Error(
       "Opening balance cannot be lower than the amount already adjusted through payments.",
     );
   }
 
-  if (existing && oldBalance === newBalance &&
-      existing.partyName === customer.name) return;
-  if (!existing && newBalance === 0) return;
+  const delta = newBalance - oldBalance;
+  if (delta === 0) return;
 
-  const ledgerRecord: PaymentLedgerRecord = {
-    id: existing?.id ?? createId(),
-    tenantId: customer.tenantId,
-    partyType: "customer",
-    partyId: customer.id,
-    partyName: customer.name,
-    entryType: "customer_opening_balance",
-    amountPaise: newBalance,
-    allocatedPaise,
-    advancePaise: 0,
-    paymentMethod: "credit",
-    referenceId,
-    referenceNumber: "OPENING BALANCE",
-    notes: "Customer opening balance",
-    transactionDate: existing?.transactionDate ?? getLocalDate(),
-    createdAt: existing?.createdAt ?? now,
-    createdBy: existing?.createdBy ?? userId,
-  };
+  // Never mutate an existing paymentLedger row: create the initial opening
+  // balance once, and record any subsequent change as an immutable adjustment.
+  const ledgerRecord: PaymentLedgerRecord = existing
+    ? {
+        id: createId(),
+        tenantId: customer.tenantId,
+        partyType: "customer",
+        partyId: customer.id,
+        partyName: customer.name,
+        entryType: "customer_opening_adjustment",
+        amountPaise: Math.abs(delta),
+        allocatedPaise: 0,
+        advancePaise: 0,
+        paymentMethod: "credit",
+        referenceId: `opening_adj:${delta > 0 ? "inc" : "dec"}:${customer.id}:${now}`,
+        referenceNumber: "OPENING ADJ",
+        notes: `Customer opening balance adjustment (${delta > 0 ? "+" : "-"}${Math.abs(delta)} paise)`,
+        transactionDate: getLocalDate(),
+        createdAt: now,
+        createdBy: userId,
+      }
+    : {
+        id: createId(),
+        tenantId: customer.tenantId,
+        partyType: "customer",
+        partyId: customer.id,
+        partyName: customer.name,
+        entryType: "customer_opening_balance",
+        amountPaise: newBalance,
+        allocatedPaise: 0,
+        advancePaise: 0,
+        paymentMethod: "credit",
+        referenceId,
+        referenceNumber: "OPENING BALANCE",
+        notes: "Customer opening balance",
+        transactionDate: getLocalDate(),
+        createdAt: now,
+        createdBy: userId,
+      };
 
-  await ledgerTable.put(ledgerRecord);
+  await ledgerTable.add(ledgerRecord);
   await syncTable.add(
     createSyncOperation(
       customer.tenantId,
       "paymentLedger",
       ledgerRecord.id,
-      existing ? "update" : "create",
+      "create",
       ledgerRecord,
       now,
+      userId,
     ),
   );
 
@@ -174,7 +207,7 @@ async function saveCustomerOpeningBalance(
     entity: "payment_ledger",
     entityId: ledgerRecord.id,
     action: "opening_balance",
-    description: `Customer opening balance updated for ${customer.name}. Previous: ${oldBalance} paise; new: ${newBalance} paise.`,
+    description: `Customer opening balance ${existing ? "adjusted" : "set"} for ${customer.name}. Previous: ${oldBalance} paise; new: ${newBalance} paise.`,
     performedBy: userId,
     performedByName: userId,
     createdAt: now,
@@ -183,8 +216,9 @@ async function saveCustomerOpeningBalance(
       partyId: customer.id,
       oldBalancePaise: oldBalance,
       newBalancePaise: newBalance,
-      allocatedPaise,
-      referenceId,
+      deltaPaise: delta,
+      allocatedPaise: derived.allocatedPaise,
+      referenceId: ledgerRecord.referenceId,
     },
   };
 
@@ -197,8 +231,14 @@ async function saveCustomerOpeningBalance(
       "create",
       auditRecord,
       now,
+      userId,
     ),
   );
+  await postPaymentLedgerJournalInTx({
+    entry: ledgerRecord,
+    actorId: userId,
+    queueSync: true,
+  });
 }
 
 export async function getCustomers(
@@ -250,10 +290,15 @@ export async function addCustomer(
 
   return localDb.transaction(
     "rw",
-    localDb.customers,
-    localDb.syncQueue,
-    localDb.table("paymentLedger"),
-    localDb.auditLogs,
+    [
+      localDb.customers,
+      localDb.syncQueue,
+      localDb.table("paymentLedger"),
+      localDb.paymentAllocations,
+      localDb.auditLogs,
+      localDb.accounts,
+      localDb.journalEntries,
+    ],
     async () => {
       const existing = await localDb.customers
         .where("[tenantId+phone]")
@@ -312,10 +357,15 @@ export async function updateCustomer(
 
   return localDb.transaction(
     "rw",
-    localDb.customers,
-    localDb.syncQueue,
-    localDb.table("paymentLedger"),
-    localDb.auditLogs,
+    [
+      localDb.customers,
+      localDb.syncQueue,
+      localDb.table("paymentLedger"),
+      localDb.paymentAllocations,
+      localDb.auditLogs,
+      localDb.accounts,
+      localDb.journalEntries,
+    ],
     async () => {
       const existing = await localDb.customers.get(customerId);
 

@@ -12,18 +12,38 @@ import {
 } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
-import { canDeleteStoreRecord, canManagePage } from "./permissions";
+import {
+  canDeleteStoreRecord,
+  canManagePage,
+  canReviewScheduleClassification,
+  isMandatoryPrescriptionSchedule,
+  isMedicinePrescriptionRequired,
+  requiresExplicitScheduleClassification,
+} from "./permissions";
 import {
   addMedicine,
   deleteMedicine,
+  getDrugScheduleRank,
   getMedicines,
   searchMedicines,
   updateMedicine,
   type CreateMedicineInput,
 } from "../database/local/medicineService";
 import { addAuditLog } from "../database/local/auditService";
+import { COMMON_GST_RATE_BPS, formatGstRatePercent } from "../utils/gst";
 import type { MedicineRecord } from "../types/domain";
+import type { DrugSchedule } from "../types/complianceTypes";
 import "./MedicinesPage.css";
+
+const SCHEDULE_OPTIONS: Array<{ value: DrugSchedule; label: string }> = [
+  { value: "OTC", label: "OTC / Non-scheduled" },
+  { value: "G", label: "Schedule G (Medical supervision)" },
+  { value: "C", label: "Schedule C (Biological / Special)" },
+  { value: "C1", label: "Schedule C1 (Special products)" },
+  { value: "H", label: "Schedule H (Rx only, 2-yr register)" },
+  { value: "H1", label: "Schedule H1 (Restricted, 3-yr register)" },
+  { value: "X", label: "Schedule X (Controlled, duplicate Rx)" },
+];
 
 const emptyForm = {
   name: "",
@@ -36,7 +56,12 @@ const emptyForm = {
   strength: "",
   packSize: "",
   description: "",
+  hsnCode: "",
+  gstRateBps: "500",
+  gstInclusive: true,
+  schedule: "OTC" as DrugSchedule,
   prescriptionRequired: false,
+  classificationDecisionReason: "",
   status: "active" as "active" | "inactive",
 };
 
@@ -58,6 +83,9 @@ export default function MedicinesPage() {
 
   const canManage = canManagePage(access.role, "Medicines");
   const canDelete = canDeleteStoreRecord(access.role);
+  const canApproveClassificationExemption = canReviewScheduleClassification(
+    access.role,
+  );
 
   async function loadMedicines(term = "") {
     if (!tenantId) return;
@@ -107,6 +135,7 @@ export default function MedicinesPage() {
   }
 
   function openEditForm(medicine: MedicineRecord) {
+    const sched: DrugSchedule = medicine.schedule || "OTC";
     setEditingId(medicine.id);
     setForm({
       name: medicine.name,
@@ -119,7 +148,16 @@ export default function MedicinesPage() {
       strength: medicine.strength || "",
       packSize: medicine.packSize || "",
       description: medicine.description || "",
-      prescriptionRequired: medicine.prescriptionRequired || false,
+      hsnCode: medicine.hsnCode || "",
+      gstRateBps:
+        medicine.gstRateBps !== undefined ? String(medicine.gstRateBps) : "",
+      gstInclusive: medicine.gstInclusive ?? true,
+      schedule: sched,
+      prescriptionRequired: isMedicinePrescriptionRequired({
+        schedule: sched,
+        prescriptionRequired: medicine.prescriptionRequired,
+      }),
+      classificationDecisionReason: medicine.classificationDecisionReason || "",
       status: medicine.status || "active",
     });
     setError("");
@@ -130,7 +168,20 @@ export default function MedicinesPage() {
     key: K,
     value: MedicineForm[K],
   ) {
-    setForm((current) => ({ ...current, [key]: value }));
+    setForm((current) => {
+      const next = { ...current, [key]: value };
+      if (key === "schedule") {
+        const s = value as DrugSchedule;
+        if (
+          isMandatoryPrescriptionSchedule(s) ||
+          requiresExplicitScheduleClassification(s)
+        ) {
+          // Fail closed whenever selecting H/H1/X or switching into Schedule G/C/C1.
+          next.prescriptionRequired = true;
+        }
+      }
+      return next;
+    });
   }
 
   async function handleSave(event: React.FormEvent<HTMLFormElement>) {
@@ -143,10 +194,27 @@ export default function MedicinesPage() {
     setNotice("");
 
     try {
+      const parsedGstRate =
+        form.gstRateBps === "" ? undefined : Number(form.gstRateBps);
+      const isMandatoryRx = isMandatoryPrescriptionSchedule(form.schedule);
+      const cleanDecisionReason = form.classificationDecisionReason.trim();
+      const payload = {
+        ...form,
+        hsnCode: form.hsnCode.trim(),
+        gstRateBps: parsedGstRate,
+        gstInclusive: form.gstInclusive,
+        schedule: form.schedule,
+        prescriptionRequired: isMandatoryRx ? true : form.prescriptionRequired,
+        classificationDecisionReason: cleanDecisionReason || undefined,
+      };
+
       if (editingId) {
         const medicineId = editingId;
 
-        await updateMedicine(tenantId, medicineId, form);
+        await updateMedicine(tenantId, medicineId, {
+          ...payload,
+          scheduleChangeReason: cleanDecisionReason || undefined,
+        });
 
         try {
           await addAuditLog({
@@ -161,6 +229,9 @@ export default function MedicinesPage() {
               name: form.name,
               category: form.category,
               manufacturer: form.manufacturer,
+              schedule: form.schedule,
+              hsnCode: form.hsnCode,
+              gstRateBps: parsedGstRate,
               status: form.status,
             },
           });
@@ -173,7 +244,7 @@ export default function MedicinesPage() {
         }
       } else {
         const input: CreateMedicineInput = {
-          ...form,
+          ...payload,
           tenantId,
         };
 
@@ -375,7 +446,25 @@ export default function MedicinesPage() {
                         <div>
                           <b>{medicine.name}</b>
                           <small>
-                            {[medicine.genericName, medicine.strength]
+                            {[
+                              medicine.genericName,
+                              medicine.strength,
+                              medicine.schedule && medicine.schedule !== "OTC"
+                                ? `Sch. ${medicine.schedule}`
+                                : "",
+                              isMedicinePrescriptionRequired(medicine)
+                                ? "Rx Required"
+                                : medicine.schedule &&
+                                    requiresExplicitScheduleClassification(
+                                      medicine.schedule,
+                                    )
+                                  ? "Non-Rx Approved"
+                                  : "",
+                              medicine.hsnCode ? `HSN ${medicine.hsnCode}` : "",
+                              medicine.gstRateBps !== undefined
+                                ? `GST ${formatGstRatePercent(medicine.gstRateBps)}${medicine.gstInclusive ? " incl." : " excl."}`
+                                : "",
+                            ]
                               .filter(Boolean)
                               .join(" · ") || "No additional details"}
                           </small>
@@ -542,16 +631,128 @@ export default function MedicinesPage() {
                   </select>
                 </label>
 
+                <label>
+                  Drug Schedule
+                  <select
+                    value={form.schedule}
+                    onChange={(e) =>
+                      changeField("schedule", e.target.value as DrugSchedule)
+                    }
+                  >
+                    {SCHEDULE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label>
+                  HSN Code
+                  <input
+                    value={form.hsnCode}
+                    onChange={(e) => changeField("hsnCode", e.target.value)}
+                    placeholder="e.g. 3004 or 300490"
+                    maxLength={8}
+                  />
+                </label>
+
+                <label>
+                  GST Rate
+                  <select
+                    value={form.gstRateBps}
+                    onChange={(e) => changeField("gstRateBps", e.target.value)}
+                  >
+                    <option value="">Not configured</option>
+                    {COMMON_GST_RATE_BPS.map((slab) => (
+                      <option key={slab.bps} value={String(slab.bps)}>
+                        {slab.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
                 <label className="medicine-checkbox">
                   <input
                     type="checkbox"
-                    checked={form.prescriptionRequired}
+                    checked={form.gstInclusive}
+                    onChange={(e) =>
+                      changeField("gstInclusive", e.target.checked)
+                    }
+                  />
+                  Price / MRP is GST-inclusive
+                </label>
+
+                <label className="medicine-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={
+                      form.prescriptionRequired ||
+                      isMandatoryPrescriptionSchedule(form.schedule)
+                    }
+                    disabled={
+                      isMandatoryPrescriptionSchedule(form.schedule) ||
+                      (requiresExplicitScheduleClassification(form.schedule) &&
+                        form.prescriptionRequired &&
+                        !canApproveClassificationExemption)
+                    }
                     onChange={(e) =>
                       changeField("prescriptionRequired", e.target.checked)
                     }
                   />
                   Prescription required
+                  {isMandatoryPrescriptionSchedule(form.schedule) &&
+                    ` (mandatory for Schedule ${form.schedule})`}
+                  {requiresExplicitScheduleClassification(form.schedule) &&
+                    form.prescriptionRequired &&
+                    !canApproveClassificationExemption &&
+                    " (owner/manager review required to mark non-Rx)"}
                 </label>
+
+                {requiresExplicitScheduleClassification(form.schedule) && (
+                  <div className="medicine-policy-banner">
+                    <strong>Schedule {form.schedule} Fail-Closed Policy:</strong>{" "}
+                    Prescription is required by default. Only a store{" "}
+                    <strong>Owner or Manager</strong> can classify Schedule{" "}
+                    {form.schedule} as non-prescription (OTC) with a documented
+                    reason.
+                  </div>
+                )}
+
+                {(() => {
+                  const editingExisting = editingId
+                    ? medicines.find((m) => m.id === editingId)
+                    : undefined;
+                  const isDowngrade =
+                    Boolean(editingExisting) &&
+                    (getDrugScheduleRank(form.schedule) <
+                      getDrugScheduleRank(editingExisting?.schedule) ||
+                      (editingExisting
+                        ? isMedicinePrescriptionRequired(editingExisting) &&
+                          !form.prescriptionRequired
+                        : false));
+                  const needsReason =
+                    (requiresExplicitScheduleClassification(form.schedule) &&
+                      !form.prescriptionRequired) ||
+                    isDowngrade;
+
+                  return needsReason ? (
+                    <label className="medicine-description">
+                      Classification / Downgrade Reason *
+                      <input
+                        required
+                        value={form.classificationDecisionReason}
+                        onChange={(e) =>
+                          changeField(
+                            "classificationDecisionReason",
+                            e.target.value,
+                          )
+                        }
+                        placeholder="Document formulation / supervisor justification for non-Rx classification or schedule downgrade"
+                      />
+                    </label>
+                  ) : null;
+                })()}
 
                 <label className="medicine-description">
                   Description

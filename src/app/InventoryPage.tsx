@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
-import { canDeleteStoreRecord, canManagePage } from "./permissions";
+import { canAccessPage, canDeleteStoreRecord, canManagePage } from "./permissions";
 import { getMedicines } from "../database/local/medicineService";
 import {
   addBatch,
@@ -26,6 +26,10 @@ import {
   updateBatch,
   type CreateBatchInput,
 } from "../database/local/inventoryService";
+import {
+  getStockValuationReport,
+  type StockValuationReport,
+} from "../database/local/financialReportsService";
 import { addAuditLog } from "../database/local/auditService";
 import type {
   BatchRecord,
@@ -66,6 +70,7 @@ export default function InventoryPage() {
 
   const canManage = canManagePage(access.role, "Inventory & Batches");
   const canDelete = canDeleteStoreRecord(access.role);
+  const canViewValuation = canAccessPage(access.role, "Reports");
 
   const [batches, setBatches] = useState<BatchRecord[]>([]);
   const [medicines, setMedicines] = useState<MedicineRecord[]>([]);
@@ -76,6 +81,7 @@ export default function InventoryPage() {
     expiringSoon: 0,
     stockValuePaise: 0,
   });
+  const [valuation, setValuation] = useState<StockValuationReport | null>(null);
 
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
@@ -84,6 +90,7 @@ export default function InventoryPage() {
 
   const [adjusting, setAdjusting] = useState<BatchRecord | null>(null);
   const [adjustment, setAdjustment] = useState(initialAdjustment);
+  const [confirmDeleteBatch, setConfirmDeleteBatch] = useState<BatchRecord | null>(null);
 
   const [showHistory, setShowHistory] = useState(false);
   const [movements, setMovements] = useState<StockMovementRecord[]>([]);
@@ -104,15 +111,19 @@ export default function InventoryPage() {
     setError("");
 
     try {
-      const [batchData, medicineData, summaryData] = await Promise.all([
+      const [batchData, medicineData, summaryData, valuationData] = await Promise.all([
         getBatches(tenantId),
         getMedicines(tenantId),
         getInventorySummary(tenantId),
+        canViewValuation
+          ? getStockValuationReport({ tenantId })
+          : Promise.resolve(null),
       ]);
 
       setBatches(batchData);
       setMedicines(medicineData);
       setSummary(summaryData);
+      setValuation(valuationData);
     } catch {
       setError("Unable to load inventory data.");
     } finally {
@@ -399,15 +410,17 @@ export default function InventoryPage() {
     }
   }
 
-  async function handleDelete(batch: BatchRecord) {
+  function handleDelete(batch: BatchRecord) {
     if (!tenantId || !canDelete) return;
+    setError("");
+    setConfirmDeleteBatch(batch);
+  }
 
-    const confirmed = window.confirm(
-      `Delete batch ${batch.batchNumber}?`,
-    );
+  async function confirmDeleteSelectedBatch() {
+    if (!tenantId || !canDelete || !confirmDeleteBatch) return;
+    const batch = confirmDeleteBatch;
 
-    if (!confirmed) return;
-
+    setSaving(true);
     setError("");
     setNotice("");
 
@@ -433,11 +446,14 @@ export default function InventoryPage() {
         );
       }
 
+      setConfirmDeleteBatch(null);
       await loadData();
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Unable to delete batch.",
       );
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -669,12 +685,62 @@ export default function InventoryPage() {
         )}
       </section>
 
-      <section className="inventory-value">
-        <div>
-          <span>Estimated stock purchase value</span>
-          <small>Calculated from available quantity × purchase price.</small>
+      <section className="inventory-value-panel">
+        <div className="inventory-value">
+          <div>
+            <span>
+              {valuation
+                ? "Active sellable stock purchase valuation"
+                : "Estimated stock purchase value"}
+            </span>
+            <small>
+              {valuation
+                ? "Excludes expired, recalled, and quarantined batches."
+                : "Calculated from available quantity × purchase price."}
+            </small>
+          </div>
+          <strong>
+            {money(
+              valuation ? valuation.sellableCostPaise : summary.stockValuePaise,
+            )}
+          </strong>
         </div>
-        <strong>{money(summary.stockValuePaise)}</strong>
+
+        {valuation && (
+          <div className="inventory-valuation-grid">
+            <div>
+              <span>Sellable MRP Value</span>
+              <strong>{money(valuation.sellableMrpPaise)}</strong>
+              <small>
+                Unrealized margin: {money(valuation.unrealizedMarginPaise)}
+              </small>
+            </div>
+            <div>
+              <span>Expired Stock (Excluded)</span>
+              <strong>{money(valuation.expiredCostPaise)}</strong>
+              <small>{valuation.expiredUnits} expired unit(s)</small>
+            </div>
+            <div>
+              <span>Recalled / Quarantined (Excluded)</span>
+              <strong>{money(valuation.recalledOrQuarantinedCostPaise)}</strong>
+              <small>
+                {valuation.recalledOrQuarantinedUnits} blocked unit(s)
+              </small>
+            </div>
+            <div>
+              <span>Movement Integrity</span>
+              <strong>
+                {valuation.mismatchedStockBatches === 0 &&
+                valuation.negativeStockBatches === 0
+                  ? "Balanced"
+                  : `${valuation.mismatchedStockBatches} variance`}
+              </strong>
+              <small>
+                Gross cost: {money(valuation.totalGrossCostPaise)}
+              </small>
+            </div>
+          </div>
+        )}
       </section>
 
       {showForm && (
@@ -987,6 +1053,54 @@ export default function InventoryPage() {
                 ))}
               </div>
             )}
+          </section>
+        </div>
+      )}
+
+      {confirmDeleteBatch && (
+        <div className="inventory-modal-backdrop">
+          <section
+            className="inventory-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-batch-title"
+          >
+            <div className="inventory-modal-heading">
+              <div>
+                <h2 id="delete-batch-title">Delete batch?</h2>
+                <p>
+                  This will remove batch <b>{confirmDeleteBatch.batchNumber}</b>{" "}
+                  ({confirmDeleteBatch.quantity} unit(s)) from local inventory.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="inventory-close-btn"
+                onClick={() => setConfirmDeleteBatch(null)}
+                aria-label="Close"
+              >
+                <X />
+              </button>
+            </div>
+
+            <div className="inventory-form-actions">
+              <button
+                type="button"
+                className="inventory-secondary-btn"
+                onClick={() => setConfirmDeleteBatch(null)}
+                disabled={saving}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="inventory-danger-btn"
+                onClick={() => void confirmDeleteSelectedBatch()}
+                disabled={saving}
+              >
+                {saving ? "Deleting..." : "Delete batch"}
+              </button>
+            </div>
           </section>
         </div>
       )}

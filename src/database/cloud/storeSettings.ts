@@ -15,6 +15,7 @@ export interface StoreSettings {
   ownerName: string;
   phone: string;
   email: string;
+  gstin?: string;
   address: string;
   city: string;
   state: string;
@@ -29,6 +30,7 @@ const DEFAULT_SETTINGS: StoreSettings = {
   ownerName: "",
   phone: "",
   email: "",
+  gstin: "",
   address: "",
   city: "",
   state: "",
@@ -102,6 +104,10 @@ export async function getStoreSettings(
       typeof data.email === "string"
         ? data.email
         : DEFAULT_SETTINGS.email,
+    gstin:
+      typeof data.gstin === "string"
+        ? data.gstin
+        : DEFAULT_SETTINGS.gstin,
     address:
       typeof data.address === "string"
         ? data.address
@@ -145,6 +151,7 @@ export async function saveStoreSettings(
     ownerName: settings.ownerName.trim(),
     phone: settings.phone.trim(),
     email: settings.email.trim(),
+    gstin: (settings.gstin ?? "").trim().toUpperCase(),
     address: settings.address.trim(),
     city: settings.city.trim(),
     state: settings.state.trim(),

@@ -393,6 +393,17 @@
   grid-column: 1 / -1;
 }
 
+.medicine-policy-banner {
+  grid-column: 1 / -1;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: #fff7e6;
+  border: 1px solid #f0d49a;
+  color: #7c510a;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .medicine-form-actions {
   display: flex;
   justify-content: flex-end;

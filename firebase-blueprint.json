@@ -1,0 +1,772 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account and tenant binding.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "tenantId": { "type": "string" },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "manager", "pharmacist", "cashier", "accountant", "staff", "super_admin"]
+        },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "createdAt": { "type": "integer" },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["uid", "email", "tenantId", "role", "status", "createdAt"]
+    },
+    "Tenant": {
+      "title": "Tenant",
+      "description": "Pharmacy store tenant master record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string", "maxLength": 160 },
+        "ownerId": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "suspended", "pending"] },
+        "createdAt": { "type": "integer" }
+      },
+      "required": ["id", "name", "ownerId", "status", "createdAt"]
+    },
+    "StoreSettings": {
+      "title": "StoreSettings",
+      "description": "Store profile, GSTIN, state, and display settings.",
+      "type": "object",
+      "properties": {
+        "storeName": { "type": "string", "maxLength": 160 },
+        "gstin": { "type": "string", "maxLength": 20 },
+        "state": { "type": "string", "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "address": { "type": "string", "maxLength": 300 },
+        "theme": { "type": "string", "enum": ["light", "dark", "system"] },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["storeName", "updatedAt"]
+    },
+    "TenantMember": {
+      "title": "TenantMember",
+      "description": "Staff membership and RBAC role assignment inside a tenant.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "manager", "pharmacist", "cashier", "accountant", "staff"]
+        },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "invitationId": { "type": "string" },
+        "createdAt": { "type": "integer" }
+      },
+      "required": ["userId", "role", "status", "createdAt"]
+    },
+    "StaffInvitation": {
+      "title": "StaffInvitation",
+      "description": "Owner-issued staff invitation for onboarding pharmacy personnel.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "role": { "type": "string", "enum": ["manager", "pharmacist", "cashier", "accountant", "staff"] },
+        "status": { "type": "string", "enum": ["pending", "accepted", "cancelled"] },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "integer" }
+      },
+      "required": ["tenantId", "email", "role", "status", "createdBy", "createdAt"]
+    },
+    "Medicine": {
+      "title": "Medicine",
+      "description": "Pharmacy medicine catalog master with schedule, HSN, and GST slab.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "name": { "type": "string", "maxLength": 200 },
+        "schedule": { "type": "string", "enum": ["OTC", "G", "H", "H1", "X", "C", "C1"] },
+        "prescriptionRequired": { "type": "boolean" },
+        "hsnCode": { "type": "string", "maxLength": 12 },
+        "gstRateBps": { "type": "integer" },
+        "gstInclusive": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "integer" },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["id", "tenantId", "name", "createdAt", "updatedAt"]
+    },
+    "Batch": {
+      "title": "Batch",
+      "description": "Medicine batch inventory with expiry, purchase cost, MRP, and recall state.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "medicineId": { "type": "string" },
+        "batchNumber": { "type": "string", "maxLength": 80 },
+        "expiryMonth": { "type": "integer" },
+        "expiryYear": { "type": "integer" },
+        "mrpPaise": { "type": "integer" },
+        "purchasePaise": { "type": "integer" },
+        "quantity": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "recalled", "quarantined"] },
+        "createdAt": { "type": "integer" },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["id", "tenantId", "medicineId", "batchNumber", "expiryMonth", "expiryYear", "mrpPaise", "purchasePaise", "quantity", "createdAt", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Append-only stock quantity movement audit record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "medicineId": { "type": "string" },
+        "batchId": { "type": "string" },
+        "type": { "type": "string", "enum": ["purchase", "sale", "return", "adjustment", "damage"] },
+        "quantityChange": { "type": "integer" },
+        "operationId": { "type": "string" },
+        "createdAt": { "type": "integer" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["id", "tenantId", "medicineId", "batchId", "type", "quantityChange", "operationId", "createdAt", "createdBy"]
+    },
+    "Sale": {
+      "title": "Sale",
+      "description": "Immutable completed or cancelled sale invoice with GST breakdown in integer paise.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "invoiceNumber": { "type": "string", "maxLength": 80 },
+        "customerName": { "type": "string", "maxLength": 160 },
+        "saleDate": { "type": "integer" },
+        "subtotalPaise": { "type": "integer" },
+        "discountPaise": { "type": "integer" },
+        "taxPaise": { "type": "integer" },
+        "totalPaise": { "type": "integer" },
+        "paidPaise": { "type": "integer" },
+        "duePaise": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "upi", "card", "bank_transfer", "credit", "other"] },
+        "status": { "type": "string", "enum": ["completed", "cancelled"] },
+        "createdAt": { "type": "integer" },
+        "updatedAt": { "type": "integer" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["id", "tenantId", "invoiceNumber", "customerName", "saleDate", "subtotalPaise", "discountPaise", "taxPaise", "totalPaise", "paidPaise", "duePaise", "paymentMethod", "status", "createdAt", "updatedAt", "createdBy"]
+    },
+    "SaleItem": {
+      "title": "SaleItem",
+      "description": "Immutable line item belonging to a pharmacy sale invoice.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "saleId": { "type": "string" },
+        "medicineId": { "type": "string" },
+        "batchId": { "type": "string" },
+        "quantity": { "type": "integer" },
+        "unitPricePaise": { "type": "integer" },
+        "taxPaise": { "type": "integer" },
+        "lineTotalPaise": { "type": "integer" },
+        "createdAt": { "type": "integer" }
+      },
+      "required": ["id", "tenantId", "saleId", "medicineId", "batchId", "quantity", "unitPricePaise", "taxPaise", "lineTotalPaise", "createdAt"]
+    },
+    "Purchase": {
+      "title": "Purchase",
+      "description": "Immutable supplier purchase invoice with GST breakdown in integer paise.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "invoiceNumber": { "type": "string", "maxLength": 80 },
+        "supplierId": { "type": "string" },
+        "supplierName": { "type": "string", "maxLength": 160 },
+        "purchaseDate": { "type": "integer" },
+        "totalPaise": { "type": "integer" },
+        "paidPaise": { "type": "integer" },
+        "duePaise": { "type": "integer" },
+        "status": { "type": "string", "enum": ["draft", "completed", "cancelled"] },
+        "createdAt": { "type": "integer" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["id", "tenantId", "invoiceNumber", "supplierId", "supplierName", "purchaseDate", "totalPaise", "paidPaise", "duePaise", "status", "createdAt", "createdBy"]
+    },
+    "PurchaseItem": {
+      "title": "PurchaseItem",
+      "description": "Immutable line item belonging to a purchase invoice.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "purchaseId": { "type": "string" },
+        "medicineId": { "type": "string" },
+        "batchId": { "type": "string" },
+        "quantity": { "type": "integer" },
+        "purchasePricePaise": { "type": "integer" },
+        "lineTotalPaise": { "type": "integer" },
+        "createdAt": { "type": "integer" }
+      },
+      "required": ["id", "tenantId", "purchaseId", "medicineId", "batchId", "quantity", "purchasePricePaise", "lineTotalPaise", "createdAt"]
+    },
+    "SalesReturn": {
+      "title": "SalesReturn",
+      "description": "Immutable sales return header linked to an original sale.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "saleId": { "type": "string" },
+        "invoiceNumber": { "type": "string", "maxLength": 80 },
+        "returnDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "totalReturnPaise": { "type": "integer" },
+        "refundMethod": { "type": "string", "enum": ["cash", "upi", "card", "bank_transfer", "credit", "other"] },
+        "status": { "type": "string", "enum": ["completed", "cancelled"] },
+        "createdAt": { "type": "integer" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["id", "tenantId", "saleId", "invoiceNumber", "returnDate", "totalReturnPaise", "refundMethod", "status", "createdAt", "createdBy"]
+    },
+    "SalesReturnItem": {
+      "title": "SalesReturnItem",
+      "description": "Immutable line item belonging to a sales return.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "returnId": { "type": "string" },
+        "saleId": { "type": "string" },
+        "saleItemId": { "type": "string" },
+        "quantity": { "type": "integer" },
+        "returnAmountPaise": { "type": "integer" },
+        "restockable": { "type": "boolean" },
+        "createdAt": { "type": "integer" }
+      },
+      "required": ["id", "tenantId", "returnId", "saleId", "saleItemId", "quantity", "returnAmountPaise", "restockable", "createdAt"]
+    },
+    "PurchaseReturn": {
+      "title": "PurchaseReturn",
+      "description": "Immutable purchase return header linked to a supplier purchase.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "purchaseId": { "type": "string" },
+        "supplierId": { "type": "string" },
+        "returnDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "totalReturnPaise": { "type": "integer" },
+        "status": { "type": "string", "enum": ["completed", "cancelled"] },
+        "createdAt": { "type": "integer" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["id", "tenantId", "purchaseId", "supplierId", "returnDate", "totalReturnPaise", "status", "createdAt", "createdBy"]
+    },
+    "PurchaseReturnItem": {
+      "title": "PurchaseReturnItem",
+      "description": "Immutable line item belonging to a purchase return.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "returnId": { "type": "string" },
+        "purchaseId": { "type": "string" },
+        "purchaseItemId": { "type": "string" },
+        "quantity": { "type": "integer" },
+        "returnAmountPaise": { "type": "integer" },
+        "createdAt": { "type": "integer" }
+      },
+      "required": ["id", "tenantId", "returnId", "purchaseId", "purchaseItemId", "quantity", "returnAmountPaise", "createdAt"]
+    },
+    "PaymentLedger": {
+      "title": "PaymentLedger",
+      "description": "Immutable party payment, receipt, advance, opening adjustment, or reversal ledger entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "partyType": { "type": "string", "enum": ["customer", "supplier"] },
+        "partyId": { "type": "string" },
+        "entryType": { "type": "string" },
+        "amountPaise": { "type": "integer" },
+        "allocatedPaise": { "type": "integer" },
+        "advancePaise": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "upi", "card", "bank_transfer", "credit", "other"] },
+        "transactionDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "createdAt": { "type": "integer" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["id", "tenantId", "partyType", "partyId", "entryType", "amountPaise", "allocatedPaise", "advancePaise", "paymentMethod", "transactionDate", "createdAt", "createdBy"]
+    },
+    "PaymentAllocation": {
+      "title": "PaymentAllocation",
+      "description": "Immutable append-only invoice settlement or reversal link.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "operationId": { "type": "string" },
+        "ledgerEntryId": { "type": "string" },
+        "partyType": { "type": "string", "enum": ["customer", "supplier"] },
+        "partyId": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["sale", "purchase", "opening_balance"] },
+        "targetId": { "type": "string" },
+        "amountPaise": { "type": "integer" },
+        "direction": { "type": "string", "enum": ["apply", "reverse"] },
+        "createdAt": { "type": "integer" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["id", "tenantId", "operationId", "ledgerEntryId", "partyType", "partyId", "targetType", "targetId", "amountPaise", "direction", "createdAt", "createdBy"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Pharmacy customer directory record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "name": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "openingBalancePaise": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "integer" },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["id", "tenantId", "name", "phone", "openingBalancePaise", "status", "createdAt", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Pharmacy distributor/supplier directory record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "name": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "openingBalancePaise": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "integer" },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["id", "tenantId", "name", "phone", "openingBalancePaise", "status", "createdAt", "updatedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Store operating expense record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "title": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string" },
+        "amountPaise": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "upi", "card", "bank_transfer", "credit", "other"] },
+        "expenseDate": { "type": "integer" },
+        "createdAt": { "type": "integer" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["id", "tenantId", "title", "category", "amountPaise", "paymentMethod", "expenseDate", "createdAt", "createdBy"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only operational, compliance, accounting, reconciliation, and backup audit trail.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "entity": {
+          "type": "string",
+          "enum": [
+            "medicine", "batch", "purchase", "supplier", "customer", "sale",
+            "expense", "staff", "settings", "sales_return", "purchase_return",
+            "payment_ledger", "drug_licence", "prescription", "restricted_register",
+            "gst_note", "account", "journal_entry", "reconciliation", "backup"
+          ]
+        },
+        "entityId": { "type": "string" },
+        "action": {
+          "type": "string",
+          "enum": [
+            "create", "update", "delete", "status_change", "reverse",
+            "dispense", "recall", "post", "reconcile", "close", "reopen",
+            "restore", "validate"
+          ]
+        },
+        "description": { "type": "string", "maxLength": 500 },
+        "performedBy": { "type": "string" },
+        "performedByName": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "integer" }
+      },
+      "required": ["id", "tenantId", "entity", "entityId", "action", "description", "performedBy", "performedByName", "createdAt"]
+    },
+    "DrugLicence": {
+      "title": "DrugLicence",
+      "description": "Pharmacy Form 20/21/20B/21B/20C licence registration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "licenceType": { "type": "string" },
+        "licenceNumber": { "type": "string" },
+        "validFrom": { "type": "string" },
+        "validTo": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "expired", "suspended"] },
+        "createdAt": { "type": "integer" }
+      },
+      "required": ["id", "tenantId", "licenceType", "licenceNumber", "validFrom", "validTo", "status", "createdAt"]
+    },
+    "Prescription": {
+      "title": "Prescription",
+      "description": "Medical prescription authorizing restricted dispensing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "patientName": { "type": "string" },
+        "doctorName": { "type": "string" },
+        "prescriptionDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "dispensed", "cancelled"] },
+        "createdAt": { "type": "integer" }
+      },
+      "required": ["id", "tenantId", "patientName", "doctorName", "prescriptionDate", "status", "createdAt"]
+    },
+    "PrescriptionUsage": {
+      "title": "PrescriptionUsage",
+      "description": "Atomic authoritative prescription usage counter for online dispensing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "prescriptionId": { "type": "string" },
+        "authorizedQuantity": { "type": "integer" },
+        "dispensedQuantity": { "type": "integer" },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["id", "tenantId", "prescriptionId", "authorizedQuantity", "dispensedQuantity", "updatedAt"]
+    },
+    "RestrictedRegister": {
+      "title": "RestrictedRegister",
+      "description": "Immutable Schedule H/H1/X dispensing register record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "saleId": { "type": "string" },
+        "schedule": { "type": "string", "enum": ["H", "H1", "X"] },
+        "patientName": { "type": "string" },
+        "doctorName": { "type": "string" },
+        "dispensedAt": { "type": "integer" }
+      },
+      "required": ["id", "tenantId", "saleId", "schedule", "patientName", "doctorName", "dispensedAt"]
+    },
+    "GstNote": {
+      "title": "GstNote",
+      "description": "Immutable GST credit/debit note record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "noteNumber": { "type": "string" },
+        "noteType": { "type": "string", "enum": ["credit_note", "debit_note"] },
+        "financialYear": { "type": "string" },
+        "totalPaise": { "type": "integer" },
+        "createdAt": { "type": "integer" }
+      },
+      "required": ["id", "tenantId", "noteNumber", "noteType", "financialYear", "totalPaise", "createdAt"]
+    },
+    "GstNoteNumberReservation": {
+      "title": "GstNoteNumberReservation",
+      "description": "Unique FY note number reservation key preventing duplicate GST note numbers.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string" },
+        "noteId": { "type": "string" },
+        "noteNumber": { "type": "string" },
+        "financialYear": { "type": "string" },
+        "noteType": { "type": "string", "enum": ["credit_note", "debit_note"] },
+        "createdAt": { "type": "integer" }
+      },
+      "required": ["tenantId", "noteId", "noteNumber", "financialYear", "noteType", "createdAt"]
+    },
+    "Account": {
+      "title": "Account",
+      "description": "Chart of Accounts master record (system and custom accounts).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "code": { "type": "string", "maxLength": 24 },
+        "name": { "type": "string", "maxLength": 160 },
+        "group": { "type": "string", "enum": ["asset", "liability", "equity", "income", "expense"] },
+        "normalBalance": { "type": "string", "enum": ["debit", "credit"] },
+        "subType": { "type": "string", "maxLength": 40 },
+        "description": { "type": "string", "maxLength": 400 },
+        "openingBalancePaise": { "type": "integer" },
+        "isSystem": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "integer" },
+        "updatedAt": { "type": "integer" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "tenantId", "code", "name", "group", "normalBalance", "subType", "openingBalancePaise", "isSystem", "isActive", "createdAt", "updatedAt", "createdBy"]
+    },
+    "JournalEntry": {
+      "title": "JournalEntry",
+      "description": "Balanced double-entry accounting journal voucher (integer paise; posted entries reversed only via compensating reversal).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "operationId": { "type": "string", "maxLength": 160 },
+        "entryNumber": { "type": "string", "maxLength": 40 },
+        "entryDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "financialYear": { "type": "string", "maxLength": 16 },
+        "sourceType": {
+          "type": "string",
+          "enum": [
+            "manual", "opening_balance", "sale", "purchase",
+            "sales_return", "purchase_return", "expense",
+            "payment_receipt", "payment_disbursement", "payment_reversal",
+            "gst_credit_note", "gst_debit_note", "inventory_adjustment", "reversal"
+          ]
+        },
+        "sourceId": { "type": "string", "maxLength": 128 },
+        "referenceNumber": { "type": "string", "maxLength": 80 },
+        "narration": { "type": "string", "maxLength": 500 },
+        "lines": { "type": "array" },
+        "totalDebitPaise": { "type": "integer" },
+        "totalCreditPaise": { "type": "integer" },
+        "status": { "type": "string", "enum": ["draft", "posted", "reversed"] },
+        "reversedEntryId": { "type": "string" },
+        "reversalEntryId": { "type": "string" },
+        "reversalReason": { "type": "string", "maxLength": 500 },
+        "reversedAt": { "type": "integer" },
+        "reversedBy": { "type": "string" },
+        "postedAt": { "type": "integer" },
+        "postedBy": { "type": "string" },
+        "createdAt": { "type": "integer" },
+        "updatedAt": { "type": "integer" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "tenantId", "operationId", "entryNumber", "entryDate", "financialYear", "sourceType", "narration", "lines", "totalDebitPaise", "totalCreditPaise", "status", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Reconciliation": {
+      "title": "Reconciliation",
+      "description": "Bank or cash reconciliation period header with statement and book balance tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "operationId": { "type": "string", "maxLength": 128 },
+        "accountId": { "type": "string", "maxLength": 128 },
+        "accountName": { "type": "string", "maxLength": 160 },
+        "bookType": { "type": "string", "enum": ["bank", "cash"] },
+        "periodStart": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "periodEnd": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "statementOpeningBalancePaise": { "type": "integer" },
+        "statementClosingBalancePaise": { "type": "integer" },
+        "bookOpeningBalancePaise": { "type": "integer" },
+        "bookClosingBalancePaise": { "type": "integer" },
+        "clearedBalancePaise": { "type": "integer" },
+        "unreconciledDifferencePaise": { "type": "integer" },
+        "matchedCount": { "type": "integer" },
+        "unmatchedCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "closedAt": { "type": "integer" },
+        "closedBy": { "type": "string" },
+        "reopenedAt": { "type": "integer" },
+        "reopenedBy": { "type": "string" },
+        "reopenReason": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "integer" },
+        "updatedAt": { "type": "integer" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["id", "tenantId", "operationId", "accountId", "accountName", "bookType", "periodStart", "periodEnd", "statementOpeningBalancePaise", "statementClosingBalancePaise", "bookOpeningBalancePaise", "bookClosingBalancePaise", "clearedBalancePaise", "unreconciledDifferencePaise", "matchedCount", "unmatchedCount", "status", "createdAt", "updatedAt", "createdBy"]
+    },
+    "BankStatementLine": {
+      "title": "BankStatementLine",
+      "description": "Imported bank statement line with deterministic duplicate fingerprint and match allocation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "reconciliationId": { "type": "string", "maxLength": 128 },
+        "accountId": { "type": "string", "maxLength": 128 },
+        "lineDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "description": { "type": "string", "maxLength": 400 },
+        "referenceNumber": { "type": "string", "maxLength": 120 },
+        "debitPaise": { "type": "integer" },
+        "creditPaise": { "type": "integer" },
+        "signedAmountPaise": { "type": "integer" },
+        "balancePaise": { "type": "integer" },
+        "fingerprint": { "type": "string", "maxLength": 160 },
+        "matchStatus": { "type": "string", "enum": ["unmatched", "partially_matched", "matched"] },
+        "matchedJournalEntryIds": { "type": "array" },
+        "matchedAmountPaise": { "type": "integer" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "importedAt": { "type": "integer" },
+        "importedBy": { "type": "string" },
+        "updatedAt": { "type": "integer" }
+      },
+      "required": ["id", "tenantId", "reconciliationId", "accountId", "lineDate", "description", "debitPaise", "creditPaise", "signedAmountPaise", "fingerprint", "matchStatus", "matchedJournalEntryIds", "matchedAmountPaise", "importedAt", "importedBy", "updatedAt"]
+    },
+    "ReconciliationHistory": {
+      "title": "ReconciliationHistory",
+      "description": "Append-only audit trail for bank/cash reconciliation imports, matches, unmatches, closures, and reopens.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "reconciliationId": { "type": "string", "maxLength": 128 },
+        "action": {
+          "type": "string",
+          "enum": ["create", "import", "match", "partial_match", "unmatch", "close", "reopen"]
+        },
+        "statementLineId": { "type": "string" },
+        "journalEntryIds": { "type": "array" },
+        "amountPaise": { "type": "integer" },
+        "reason": { "type": "string", "maxLength": 500 },
+        "performedBy": { "type": "string" },
+        "performedByName": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "integer" }
+      },
+      "required": ["id", "tenantId", "reconciliationId", "action", "performedBy", "performedByName", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user profile and tenant role binding."
+    },
+    "/tenants/{tenantId}": {
+      "schema": { "$ref": "#/entities/Tenant" },
+      "description": "Store tenant root document."
+    },
+    "/tenants/{tenantId}/settings/{documentId}": {
+      "schema": { "$ref": "#/entities/StoreSettings" },
+      "description": "Store profile, GSTIN, state, and appearance configuration."
+    },
+    "/tenants/{tenantId}/members/{userId}": {
+      "schema": { "$ref": "#/entities/TenantMember" },
+      "description": "Active or suspended staff memberships for tenant RBAC."
+    },
+    "/tenants/{tenantId}/staffInvitations/{invitationId}": {
+      "schema": { "$ref": "#/entities/StaffInvitation" },
+      "description": "Pending and accepted staff invitations."
+    },
+    "/tenants/{tenantId}/medicines/{documentId}": {
+      "schema": { "$ref": "#/entities/Medicine" },
+      "description": "Medicine catalog records."
+    },
+    "/tenants/{tenantId}/batches/{documentId}": {
+      "schema": { "$ref": "#/entities/Batch" },
+      "description": "Batch inventory records."
+    },
+    "/tenants/{tenantId}/stockMovements/{documentId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Append-only stock movement records."
+    },
+    "/tenants/{tenantId}/sales/{documentId}": {
+      "schema": { "$ref": "#/entities/Sale" },
+      "description": "Immutable completed/cancelled sales invoices."
+    },
+    "/tenants/{tenantId}/saleItems/{documentId}": {
+      "schema": { "$ref": "#/entities/SaleItem" },
+      "description": "Immutable sale line items."
+    },
+    "/tenants/{tenantId}/purchases/{documentId}": {
+      "schema": { "$ref": "#/entities/Purchase" },
+      "description": "Immutable purchase invoices."
+    },
+    "/tenants/{tenantId}/purchaseItems/{documentId}": {
+      "schema": { "$ref": "#/entities/PurchaseItem" },
+      "description": "Immutable purchase line items."
+    },
+    "/tenants/{tenantId}/salesReturns/{documentId}": {
+      "schema": { "$ref": "#/entities/SalesReturn" },
+      "description": "Immutable sales return headers."
+    },
+    "/tenants/{tenantId}/salesReturnItems/{documentId}": {
+      "schema": { "$ref": "#/entities/SalesReturnItem" },
+      "description": "Immutable sales return line items."
+    },
+    "/tenants/{tenantId}/purchaseReturns/{documentId}": {
+      "schema": { "$ref": "#/entities/PurchaseReturn" },
+      "description": "Immutable purchase return headers."
+    },
+    "/tenants/{tenantId}/purchaseReturnItems/{documentId}": {
+      "schema": { "$ref": "#/entities/PurchaseReturnItem" },
+      "description": "Immutable purchase return line items."
+    },
+    "/tenants/{tenantId}/paymentLedger/{documentId}": {
+      "schema": { "$ref": "#/entities/PaymentLedger" },
+      "description": "Immutable customer/supplier payment ledger entries."
+    },
+    "/tenants/{tenantId}/paymentAllocations/{documentId}": {
+      "schema": { "$ref": "#/entities/PaymentAllocation" },
+      "description": "Immutable payment allocations against invoices/opening balances."
+    },
+    "/tenants/{tenantId}/customers/{documentId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Customer directory records."
+    },
+    "/tenants/{tenantId}/suppliers/{documentId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Supplier directory records."
+    },
+    "/tenants/{tenantId}/expenses/{documentId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Operating expense records."
+    },
+    "/tenants/{tenantId}/auditLogs/{documentId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only operational, compliance, accounting, and backup audit trail."
+    },
+    "/tenants/{tenantId}/drugLicences/{documentId}": {
+      "schema": { "$ref": "#/entities/DrugLicence" },
+      "description": "Pharmacy drug licence registrations."
+    },
+    "/tenants/{tenantId}/prescriptions/{documentId}": {
+      "schema": { "$ref": "#/entities/Prescription" },
+      "description": "Patient prescriptions for restricted medicines."
+    },
+    "/tenants/{tenantId}/prescriptionUsage/{usageId}": {
+      "schema": { "$ref": "#/entities/PrescriptionUsage" },
+      "description": "Authoritative prescription usage counter."
+    },
+    "/tenants/{tenantId}/restrictedRegister/{documentId}": {
+      "schema": { "$ref": "#/entities/RestrictedRegister" },
+      "description": "Immutable Schedule H/H1/X dispensing register."
+    },
+    "/tenants/{tenantId}/gstNotes/{documentId}": {
+      "schema": { "$ref": "#/entities/GstNote" },
+      "description": "Immutable GST credit and debit notes."
+    },
+    "/tenants/{tenantId}/gstNoteNumbers/{numberKey}": {
+      "schema": { "$ref": "#/entities/GstNoteNumberReservation" },
+      "description": "Financial-year GST note number uniqueness reservation."
+    },
+    "/tenants/{tenantId}/accounts/{documentId}": {
+      "schema": { "$ref": "#/entities/Account" },
+      "description": "Tenant Chart of Accounts (system and custom accounts)."
+    },
+    "/tenants/{tenantId}/journalEntries/{documentId}": {
+      "schema": { "$ref": "#/entities/JournalEntry" },
+      "description": "Balanced double-entry journal vouchers."
+    },
+    "/tenants/{tenantId}/reconciliations/{documentId}": {
+      "schema": { "$ref": "#/entities/Reconciliation" },
+      "description": "Bank and cash reconciliation sessions."
+    },
+    "/tenants/{tenantId}/bankStatementLines/{documentId}": {
+      "schema": { "$ref": "#/entities/BankStatementLine" },
+      "description": "Imported bank statement lines and match allocations."
+    },
+    "/tenants/{tenantId}/reconciliationHistory/{documentId}": {
+      "schema": { "$ref": "#/entities/ReconciliationHistory" },
+      "description": "Append-only reconciliation action audit trail."
+    }
+  }
+}

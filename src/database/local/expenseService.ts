@@ -5,6 +5,11 @@ import { canDeleteStoreRecord } from "../../app/permissions";
 import Dexie from "dexie";
 
 import { localDb } from "./db";
+import {
+  postExpenseJournalInTx,
+  reverseExpenseJournalInTx,
+} from "./accountingEngine";
+import { buildSyncOperation } from "./syncQueueService";
 
 import type {
   ExpenseCategory,
@@ -110,17 +115,13 @@ function createSyncOperation(
   operation: SyncOperation["operation"],
   payload: unknown
 ): SyncOperation {
-  return {
-    id: createId(),
+  return buildSyncOperation({
     tenantId,
     entity: "expense",
     recordId,
     operation,
     payload,
-    createdAt: Date.now(),
-    attempts: 0,
-    status: "pending",
-  };
+  });
 }
 
 export async function getExpenses(
@@ -200,11 +201,15 @@ export async function addExpense(
 
   await localDb.transaction(
     "rw",
-    localDb.expenses,
-    localDb.syncQueue,
+    [localDb.expenses, localDb.accounts, localDb.journalEntries, localDb.syncQueue],
     async () => {
       await localDb.expenses.add(expense);
       await localDb.syncQueue.add(syncOperation);
+      await postExpenseJournalInTx({
+        expense,
+        actorId: access.userId,
+        queueSync: true,
+      });
     }
   );
 
@@ -216,7 +221,7 @@ export async function updateExpense(
   expenseId: string,
   changes: UpdateExpenseInput
 ): Promise<ExpenseRecord> {
-  assertTenantAccess(tenantId, "Expenses", "manage");
+  const access = assertTenantAccess(tenantId, "Expenses", "manage");
 
   validateExpense(changes);
 
@@ -226,6 +231,7 @@ export async function updateExpense(
     throw new Error("Expense not found.");
   }
 
+  const now = Date.now();
   const updated: ExpenseRecord = {
     ...existing,
     ...changes,
@@ -238,7 +244,7 @@ export async function updateExpense(
       changes.referenceNumber !== undefined
         ? normalize(changes.referenceNumber)
         : existing.referenceNumber,
-    updatedAt: Date.now(),
+    updatedAt: now,
   };
 
   const syncOperation = createSyncOperation(
@@ -250,11 +256,29 @@ export async function updateExpense(
 
   await localDb.transaction(
     "rw",
-    localDb.expenses,
-    localDb.syncQueue,
+    [localDb.expenses, localDb.accounts, localDb.journalEntries, localDb.syncQueue],
     async () => {
       await localDb.expenses.put(updated);
       await localDb.syncQueue.add(syncOperation);
+      const existingExpenseJournals = await localDb.journalEntries
+        .where("[tenantId+sourceType+sourceId]")
+        .equals([tenantId, "expense", expenseId])
+        .count();
+      await reverseExpenseJournalInTx({
+        tenantId,
+        expenseId,
+        reason: `Expense updated (${updated.title})`,
+        actorId: access.userId,
+        now,
+        queueSync: true,
+        originalExpenseDate: existing.expenseDate,
+      });
+      await postExpenseJournalInTx({
+        expense: updated,
+        actorId: access.userId,
+        queueSync: true,
+        operationSuffix: existingExpenseJournals > 0 ? String(now) : undefined,
+      });
     }
   );
 
@@ -277,6 +301,7 @@ export async function deleteExpense(
     throw new Error("Expense not found.");
   }
 
+  const now = Date.now();
   const syncOperation = createSyncOperation(
     tenantId,
     expenseId,
@@ -289,11 +314,19 @@ export async function deleteExpense(
 
   await localDb.transaction(
     "rw",
-    localDb.expenses,
-    localDb.syncQueue,
+    [localDb.expenses, localDb.journalEntries, localDb.syncQueue],
     async () => {
       await localDb.expenses.delete(expenseId);
       await localDb.syncQueue.add(syncOperation);
+      await reverseExpenseJournalInTx({
+        tenantId,
+        expenseId,
+        reason: `Expense deleted (${existing.title})`,
+        actorId: access.userId,
+        now,
+        queueSync: true,
+        originalExpenseDate: existing.expenseDate,
+      });
     }
   );
 }

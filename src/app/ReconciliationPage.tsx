@@ -1,0 +1,985 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FileSpreadsheet,
+  Landmark,
+  Link2,
+  Lock,
+  Plus,
+  RefreshCw,
+  Unlock,
+  Unlink2,
+  Upload,
+  X,
+} from "lucide-react";
+
+import { useStoreAccess } from "./AccessGate";
+import {
+  canCloseReconciliation,
+  canReconcileBooks,
+  canReopenReconciliation,
+} from "./permissions";
+import { getChartOfAccounts } from "../database/local/accountingEngine";
+import {
+  closeReconciliation,
+  createReconciliationSession,
+  getReconciliationDetail,
+  getReconciliations,
+  importBankStatementLines,
+  matchStatementLine,
+  reopenReconciliation,
+  unmatchStatementLine,
+} from "../database/local/reconciliationService";
+import { formatLocalDateKey } from "../utils/format";
+import { parseRupeesToPaise } from "../utils/gst";
+import type {
+  AccountRecord,
+  BankStatementLineRecord,
+  JournalEntryRecord,
+  ReconciliationBookType,
+  ReconciliationHistoryRecord,
+  ReconciliationRecord,
+} from "../types/accountingTypes";
+
+import "./ReconciliationPage.css";
+
+function money(paise: number): string {
+  return (paise / 100).toLocaleString("en-IN", {
+    style: "currency",
+    currency: "INR",
+    maximumFractionDigits: 2,
+  });
+}
+
+function parseSignedRupees(raw: string): number | null {
+  const clean = raw.trim();
+  if (!clean) return null;
+  const negative = clean.startsWith("-");
+  const unsigned = negative || clean.startsWith("+") ? clean.slice(1) : clean;
+  const paise = parseRupeesToPaise(unsigned);
+  if (paise === null) return null;
+  return negative ? -paise : paise;
+}
+
+export default function ReconciliationPage() {
+  const { access } = useStoreAccess();
+  const tenantId = access.tenantId;
+  const userId = access.userId;
+
+  const canManage = canReconcileBooks(access.role);
+  const canClose = canCloseReconciliation(access.role);
+  const canReopen = canReopenReconciliation(access.role);
+
+  const [accounts, setAccounts] = useState<AccountRecord[]>([]);
+  const [sessions, setSessions] = useState<ReconciliationRecord[]>([]);
+  const [selectedId, setSelectedId] = useState<string>("");
+  const [detail, setDetail] = useState<{
+    reconciliation: ReconciliationRecord;
+    lines: BankStatementLineRecord[];
+    history: ReconciliationHistoryRecord[];
+    candidateEntries: JournalEntryRecord[];
+  } | null>(null);
+
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  // Create Session Modal
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [newAccountId, setNewAccountId] = useState("");
+  const [newBookType, setNewBookType] = useState<ReconciliationBookType>("bank");
+  const [newStart, setNewStart] = useState(formatLocalDateKey());
+  const [newEnd, setNewEnd] = useState(formatLocalDateKey());
+  const [newStmtOpen, setNewStmtOpen] = useState("0");
+  const [newStmtClose, setNewStmtClose] = useState("0");
+  const [newNotes, setNewNotes] = useState("");
+
+  // Statement Import
+  const [csvText, setCsvText] = useState("");
+  const [showImportPanel, setShowImportPanel] = useState(false);
+
+  // Split-pane Matching selection
+  const [selectedLineId, setSelectedLineId] = useState("");
+  const [selectedJournalIds, setSelectedJournalIds] = useState<string[]>([]);
+  const [matchAmountRupees, setMatchAmountRupees] = useState("");
+  const [matchNote, setMatchNote] = useState("");
+
+  // Inline action modals (no window.confirm)
+  const [unmatchLine, setUnmatchLine] = useState<BankStatementLineRecord | null>(null);
+  const [unmatchReason, setUnmatchReason] = useState("");
+  const [showCloseModal, setShowCloseModal] = useState(false);
+  const [closeNotes, setCloseNotes] = useState("");
+  const [showReopenModal, setShowReopenModal] = useState(false);
+  const [reopenReason, setReopenReason] = useState("");
+
+  const cashBankAccounts = useMemo(
+    () =>
+      accounts.filter(
+        (a) =>
+          a.isActive &&
+          (a.subType === "bank" || a.subType === "cash" || a.group === "asset"),
+      ),
+    [accounts],
+  );
+
+  const loadListAndDetail = useCallback(
+    async (preferId?: string) => {
+      if (!tenantId) {
+        setLoading(false);
+        return;
+      }
+
+      setLoading(true);
+      setError("");
+      try {
+        const [coaRows, sessionRows] = await Promise.all([
+          getChartOfAccounts(tenantId),
+          getReconciliations(tenantId),
+        ]);
+        setAccounts(coaRows);
+        setSessions(sessionRows);
+
+        const defaultCashBank =
+          coaRows.find((a) => a.code === "1020") ??
+          coaRows.find((a) => a.code === "1010") ??
+          coaRows[0];
+        if (defaultCashBank && !newAccountId) {
+          setNewAccountId(defaultCashBank.id);
+        }
+
+        const targetId =
+          preferId ||
+          (selectedId && sessionRows.some((s) => s.id === selectedId)
+            ? selectedId
+            : sessionRows[0]?.id || "");
+        setSelectedId(targetId);
+
+        if (targetId) {
+          const d = await getReconciliationDetail(tenantId, targetId);
+          setDetail(d);
+        } else {
+          setDetail(null);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Unable to load reconciliation data.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [tenantId, selectedId, newAccountId],
+  );
+
+  useEffect(() => {
+    void loadListAndDetail();
+  }, [loadListAndDetail]);
+
+  async function selectSession(id: string) {
+    if (!tenantId) return;
+    setSelectedId(id);
+    setSelectedLineId("");
+    setSelectedJournalIds([]);
+    setMatchAmountRupees("");
+    setError("");
+    try {
+      const d = await getReconciliationDetail(tenantId, id);
+      setDetail(d);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load reconciliation session.");
+    }
+  }
+
+  async function handleCreateSession(e: FormEvent) {
+    e.preventDefault();
+    if (!tenantId || !userId || !canManage) return;
+    const openPaise = parseSignedRupees(newStmtOpen);
+    const closePaise = parseSignedRupees(newStmtClose);
+    if (openPaise === null || closePaise === null) {
+      setError("Enter valid opening and closing statement balances in ₹.");
+      return;
+    }
+
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const created = await createReconciliationSession({
+        tenantId,
+        accountId: newAccountId,
+        bookType: newBookType,
+        periodStart: newStart,
+        periodEnd: newEnd,
+        statementOpeningBalancePaise: openPaise,
+        statementClosingBalancePaise: closePaise,
+        notes: newNotes,
+        createdBy: userId,
+      });
+      setShowCreateModal(false);
+      setNewNotes("");
+      setNotice(`Opened ${created.bookType} reconciliation for ${created.periodStart} to ${created.periodEnd}.`);
+      await loadListAndDetail(created.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to create reconciliation session.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleImportCsv(e: FormEvent) {
+    e.preventDefault();
+    if (!tenantId || !userId || !detail || !canManage) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await importBankStatementLines({
+        tenantId,
+        reconciliationId: detail.reconciliation.id,
+        csvText,
+        importedBy: userId,
+      });
+      setCsvText("");
+      setShowImportPanel(false);
+      setNotice(
+        `Imported ${res.importedCount} line(s); skipped ${res.duplicateCount} duplicate(s).`,
+      );
+      await loadListAndDetail(detail.reconciliation.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "CSV import failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleStatementFile(file: File | undefined) {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setCsvText(text);
+    } catch {
+      setError("Unable to read selected statement file.");
+    }
+  }
+
+  async function handleMatchSelected() {
+    if (!tenantId || !userId || !detail || !selectedLineId || !canManage) return;
+    let amountPaise: number | undefined;
+    if (matchAmountRupees.trim()) {
+      const parsed = parseRupeesToPaise(matchAmountRupees);
+      if (parsed === null || parsed <= 0) {
+        setError("Matched amount must be a positive rupee value.");
+        return;
+      }
+      amountPaise = parsed;
+    }
+
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await matchStatementLine({
+        tenantId,
+        reconciliationId: detail.reconciliation.id,
+        statementLineId: selectedLineId,
+        journalEntryIds: selectedJournalIds,
+        matchedAmountPaise: amountPaise,
+        notes: matchNote,
+        performedBy: userId,
+      });
+      setSelectedLineId("");
+      setSelectedJournalIds([]);
+      setMatchAmountRupees("");
+      setMatchNote("");
+      setNotice(
+        `Marked line ${res.line.matchStatus.replace("_", " ")} (${money(res.line.matchedAmountPaise)}).`,
+      );
+      await loadListAndDetail(detail.reconciliation.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to match statement line.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleConfirmUnmatch(e: FormEvent) {
+    e.preventDefault();
+    if (!tenantId || !userId || !detail || !unmatchLine || !canManage) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await unmatchStatementLine({
+        tenantId,
+        reconciliationId: detail.reconciliation.id,
+        statementLineId: unmatchLine.id,
+        reason: unmatchReason,
+        performedBy: userId,
+      });
+      setUnmatchLine(null);
+      setUnmatchReason("");
+      setNotice("Statement line unmatched and history logged.");
+      await loadListAndDetail(detail.reconciliation.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to unmatch line.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleConfirmClose(e: FormEvent) {
+    e.preventDefault();
+    if (!tenantId || !userId || !detail || !canClose) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await closeReconciliation({
+        tenantId,
+        reconciliationId: detail.reconciliation.id,
+        closedBy: userId,
+        notes: closeNotes,
+      });
+      setShowCloseModal(false);
+      setCloseNotes("");
+      setNotice("Reconciliation closed and locked against edits.");
+      await loadListAndDetail(detail.reconciliation.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to close reconciliation.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleConfirmReopen(e: FormEvent) {
+    e.preventDefault();
+    if (!tenantId || !userId || !detail || !canReopen) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await reopenReconciliation({
+        tenantId,
+        reconciliationId: detail.reconciliation.id,
+        reason: reopenReason,
+        reopenedBy: userId,
+      });
+      setShowReopenModal(false);
+      setReopenReason("");
+      setNotice("Reconciliation reopened by supervisor.");
+      await loadListAndDetail(detail.reconciliation.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to reopen reconciliation.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const activeRecon = detail?.reconciliation;
+  const isClosed = activeRecon?.status === "closed";
+
+  return (
+    <section className="rec-page">
+      <div className="rec-heading">
+        <div>
+          <span className="rec-eyebrow">BANK & CASH RECONCILIATION</span>
+          <h1>Bank & Cash Reconciliation</h1>
+          <p>
+            Import bank statements, match deposits and withdrawals against posted book vouchers, and lock closed periods.
+          </p>
+        </div>
+
+        <div className="rec-actions">
+          <button
+            type="button"
+            className="rec-secondary-btn"
+            onClick={() => void loadListAndDetail(selectedId)}
+            disabled={loading || busy}
+          >
+            <RefreshCw size={15} /> Refresh
+          </button>
+          {canManage && (
+            <button
+              type="button"
+              className="rec-primary-btn"
+              onClick={() => {
+                setError("");
+                setShowCreateModal(true);
+              }}
+              disabled={busy || cashBankAccounts.length === 0}
+            >
+              <Plus size={15} /> New Reconciliation
+            </button>
+          )}
+        </div>
+      </div>
+
+      {error && (
+        <div className="rec-alert error" role="alert">
+          <AlertTriangle size={16} />
+          <span>{error}</span>
+          <button type="button" onClick={() => setError("")} aria-label="Dismiss error">
+            <X size={15} />
+          </button>
+        </div>
+      )}
+
+      {notice && (
+        <div className="rec-alert success" role="status">
+          <CheckCircle2 size={16} />
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice("")} aria-label="Dismiss notice">
+            <X size={15} />
+          </button>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="rec-panel rec-empty">Loading reconciliations...</div>
+      ) : sessions.length === 0 ? (
+        <div className="rec-panel rec-empty">
+          <Landmark size={30} />
+          <strong>No reconciliation sessions yet</strong>
+          <p>Start a Cash or Bank reconciliation session to match statements against your General Ledger.</p>
+        </div>
+      ) : (
+        <div className="rec-layout">
+          <aside className="rec-sidebar-panel">
+            <h2>Sessions ({sessions.length})</h2>
+            <div className="rec-session-list">
+              {sessions.map((session) => (
+                <button
+                  key={session.id}
+                  type="button"
+                  className={`rec-session-item ${session.id === selectedId ? "active" : ""}`}
+                  onClick={() => void selectSession(session.id)}
+                >
+                  <div className="rec-session-top">
+                    <strong>{session.accountName}</strong>
+                    <span className={`rec-badge ${session.status}`}>
+                      {session.status}
+                    </span>
+                  </div>
+                  <small>
+                    {session.periodStart} → {session.periodEnd}
+                  </small>
+                  <small className="num">
+                    Diff: {money(session.unreconciledDifferencePaise)} · {session.matchedCount} matched / {session.unmatchedCount} open
+                  </small>
+                </button>
+              ))}
+            </div>
+          </aside>
+
+          {detail && activeRecon && (
+            <div className="rec-workspace">
+              <section className="rec-panel">
+                <div className="rec-detail-head">
+                  <div>
+                    <h2>
+                      {activeRecon.accountName} ({activeRecon.bookType.toUpperCase()})
+                    </h2>
+                    <p>
+                      Period: {activeRecon.periodStart} to {activeRecon.periodEnd}
+                    </p>
+                  </div>
+
+                  <div className="rec-actions">
+                    {canManage && !isClosed && (
+                      <button
+                        type="button"
+                        className="rec-secondary-btn"
+                        onClick={() => setShowImportPanel((v) => !v)}
+                      >
+                        <Upload size={15} /> Import Statement CSV
+                      </button>
+                    )}
+
+                    {canClose && !isClosed && (
+                      <button
+                        type="button"
+                        className="rec-primary-btn"
+                        onClick={() => setShowCloseModal(true)}
+                      >
+                        <Lock size={15} /> Close Reconciliation
+                      </button>
+                    )}
+
+                    {isClosed && canReopen && (
+                      <button
+                        type="button"
+                        className="rec-secondary-btn"
+                        onClick={() => setShowReopenModal(true)}
+                      >
+                        <Unlock size={15} /> Reopen (Supervisor)
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="rec-summary-grid">
+                  <div>
+                    <span>Statement Opening → Closing</span>
+                    <strong className="num">
+                      {money(activeRecon.statementOpeningBalancePaise)} → {money(activeRecon.statementClosingBalancePaise)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Book Opening → Closing</span>
+                    <strong className="num">
+                      {money(activeRecon.bookOpeningBalancePaise)} → {money(activeRecon.bookClosingBalancePaise)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Cleared Statement Balance</span>
+                    <strong className="num">{money(activeRecon.clearedBalancePaise)}</strong>
+                  </div>
+                  <div>
+                    <span>Unreconciled Difference</span>
+                    <strong
+                      className={`num ${activeRecon.unreconciledDifferencePaise === 0 ? "good" : "warn"}`}
+                    >
+                      {money(activeRecon.unreconciledDifferencePaise)}
+                    </strong>
+                  </div>
+                </div>
+
+                {showImportPanel && !isClosed && (
+                  <form className="rec-import-box" onSubmit={handleImportCsv}>
+                    <div className="rec-import-head">
+                      <strong>
+                        <FileSpreadsheet size={15} /> Import Statement CSV
+                      </strong>
+                      <small>
+                        Format: Date, Description, Reference, Debit, Credit, Balance (or signed Amount). Max 2 MB.
+                      </small>
+                    </div>
+                    <input
+                      type="file"
+                      accept=".csv,text/csv"
+                      onChange={(e) => void handleStatementFile(e.target.files?.[0])}
+                    />
+                    <textarea
+                      rows={5}
+                      value={csvText}
+                      onChange={(e) => setCsvText(e.target.value)}
+                      placeholder={"Date,Description,Reference,Debit,Credit,Balance\n2026-12-01,UPI Settlement,UTR1001,0,2500.00,52500.00"}
+                    />
+                    <div className="rec-actions">
+                      <button
+                        type="button"
+                        className="rec-secondary-btn"
+                        onClick={() => setShowImportPanel(false)}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="rec-primary-btn"
+                        disabled={busy || !csvText.trim()}
+                      >
+                        Import Lines
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </section>
+
+              <section className="rec-split-grid">
+                <article className="rec-panel">
+                  <div className="rec-pane-head">
+                    <h3>Statement Lines ({detail.lines.length})</h3>
+                    <small>Select an unmatched or partial line</small>
+                  </div>
+
+                  {detail.lines.length === 0 ? (
+                    <div className="rec-empty">No statement lines imported yet.</div>
+                  ) : (
+                    <div className="rec-pane-list">
+                      {detail.lines.map((line) => {
+                        const selected = line.id === selectedLineId;
+                        return (
+                          <div
+                            key={line.id}
+                            className={`rec-row-card ${selected ? "selected" : ""}`}
+                          >
+                            <div className="rec-row-top">
+                              <span className="mono">{line.lineDate}</span>
+                              <span className={`rec-badge ${line.matchStatus}`}>
+                                {line.matchStatus.replace("_", " ")}
+                              </span>
+                            </div>
+                            <strong>{line.description}</strong>
+                            <div className="rec-row-meta">
+                              <span>{line.referenceNumber || "No ref"}</span>
+                              <strong className="num">
+                                {line.creditPaise > 0
+                                  ? `+${money(line.creditPaise)} Cr`
+                                  : `-${money(line.debitPaise)} Dr`}
+                              </strong>
+                            </div>
+                            <div className="rec-row-actions">
+                              {!isClosed && canManage && line.matchStatus !== "matched" && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedLineId(line.id);
+                                    setMatchAmountRupees(
+                                      (Math.abs(line.signedAmountPaise) / 100).toFixed(2),
+                                    );
+                                  }}
+                                >
+                                  Select for Match
+                                </button>
+                              )}
+                              {!isClosed && canManage && line.matchStatus !== "unmatched" && (
+                                <button
+                                  type="button"
+                                  className="danger"
+                                  onClick={() => {
+                                    setUnmatchLine(line);
+                                    setUnmatchReason("");
+                                  }}
+                                >
+                                  <Unlink2 size={13} /> Unmatch
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </article>
+
+                <article className="rec-panel">
+                  <div className="rec-pane-head">
+                    <h3>Book Journal Vouchers ({detail.candidateEntries.length})</h3>
+                    <small>Posted entries affecting {activeRecon.accountName}</small>
+                  </div>
+
+                  {detail.candidateEntries.length === 0 ? (
+                    <div className="rec-empty">
+                      No posted vouchers affect this account in the selected date range.
+                    </div>
+                  ) : (
+                    <div className="rec-pane-list">
+                      {detail.candidateEntries.map((entry) => {
+                        const checked = selectedJournalIds.includes(entry.id);
+                        const accDelta = entry.lines
+                          .filter((l) => l.accountId === activeRecon.accountId)
+                          .reduce((s, l) => s + (l.debitPaise - l.creditPaise), 0);
+
+                        return (
+                          <label
+                            key={entry.id}
+                            className={`rec-row-card ${checked ? "selected" : ""}`}
+                          >
+                            <div className="rec-row-top">
+                              <span className="rec-check-wrap">
+                                <input
+                                  type="checkbox"
+                                  disabled={isClosed || !canManage}
+                                  checked={checked}
+                                  onChange={() =>
+                                    setSelectedJournalIds((prev) =>
+                                      prev.includes(entry.id)
+                                        ? prev.filter((id) => id !== entry.id)
+                                        : [...prev, entry.id],
+                                    )
+                                  }
+                                />
+                                <span className="mono">{entry.entryNumber}</span>
+                              </span>
+                              <span>{entry.entryDate}</span>
+                            </div>
+                            <strong>{entry.narration}</strong>
+                            <div className="rec-row-meta">
+                              <span>{entry.referenceNumber || entry.sourceType}</span>
+                              <strong className="num">
+                                {accDelta >= 0 ? "+" : "-"}
+                                {money(Math.abs(accDelta))}
+                              </strong>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {!isClosed && canManage && (
+                    <div className="rec-match-bar">
+                      <input
+                        placeholder="Match amount ₹"
+                        value={matchAmountRupees}
+                        onChange={(e) => setMatchAmountRupees(e.target.value)}
+                      />
+                      <input
+                        placeholder="Match note (optional)"
+                        value={matchNote}
+                        onChange={(e) => setMatchNote(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="rec-primary-btn"
+                        disabled={busy || !selectedLineId || selectedJournalIds.length === 0}
+                        onClick={() => void handleMatchSelected()}
+                      >
+                        <Link2 size={15} /> Match Selected
+                      </button>
+                    </div>
+                  )}
+                </article>
+              </section>
+
+              <section className="rec-panel">
+                <h3>Reconciliation Audit History ({detail.history.length})</h3>
+                {detail.history.length === 0 ? (
+                  <p className="rec-muted">No actions recorded yet.</p>
+                ) : (
+                  <ul className="rec-history-list">
+                    {detail.history.map((item) => (
+                      <li key={item.id}>
+                        <strong className="cap">{item.action.replace("_", " ")}</strong>
+                        <span>{item.reason || "Action logged"}</span>
+                        {typeof item.amountPaise === "number" && (
+                          <span className="num">{money(item.amountPaise)}</span>
+                        )}
+                        <small>
+                          {item.performedByName} · {new Date(item.createdAt).toLocaleString("en-IN")}
+                        </small>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Create Reconciliation Modal */}
+      {showCreateModal && (
+        <div className="rec-modal-backdrop">
+          <section className="rec-modal" role="dialog" aria-modal="true">
+            <div className="rec-modal-head">
+              <h2>New Reconciliation Session</h2>
+              <button type="button" onClick={() => setShowCreateModal(false)} aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleCreateSession}>
+              <label>
+                Cash / Bank Account *
+                <select
+                  required
+                  value={newAccountId}
+                  onChange={(e) => {
+                    const accId = e.target.value;
+                    setNewAccountId(accId);
+                    const acc = accounts.find((a) => a.id === accId);
+                    if (acc?.subType === "cash") setNewBookType("cash");
+                    else if (acc?.subType === "bank") setNewBookType("bank");
+                  }}
+                >
+                  {cashBankAccounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.code} · {acc.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="rec-form-grid">
+                <label>
+                  Book Type *
+                  <select
+                    value={newBookType}
+                    onChange={(e) => setNewBookType(e.target.value as ReconciliationBookType)}
+                  >
+                    <option value="bank">Bank Statement</option>
+                    <option value="cash">Cash Register</option>
+                  </select>
+                </label>
+                <div />
+                <label>
+                  Period Start *
+                  <input
+                    required
+                    type="date"
+                    value={newStart}
+                    onChange={(e) => setNewStart(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Period End *
+                  <input
+                    required
+                    type="date"
+                    value={newEnd}
+                    onChange={(e) => setNewEnd(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Statement Opening Balance (₹) *
+                  <input
+                    required
+                    value={newStmtOpen}
+                    onChange={(e) => setNewStmtOpen(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Statement Closing Balance (₹) *
+                  <input
+                    required
+                    value={newStmtClose}
+                    onChange={(e) => setNewStmtClose(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              <label>
+                Notes
+                <input
+                  value={newNotes}
+                  onChange={(e) => setNewNotes(e.target.value)}
+                  placeholder="Optional period notes"
+                />
+              </label>
+
+              <div className="rec-modal-actions">
+                <button
+                  type="button"
+                  className="rec-secondary-btn"
+                  onClick={() => setShowCreateModal(false)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="rec-primary-btn" disabled={busy}>
+                  Create Session
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {/* Unmatch Modal */}
+      {unmatchLine && (
+        <div className="rec-modal-backdrop">
+          <section className="rec-modal" role="dialog" aria-modal="true">
+            <div className="rec-modal-head">
+              <h2>Unmatch Statement Line</h2>
+              <button type="button" onClick={() => setUnmatchLine(null)} aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmUnmatch}>
+              <p className="rec-muted">
+                Provide an audit reason for unmatching "{unmatchLine.description}" ({unmatchLine.lineDate}).
+              </p>
+              <label>
+                Reason *
+                <input
+                  required
+                  value={unmatchReason}
+                  onChange={(e) => setUnmatchReason(e.target.value)}
+                  placeholder="e.g. Matched to wrong receipt voucher"
+                />
+              </label>
+              <div className="rec-modal-actions">
+                <button
+                  type="button"
+                  className="rec-secondary-btn"
+                  onClick={() => setUnmatchLine(null)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="rec-primary-btn" disabled={busy}>
+                  Confirm Unmatch
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {/* Close Modal */}
+      {showCloseModal && activeRecon && (
+        <div className="rec-modal-backdrop">
+          <section className="rec-modal" role="dialog" aria-modal="true">
+            <div className="rec-modal-head">
+              <h2>Close Reconciliation Period</h2>
+              <button type="button" onClick={() => setShowCloseModal(false)} aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmClose}>
+              <p className="rec-muted">
+                Closing locks statement lines and matches. Current unreconciled difference:{" "}
+                <strong>{money(activeRecon.unreconciledDifferencePaise)}</strong>. Only an Owner or Manager can reopen a closed reconciliation.
+              </p>
+              <label>
+                Closing Notes
+                <input
+                  value={closeNotes}
+                  onChange={(e) => setCloseNotes(e.target.value)}
+                  placeholder="Optional sign-off notes"
+                />
+              </label>
+              <div className="rec-modal-actions">
+                <button
+                  type="button"
+                  className="rec-secondary-btn"
+                  onClick={() => setShowCloseModal(false)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="rec-primary-btn" disabled={busy}>
+                  Close & Lock
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {/* Reopen Modal */}
+      {showReopenModal && (
+        <div className="rec-modal-backdrop">
+          <section className="rec-modal" role="dialog" aria-modal="true">
+            <div className="rec-modal-head">
+              <h2>Supervisor Reopen Reconciliation</h2>
+              <button type="button" onClick={() => setShowReopenModal(false)} aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmReopen}>
+              <label>
+                Supervisor Reopen Reason *
+                <input
+                  required
+                  value={reopenReason}
+                  onChange={(e) => setReopenReason(e.target.value)}
+                  placeholder="e.g. Late bank charge adjustment required"
+                />
+              </label>
+              <div className="rec-modal-actions">
+                <button
+                  type="button"
+                  className="rec-secondary-btn"
+                  onClick={() => setShowReopenModal(false)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="rec-primary-btn" disabled={busy}>
+                  Reopen Reconciliation
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+    </section>
+  );
+}

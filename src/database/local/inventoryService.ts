@@ -1,5 +1,8 @@
 import Dexie from "dexie";
 import { localDb } from "./db";
+import { deriveBatchStockFromMovements } from "./accountingService";
+import { postInventoryAdjustmentJournalInTx } from "./accountingEngine";
+import { buildSyncOperation } from "./syncQueueService";
 import {
   assertActorMatchesSession,
   assertPermission,
@@ -87,18 +90,18 @@ async function enqueueSync(
   recordId: string,
   operation: SyncOperation["operation"],
   payload: unknown,
+  actorId?: string,
+  operationId?: string,
 ) {
-  const syncOperation: SyncOperation = {
-    id: createId(),
+  const syncOperation = buildSyncOperation({
     tenantId,
     entity,
     recordId,
     operation,
     payload,
-    createdAt: Date.now(),
-    attempts: 0,
-    status: "pending",
-  };
+    actorId,
+    operationId,
+  });
 
   await localDb.syncQueue.add(syncOperation);
 }
@@ -115,11 +118,16 @@ async function recordStockMovement(input: {
   quantityChange: number;
   note: string;
   createdBy: string;
+  referenceId?: string;
+  operationId?: string;
+  batchPurchasePaise?: number;
+  isOpeningStock?: boolean;
 }) {
   if (!Number.isSafeInteger(input.quantityChange) || input.quantityChange === 0) {
     throw new Error("Stock movement quantity change must be a non-zero integer.");
   }
 
+  const operationId = input.operationId?.trim() || createId();
   const movement: StockMovementRecord = {
     id: createId(),
     tenantId: input.tenantId,
@@ -127,7 +135,8 @@ async function recordStockMovement(input: {
     batchId: input.batchId,
     type: input.type,
     quantityChange: input.quantityChange,
-    operationId: createId(),
+    referenceId: input.referenceId,
+    operationId,
     note: input.note.trim(),
     createdAt: Date.now(),
     createdBy: input.createdBy,
@@ -141,7 +150,23 @@ async function recordStockMovement(input: {
     movement.id,
     "create",
     movement,
+    input.createdBy,
+    operationId,
   );
+
+  if (
+    input.batchPurchasePaise !== undefined &&
+    input.batchPurchasePaise > 0 &&
+    (input.type === "adjustment" || input.type === "damage")
+  ) {
+    await postInventoryAdjustmentJournalInTx({
+      movement,
+      batchPurchasePaise: input.batchPurchasePaise,
+      isOpeningStock: input.isOpeningStock,
+      actorId: input.createdBy,
+      queueSync: true,
+    });
+  }
 
   return movement;
 }
@@ -208,10 +233,14 @@ export async function addBatch(
 
   return localDb.transaction(
     "rw",
-    localDb.batches,
-    localDb.medicines,
-    localDb.stockMovements,
-    localDb.syncQueue,
+    [
+      localDb.batches,
+      localDb.medicines,
+      localDb.stockMovements,
+      localDb.syncQueue,
+      localDb.accounts,
+      localDb.journalEntries,
+    ],
     async () => {
       const medicine = await localDb.medicines.get(input.medicineId);
 
@@ -263,6 +292,8 @@ export async function addBatch(
           quantityChange: batch.quantity,
           note: "Opening stock",
           createdBy: access.userId,
+          batchPurchasePaise: batch.purchasePaise,
+          isOpeningStock: true,
         });
       }
 
@@ -283,9 +314,13 @@ export async function updateBatch(
 
   return localDb.transaction(
     "rw",
-    localDb.batches,
-    localDb.stockMovements,
-    localDb.syncQueue,
+    [
+      localDb.batches,
+      localDb.stockMovements,
+      localDb.syncQueue,
+      localDb.accounts,
+      localDb.journalEntries,
+    ],
     async () => {
       const existing = await localDb.batches.get(batchId);
 
@@ -343,6 +378,7 @@ export async function updateBatch(
           quantityChange,
           note: "Quantity changed while editing batch",
           createdBy: access.userId,
+          batchPurchasePaise: updated.purchasePaise,
         });
       }
 
@@ -372,9 +408,13 @@ export async function adjustBatchStock(
 
   return localDb.transaction(
     "rw",
-    localDb.batches,
-    localDb.stockMovements,
-    localDb.syncQueue,
+    [
+      localDb.batches,
+      localDb.stockMovements,
+      localDb.syncQueue,
+      localDb.accounts,
+      localDb.journalEntries,
+    ],
     async () => {
       const batch = await localDb.batches.get(batchId);
 
@@ -412,6 +452,7 @@ export async function adjustBatchStock(
         quantityChange,
         note,
         createdBy: access.userId,
+        batchPurchasePaise: batch.purchasePaise,
       });
 
       return updated;
@@ -554,4 +595,130 @@ export async function getFefoBatches(
         a.expiryYear - b.expiryYear ||
         a.expiryMonth - b.expiryMonth,
     );
+}
+
+/**
+ * Compares a batch's stored quantity projection against the sum of its
+ * append-only, operationId-deduplicated stock movements.
+ */
+export async function verifyBatchStock(tenantId: string, batchId: string) {
+  assertTenantAccess(tenantId, "Inventory & Batches", "view");
+  validateId(batchId, "Batch ID");
+
+  const [batch, movements] = await Promise.all([
+    localDb.batches.get(batchId),
+    localDb.stockMovements
+      .where("[tenantId+batchId+createdAt]")
+      .between([tenantId, batchId, Dexie.minKey], [tenantId, batchId, Dexie.maxKey])
+      .toArray(),
+  ]);
+
+  if (!batch || batch.tenantId !== tenantId) {
+    throw new Error("Batch not found.");
+  }
+
+  const { derivedQuantity, uniqueMovementCount, duplicateCount } =
+    deriveBatchStockFromMovements(movements);
+
+  return {
+    batchId: batch.id,
+    projectedQuantity: batch.quantity,
+    derivedQuantity,
+    variance: batch.quantity - derivedQuantity,
+    movementCount: uniqueMovementCount,
+    duplicateMovements: duplicateCount,
+    consistent: batch.quantity === derivedQuantity && duplicateCount === 0,
+  };
+}
+
+/**
+ * Reverses a previous stock movement using an immutable compensating
+ * `adjustment` movement (never edits or deletes historical movements).
+ * Prevents double-reversal and negative stock.
+ */
+export async function reverseStockMovement(
+  tenantId: string,
+  movementId: string,
+  reason: string,
+  createdBy: string,
+): Promise<StockMovementRecord> {
+  const access = assertTenantAccess(tenantId, "Inventory & Batches", "manage");
+  assertActorMatchesSession(access, createdBy, "stock movement reversal");
+  validateId(movementId, "Movement ID");
+
+  const cleanReason = reason.trim();
+  if (!cleanReason) {
+    throw new Error("Please provide a reason to reverse this stock movement.");
+  }
+
+  const reversalRef = `reversal:${movementId}`;
+
+  return localDb.transaction(
+    "rw",
+    [
+      localDb.batches,
+      localDb.stockMovements,
+      localDb.syncQueue,
+      localDb.accounts,
+      localDb.journalEntries,
+    ],
+    async () => {
+      const original = await localDb.stockMovements.get(movementId);
+      if (!original || original.tenantId !== access.tenantId) {
+        throw new Error("Stock movement not found in this store.");
+      }
+
+      const existingReversal = await localDb.stockMovements
+        .where("tenantId")
+        .equals(access.tenantId)
+        .filter((m) => m.referenceId === reversalRef)
+        .first();
+
+      if (existingReversal) {
+        throw new Error("This stock movement has already been reversed.");
+      }
+
+      const batch = await localDb.batches.get(original.batchId);
+      if (!batch || batch.tenantId !== access.tenantId) {
+        throw new Error("Associated batch not found in this store.");
+      }
+
+      const compensatingChange = -original.quantityChange;
+      const newQuantity = batch.quantity + compensatingChange;
+
+      if (!Number.isSafeInteger(newQuantity) || newQuantity < 0) {
+        throw new Error(
+          "Reversing this movement would make batch stock negative.",
+        );
+      }
+
+      const updatedBatch: BatchRecord = {
+        ...batch,
+        quantity: newQuantity,
+        updatedAt: Date.now(),
+      };
+
+      await localDb.batches.put(updatedBatch);
+      await enqueueSync(
+        access.tenantId,
+        "batch",
+        updatedBatch.id,
+        "update",
+        updatedBatch,
+        access.userId,
+      );
+
+      return recordStockMovement({
+        tenantId: access.tenantId,
+        medicineId: original.medicineId,
+        batchId: original.batchId,
+        type: "adjustment",
+        quantityChange: compensatingChange,
+        referenceId: reversalRef,
+        note: `Reversal of movement ${original.id}: ${cleanReason}`,
+        createdBy: access.userId,
+        batchPurchasePaise: batch.purchasePaise,
+      });
+    },
+  );
 }

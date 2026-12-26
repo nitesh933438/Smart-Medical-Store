@@ -8,23 +8,41 @@ import {
   IndianRupee,
   X,
   Eye,
+  Printer,
 } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
 import { canManagePage } from "./permissions";
 import { getMedicines } from "../database/local/medicineService";
 import { getSuppliers } from "../database/local/supplierService";
+import {
+  computeEffectiveLicenceStatus,
+  getDrugLicences,
+} from "../database/local/drugLicenceService";
+import {
+  getStoreSettings,
+  type StoreSettings,
+} from "../database/cloud/storeSettings";
 import { addAuditLog } from "../database/local/auditService";
 import {
   createPurchase,
   getPurchases,
   type CreatePurchaseItemInput,
 } from "../database/local/purchaseService";
+import {
+  calculateLineGst,
+  calculateSection170RoundOff,
+  COMMON_GST_RATE_BPS,
+  parseRupeesToPaise,
+} from "../utils/gst";
+import GstInvoiceModal from "./GstInvoiceModal";
 import type {
   MedicineRecord,
+  PaymentMethod,
   PurchaseRecord,
   SupplierRecord,
 } from "../types/domain";
+import type { DrugLicenceRecord, GstSupplyType } from "../types/complianceTypes";
 
 import { formatLocalDateKey } from "../utils/format";
 
@@ -33,35 +51,41 @@ import "./PurchasesPage.css";
 interface DraftItem {
   medicineId: string;
   batchNumber: string;
+  batchBarcode: string;
   expiryMonth: string;
   expiryYear: string;
   quantity: string;
   purchasePrice: string;
   mrp: string;
   discount: string;
-  tax: string;
+  tax: string; // blank = auto-calculate GST
+  gstRateBps: string;
+  gstInclusive: boolean;
+  hsnCode: string;
 }
 
 const emptyItem: DraftItem = {
   medicineId: "",
   batchNumber: "",
+  batchBarcode: "",
   expiryMonth: "",
   expiryYear: "",
   quantity: "1",
   purchasePrice: "",
   mrp: "",
   discount: "0",
-  tax: "0",
+  tax: "",
+  gstRateBps: "",
+  gstInclusive: false,
+  hsnCode: "",
 };
 
 function toPaise(value: string): number {
-  const amount = Number(value);
-
-  if (!Number.isFinite(amount) || amount < 0) {
-    throw new Error("Enter a valid amount.");
+  const parsed = parseRupeesToPaise(value);
+  if (parsed === null) {
+    throw new Error("Enter a valid non-negative rupee amount (up to 2 decimals).");
   }
-
-  return Math.round(amount * 100);
+  return parsed;
 }
 
 function formatMoney(paise: number): string {
@@ -86,17 +110,23 @@ export default function PurchasesPage() {
   const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
   const [medicines, setMedicines] = useState<MedicineRecord[]>([]);
   const [suppliers, setSuppliers] = useState<SupplierRecord[]>([]);
+  const [licences, setLicences] = useState<DrugLicenceRecord[]>([]);
+  const [storeSettings, setStoreSettings] = useState<StoreSettings | null>(null);
+  const [loadWarning, setLoadWarning] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [selectedPurchase, setSelectedPurchase] =
     useState<PurchaseRecord | null>(null);
+  const [printPurchase, setPrintPurchase] = useState<PurchaseRecord | null>(null);
 
   const [supplierId, setSupplierId] = useState("");
+  const [supplyType, setSupplyType] = useState<GstSupplyType>("intra_state");
   const [invoiceNumber, setInvoiceNumber] = useState("");
   const [purchaseDate, setPurchaseDate] = useState(() => formatLocalDateKey());
   const [paidAmount, setPaidAmount] = useState("0");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
   const [notes, setNotes] = useState("");
   const [draftItems, setDraftItems] = useState<DraftItem[]>([
     { ...emptyItem },
@@ -109,28 +139,60 @@ export default function PurchasesPage() {
     [suppliers],
   );
 
+  const activeMedicines = useMemo(
+    () => medicines.filter((medicine) => medicine.status !== "inactive"),
+    [medicines],
+  );
+
+  const medicineMap = useMemo(
+    () => new Map(medicines.map((m) => [m.id, m])),
+    [medicines],
+  );
+
   const loadData = useCallback(async () => {
     if (!tenantId) {
       setPurchases([]);
       setMedicines([]);
       setSuppliers([]);
+      setLicences([]);
+      setStoreSettings(null);
+      setLoadWarning("");
       setLoading(false);
       return;
     }
 
     try {
       setLoading(true);
+      setLoadWarning("");
 
-      const [purchaseData, medicineData, supplierData] =
+      const [purchaseData, medicineData, supplierData, licRes, settingsRes] =
         await Promise.all([
           getPurchases(tenantId),
           getMedicines(tenantId),
           getSuppliers(tenantId),
+          getDrugLicences(tenantId)
+            .then((data) => ({ data, error: "" }))
+            .catch((err) => ({
+              data: [] as DrugLicenceRecord[],
+              error: err instanceof Error ? err.message : "Could not load drug licences.",
+            })),
+          getStoreSettings(tenantId)
+            .then((data) => ({ data, error: "" }))
+            .catch((err) => ({
+              data: null as StoreSettings | null,
+              error: err instanceof Error ? err.message : "Could not load store settings.",
+            })),
         ]);
 
       setPurchases(purchaseData);
       setMedicines(medicineData);
       setSuppliers(supplierData);
+      setLicences(licRes.data);
+      setStoreSettings(settingsRes.data);
+      const warnings = [licRes.error, settingsRes.error].filter(Boolean);
+      if (warnings.length > 0) {
+        setLoadWarning(warnings.join(" "));
+      }
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Unable to load purchases.",
@@ -166,15 +228,81 @@ export default function PurchasesPage() {
     0,
   );
 
-  const updateItem = (
+  const estimatedTotals = useMemo(() => {
+    let taxablePaise = 0;
+    let totalTaxPaise = 0;
+    let exactTotalPaise = 0;
+
+    for (const item of draftItems) {
+      const quantity = Number(item.quantity);
+      const pricePaise = parseRupeesToPaise(item.purchasePrice || "0");
+      const discountPaise = parseRupeesToPaise(item.discount || "0");
+      if (
+        !Number.isSafeInteger(quantity) ||
+        quantity <= 0 ||
+        pricePaise === null ||
+        discountPaise === null ||
+        discountPaise > quantity * pricePaise
+      ) {
+        continue;
+      }
+
+      const med = medicineMap.get(item.medicineId);
+      const rateBps =
+        item.gstRateBps !== "" ? Number(item.gstRateBps) : med?.gstRateBps;
+      const manualTax =
+        item.tax.trim() !== "" ? parseRupeesToPaise(item.tax) : null;
+
+      if (rateBps !== undefined && manualTax === null) {
+        try {
+          const calc = calculateLineGst({
+            quantity,
+            unitPricePaise: pricePaise,
+            discountPaise,
+            gstRateBps: rateBps,
+            inclusive: item.gstInclusive,
+            supplyType,
+          });
+          taxablePaise += calc.taxableValuePaise;
+          totalTaxPaise += calc.totalTaxPaise;
+          exactTotalPaise += calc.lineTotalPaise;
+          continue;
+        } catch {
+          // ignore while editing
+        }
+      }
+
+      const base = Math.max(0, quantity * pricePaise - discountPaise);
+      const tx = manualTax ?? 0;
+      taxablePaise += base;
+      totalTaxPaise += tx;
+      exactTotalPaise += base + tx;
+    }
+
+    const { roundOffPaise, roundedTotalPaise } =
+      calculateSection170RoundOff(exactTotalPaise);
+    return { taxablePaise, totalTaxPaise, exactTotalPaise, roundOffPaise, roundedTotalPaise };
+  }, [draftItems, medicineMap, supplyType]);
+
+  const updateItem = <K extends keyof DraftItem>(
     index: number,
-    field: keyof DraftItem,
-    value: string,
+    field: K,
+    value: DraftItem[K],
   ) => {
     setDraftItems((current) =>
-      current.map((item, itemIndex) =>
-        itemIndex === index ? { ...item, [field]: value } : item,
-      ),
+      current.map((item, itemIndex) => {
+        if (itemIndex !== index) return item;
+        const next: DraftItem = { ...item, [field]: value };
+        if (field === "medicineId") {
+          const med = medicineMap.get(String(value));
+          next.gstRateBps =
+            med?.gstRateBps !== undefined ? String(med.gstRateBps) : "";
+          next.gstInclusive = Boolean(med?.gstInclusive ?? false);
+          next.hsnCode = med?.hsnCode ?? "";
+          next.tax = "";
+        }
+        return next;
+      }),
     );
   };
 
@@ -192,9 +320,11 @@ export default function PurchasesPage() {
 
   const resetForm = () => {
     setSupplierId("");
+    setSupplyType("intra_state");
     setInvoiceNumber("");
     setPurchaseDate(formatLocalDateKey());
     setPaidAmount("0");
+    setPaymentMethod("cash");
     setNotes("");
     setDraftItems([{ ...emptyItem }]);
     setError("");
@@ -237,27 +367,39 @@ export default function PurchasesPage() {
             );
           }
 
+          const hasManualTax = item.tax.trim() !== "";
+          const gstRateBps =
+            item.gstRateBps === "" ? undefined : Number(item.gstRateBps);
+
           return {
             medicineId: item.medicineId,
             batchNumber: item.batchNumber.trim(),
+            batchBarcode: item.batchBarcode.trim() || undefined,
             expiryMonth: Number(item.expiryMonth),
             expiryYear: Number(item.expiryYear),
             quantity: Number(item.quantity),
             purchasePricePaise: toPaise(item.purchasePrice),
             mrpPaise: toPaise(item.mrp),
             discountPaise: toPaise(item.discount || "0"),
-            taxPaise: toPaise(item.tax || "0"),
+            taxPaise: hasManualTax ? toPaise(item.tax) : undefined,
+            manualTaxOverride: hasManualTax || undefined,
+            gstRateBps,
+            gstInclusive: item.gstInclusive,
+            hsnCode: item.hsnCode.trim() || undefined,
           };
         },
       );
 
+      const paidPaise = toPaise(paidAmount || "0");
       const createdPurchase = await createPurchase({
         tenantId,
         supplierId: selectedSupplier.id,
         invoiceNumber: invoiceNumber.trim(),
         purchaseDate: new Date(`${purchaseDate}T12:00:00`).getTime(),
+        supplyType,
         items,
-        paidPaise: toPaise(paidAmount || "0"),
+        paidPaise,
+        paymentMethod: paidPaise > 0 ? paymentMethod : "credit",
         notes,
         createdBy: userId,
       });
@@ -493,6 +635,19 @@ export default function PurchasesPage() {
                 </label>
 
                 <label>
+                  Supply Type
+                  <select
+                    value={supplyType}
+                    onChange={(event) =>
+                      setSupplyType(event.target.value as GstSupplyType)
+                    }
+                  >
+                    <option value="intra_state">Intra-State (CGST + SGST)</option>
+                    <option value="inter_state">Inter-State (IGST)</option>
+                  </select>
+                </label>
+
+                <label>
                   Paid Amount (₹)
                   <input
                     type="number"
@@ -503,6 +658,22 @@ export default function PurchasesPage() {
                       setPaidAmount(event.target.value)
                     }
                   />
+                </label>
+
+                <label>
+                  Payment Mode
+                  <select
+                    value={paymentMethod}
+                    onChange={(event) =>
+                      setPaymentMethod(event.target.value as PaymentMethod)
+                    }
+                  >
+                    <option value="cash">Cash</option>
+                    <option value="upi">UPI</option>
+                    <option value="bank_transfer">Bank Transfer</option>
+                    <option value="card">Card</option>
+                    <option value="other">Other (Bank)</option>
+                  </select>
                 </label>
               </div>
 
@@ -550,7 +721,7 @@ export default function PurchasesPage() {
                         }
                       >
                         <option value="">Select medicine</option>
-                        {medicines.map((medicine) => (
+                        {activeMedicines.map((medicine) => (
                           <option key={medicine.id} value={medicine.id}>
                             {medicine.name}
                             {medicine.strength ? ` - ${medicine.strength}` : ""}
@@ -661,7 +832,64 @@ export default function PurchasesPage() {
                     </label>
 
                     <label>
-                      Tax (₹)
+                      Batch Barcode
+                      <input
+                        value={item.batchBarcode}
+                        onChange={(event) =>
+                          updateItem(index, "batchBarcode", event.target.value)
+                        }
+                        placeholder="Optional scan code"
+                      />
+                    </label>
+
+                    <label>
+                      HSN Code
+                      <input
+                        value={item.hsnCode}
+                        onChange={(event) =>
+                          updateItem(index, "hsnCode", event.target.value)
+                        }
+                        placeholder="e.g. 3004"
+                        maxLength={8}
+                      />
+                    </label>
+
+                    <label>
+                      GST Rate
+                      <select
+                        value={item.gstRateBps}
+                        onChange={(event) =>
+                          updateItem(index, "gstRateBps", event.target.value)
+                        }
+                      >
+                        <option value="">Manual / None</option>
+                        {COMMON_GST_RATE_BPS.map((slab) => (
+                          <option key={slab.bps} value={String(slab.bps)}>
+                            {slab.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label>
+                      Rate Basis
+                      <select
+                        value={item.gstInclusive ? "incl" : "excl"}
+                        onChange={(event) =>
+                          updateItem(
+                            index,
+                            "gstInclusive",
+                            event.target.value === "incl",
+                          )
+                        }
+                      >
+                        <option value="excl">GST-Exclusive (Rate + GST)</option>
+                        <option value="incl">GST-Inclusive</option>
+                      </select>
+                    </label>
+
+                    <label>
+                      Tax Override (₹)
                       <input
                         type="number"
                         min="0"
@@ -670,11 +898,31 @@ export default function PurchasesPage() {
                         onChange={(event) =>
                           updateItem(index, "tax", event.target.value)
                         }
+                        placeholder="Auto from GST %"
                       />
                     </label>
                   </div>
                 </div>
               ))}
+
+              <div className="purchase-detail-total">
+                <p>
+                  Taxable Value
+                  <strong>{formatMoney(estimatedTotals.taxablePaise)}</strong>
+                </p>
+                <p>
+                  GST ({supplyType === "inter_state" ? "IGST" : "CGST + SGST"})
+                  <strong>{formatMoney(estimatedTotals.totalTaxPaise)}</strong>
+                </p>
+                <p>
+                  Estimated Total (Exact)
+                  <strong>{formatMoney(estimatedTotals.exactTotalPaise)}</strong>
+                </p>
+                <p>
+                  Round Off (Sec. 170)
+                  <strong>{formatMoney(estimatedTotals.roundOffPaise)}</strong>
+                </p>
+              </div>
 
               <label className="purchase-notes-field">
                 Notes
@@ -753,12 +1001,51 @@ export default function PurchasesPage() {
               <p>Subtotal <strong>{formatMoney(selectedPurchase.subtotalPaise)}</strong></p>
               <p>Discount <strong>{formatMoney(selectedPurchase.discountPaise)}</strong></p>
               <p>Tax <strong>{formatMoney(selectedPurchase.taxPaise)}</strong></p>
-              <p>Total <strong>{formatMoney(selectedPurchase.totalPaise)}</strong></p>
+              <p>Total (Exact) <strong>{formatMoney(selectedPurchase.totalPaise)}</strong></p>
+              {selectedPurchase.roundOffPaise !== undefined && (
+                <p>Round Off (Sec. 170) <strong>{formatMoney(selectedPurchase.roundOffPaise)}</strong></p>
+              )}
               <p>Paid <strong>{formatMoney(selectedPurchase.paidPaise)}</strong></p>
               <p>Due <strong>{formatMoney(selectedPurchase.duePaise)}</strong></p>
             </div>
+
+            <div className="purchase-form-actions">
+              <button
+                type="button"
+                className="purchase-primary-btn"
+                onClick={() => setPrintPurchase(selectedPurchase)}
+              >
+                <Printer size={16} /> GST Invoice / Print
+              </button>
+            </div>
           </div>
         </div>
+      )}
+
+      {loadWarning && (
+        <p className="purchase-error" role="status">
+          {loadWarning}
+        </p>
+      )}
+
+      {printPurchase && (
+        <GstInvoiceModal
+          document={{ kind: "purchase", record: printPurchase }}
+          store={{
+            storeName: storeSettings?.storeName || access.tenantName || "Smart Medical Store",
+            gstin: storeSettings?.gstin || undefined,
+            address: storeSettings?.address || undefined,
+            phone: storeSettings?.phone || undefined,
+            state: storeSettings?.state || undefined,
+            drugLicenceNumbers: licences
+              .filter((l) => {
+                const eff = computeEffectiveLicenceStatus(l);
+                return eff === "active" || eff === "expiring_soon";
+              })
+              .map((l) => l.licenceNumber),
+          }}
+          onClose={() => setPrintPurchase(null)}
+        />
       )}
     </section>
   );

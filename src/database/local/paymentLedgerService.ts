@@ -3,6 +3,15 @@ import "./returnsDatabase";
 import type { Table } from "dexie";
 
 import { localDb } from "./db";
+import {
+  deriveOpeningBalance,
+  derivePurchaseBalance,
+  deriveSaleBalance,
+  openingBalanceReferenceId,
+  openingBalanceTargetId,
+} from "./accountingService";
+import { postPaymentLedgerJournalInTx } from "./accountingEngine";
+import { buildSyncOperation } from "./syncQueueService";
 import { assertPermission, assertTenantAccess } from "./serviceAccess";
 import {
   canRecordCustomerPayment,
@@ -11,6 +20,7 @@ import {
 } from "../../app/permissions";
 
 import type {
+  AuditAction,
   AuditLogRecord,
   CustomerRecord,
   PurchaseRecord,
@@ -24,8 +34,15 @@ import type {
   CreateSupplierPaymentInput,
   LedgerPartyType,
   LedgerSummary,
+  PaymentAllocationRecord,
   PaymentLedgerRecord,
+  ReversePaymentLedgerInput,
 } from "../../types/paymentLedgerTypes";
+
+import type {
+  PurchaseReturnRecord,
+  SalesReturnRecord,
+} from "../../types/returnsTypes";
 
 function createId(): string {
   return crypto.randomUUID();
@@ -64,30 +81,10 @@ function getLocalDate(timestamp = Date.now()): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-function createSyncEntry(
-  tenantId: string,
-  entity: string,
-  recordId: string,
-  operation: "create" | "update",
-  payload: unknown,
-  now: number,
-): SyncOperation {
-  return {
-    id: createId(),
-    tenantId,
-    entity,
-    recordId,
-    operation,
-    payload,
-    createdAt: now,
-    attempts: 0,
-    status: "pending",
-  };
-}
-
 function createAuditRecord(
   tenantId: string,
   entityId: string,
+  action: AuditAction,
   description: string,
   userId: string,
   now: number,
@@ -98,7 +95,7 @@ function createAuditRecord(
     tenantId,
     entity: "payment_ledger",
     entityId,
-    action: "payment",
+    action,
     description,
     performedBy: userId,
     performedByName: userId,
@@ -107,9 +104,7 @@ function createAuditRecord(
   };
 }
 
-function sortOldestFirst<T extends { createdAt?: number }>(
-  records: T[],
-): void {
+function sortOldestFirst<T extends { createdAt?: number }>(records: T[]): void {
   records.sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
 }
 
@@ -121,37 +116,44 @@ function getOpeningEntryType(
     : "supplier_opening_balance";
 }
 
-function getOpeningReference(
+function getOpeningAdjustmentType(
   partyType: LedgerPartyType,
-  partyId: string,
-): string {
-  return `opening:${partyType}:${partyId}`;
+): "customer_opening_adjustment" | "supplier_opening_adjustment" {
+  return partyType === "customer"
+    ? "customer_opening_adjustment"
+    : "supplier_opening_adjustment";
 }
 
 type OpeningParty = CustomerRecord | SupplierRecord;
 
+/**
+ * Ensures an immutable opening balance entry exists if a legacy party has a
+ * non-zero `openingBalancePaise`. Never mutates existing paymentLedger rows:
+ * any discrepancy vs legacy party field is recorded as an append-only opening
+ * balance adjustment entry.
+ */
 async function ensureOpeningBalanceLedger(
   ledgerTable: Table<PaymentLedgerRecord>,
+  allocationsTable: Table<PaymentAllocationRecord>,
   syncTable: Table<SyncOperation>,
   auditTable: Table<AuditLogRecord>,
   partyType: LedgerPartyType,
   party: OpeningParty,
   userId: string,
   now: number,
-): Promise<PaymentLedgerRecord | undefined> {
-  const referenceId = getOpeningReference(partyType, party.id);
+): Promise<void> {
+  const referenceId = openingBalanceReferenceId(partyType, party.id);
   const entryType = getOpeningEntryType(partyType);
 
-  const existingRecords = await ledgerTable
-    .where("[tenantId+referenceId]")
-    .equals([party.tenantId, referenceId])
+  const partyLedger = await ledgerTable
+    .where("[tenantId+partyType+partyId]")
+    .equals([party.tenantId, partyType, party.id])
     .toArray();
 
-  const existing = existingRecords.find(
+  const existingOpening = partyLedger.find(
     (record) =>
-      record.partyType === partyType &&
-      record.partyId === party.id &&
-      record.entryType === entryType,
+      record.entryType === entryType &&
+      record.referenceId === referenceId,
   );
 
   const legacyAmount = party.openingBalancePaise ?? 0;
@@ -160,52 +162,100 @@ async function ensureOpeningBalanceLedger(
     throw new Error("The party opening balance contains an invalid amount.");
   }
 
-  if (existing) {
-    const allocatedPaise = existing.allocatedPaise ?? 0;
+  if (existingOpening) {
+    const existingAllocations = await allocationsTable
+      .where("[tenantId+partyType+partyId]")
+      .equals([party.tenantId, partyType, party.id])
+      .toArray();
 
-    if (
-      !Number.isSafeInteger(allocatedPaise) ||
-      allocatedPaise < 0 ||
-      legacyAmount < allocatedPaise
-    ) {
+    const derived = deriveOpeningBalance(
+      partyType,
+      party.id,
+      partyLedger,
+      existingAllocations,
+      legacyAmount,
+    );
+
+    if (legacyAmount < derived.allocatedPaise) {
       throw new Error(
         "Opening balance cannot be lower than the amount already adjusted through payments.",
       );
     }
 
-    if (
-      existing.amountPaise === legacyAmount &&
-      existing.partyName === party.name
-    ) {
-      return existing;
-    }
+    const delta = legacyAmount - derived.netOpeningPaise;
+    if (delta === 0) return;
 
-    const updated: PaymentLedgerRecord = {
-      ...existing,
+    const adjRecord: PaymentLedgerRecord = {
+      id: createId(),
+      tenantId: party.tenantId,
+      partyType,
+      partyId: party.id,
       partyName: party.name,
-      amountPaise: legacyAmount,
-      allocatedPaise,
+      entryType: getOpeningAdjustmentType(partyType),
+      amountPaise: Math.abs(delta),
+      allocatedPaise: 0,
+      advancePaise: 0,
+      paymentMethod: "credit",
+      referenceId: `opening_adj:${delta > 0 ? "inc" : "dec"}:${party.id}:${now}`,
+      referenceNumber: "OPENING ADJ",
+      notes: `${partyType === "customer" ? "Customer" : "Supplier"} opening balance adjusted (${delta > 0 ? "+" : "-"}${Math.abs(delta)} paise)`,
+      transactionDate: getLocalDate(now),
+      createdAt: now,
+      createdBy: userId,
     };
 
-    await ledgerTable.put(updated);
+    await ledgerTable.add(adjRecord);
     await syncTable.add(
-      createSyncEntry(
-        party.tenantId,
-        "paymentLedger",
-        updated.id,
-        "update",
-        updated,
-        now,
-      ),
+      buildSyncOperation({
+        tenantId: party.tenantId,
+        entity: "paymentLedger",
+        recordId: adjRecord.id,
+        operation: "create",
+        payload: adjRecord,
+        actorId: userId,
+        createdAt: now,
+      }),
     );
 
-    return updated;
+    const auditRecord = createAuditRecord(
+      party.tenantId,
+      adjRecord.id,
+      "opening_balance",
+      `${partyType === "customer" ? "Customer" : "Supplier"} opening balance adjusted for ${party.name} via immutable entry.`,
+      userId,
+      now,
+      {
+        partyType,
+        partyId: party.id,
+        previousOpeningPaise: derived.netOpeningPaise,
+        newOpeningPaise: legacyAmount,
+        deltaPaise: delta,
+      },
+    );
+
+    await auditTable.add(auditRecord);
+    await syncTable.add(
+      buildSyncOperation({
+        tenantId: party.tenantId,
+        entity: "auditLog",
+        recordId: auditRecord.id,
+        operation: "create",
+        payload: auditRecord,
+        actorId: userId,
+        createdAt: now,
+      }),
+    );
+    await postPaymentLedgerJournalInTx({
+      entry: adjRecord,
+      actorId: userId,
+      queueSync: true,
+    });
+    return;
   }
 
-  if (legacyAmount === 0) return undefined;
+  if (legacyAmount === 0) return;
 
   const createdAt = party.createdAt || now;
-
   const ledgerRecord: PaymentLedgerRecord = {
     id: createId(),
     tenantId: party.tenantId,
@@ -227,104 +277,86 @@ async function ensureOpeningBalanceLedger(
 
   await ledgerTable.add(ledgerRecord);
   await syncTable.add(
-    createSyncEntry(
-      party.tenantId,
-      "paymentLedger",
-      ledgerRecord.id,
-      "create",
-      ledgerRecord,
-      now,
-    ),
+    buildSyncOperation({
+      tenantId: party.tenantId,
+      entity: "paymentLedger",
+      recordId: ledgerRecord.id,
+      operation: "create",
+      payload: ledgerRecord,
+      actorId: userId,
+      createdAt: now,
+    }),
   );
 
-  const auditRecord: AuditLogRecord = {
-    id: createId(),
-    tenantId: party.tenantId,
-    entity: "payment_ledger",
-    entityId: ledgerRecord.id,
-    action: "opening_balance",
-    description: `${partyType === "customer" ? "Customer" : "Supplier"} legacy opening balance migrated for ${party.name}.`,
-    performedBy: userId,
-    performedByName: userId,
-    createdAt: now,
-    metadata: {
+  const auditRecord = createAuditRecord(
+    party.tenantId,
+    ledgerRecord.id,
+    "opening_balance",
+    `${partyType === "customer" ? "Customer" : "Supplier"} legacy opening balance migrated for ${party.name}.`,
+    userId,
+    now,
+    {
       partyType,
       partyId: party.id,
       amountPaise: legacyAmount,
       referenceId,
       migration: "legacy_opening_balance",
     },
-  };
+  );
 
   await auditTable.add(auditRecord);
   await syncTable.add(
-    createSyncEntry(
-      party.tenantId,
-      "auditLog",
-      auditRecord.id,
-      "create",
-      auditRecord,
-      now,
-    ),
+    buildSyncOperation({
+      tenantId: party.tenantId,
+      entity: "auditLog",
+      recordId: auditRecord.id,
+      operation: "create",
+      payload: auditRecord,
+      actorId: userId,
+      createdAt: now,
+    }),
   );
-
-  return ledgerRecord;
+  await postPaymentLedgerJournalInTx({
+    entry: ledgerRecord,
+    actorId: userId,
+    queueSync: true,
+  });
 }
 
-async function allocateOpeningBalance(
+/**
+ * Computes how much of a payment can be allocated to a party's opening balance
+ * purely from immutable records (without mutating the opening ledger entry).
+ */
+async function computeOpeningAllocationAmount(
   ledgerTable: Table<PaymentLedgerRecord>,
-  syncTable: Table<SyncOperation>,
+  allocationsTable: Table<PaymentAllocationRecord>,
   tenantId: string,
   partyType: LedgerPartyType,
-  partyId: string,
+  party: OpeningParty,
   remainingPaise: number,
-  now: number,
 ): Promise<number> {
   if (remainingPaise <= 0) return 0;
 
-  const referenceId = getOpeningReference(partyType, partyId);
+  const [partyLedger, partyAllocations] = await Promise.all([
+    ledgerTable
+      .where("[tenantId+partyType+partyId]")
+      .equals([tenantId, partyType, party.id])
+      .toArray(),
+    allocationsTable
+      .where("[tenantId+partyType+partyId]")
+      .equals([tenantId, partyType, party.id])
+      .toArray(),
+  ]);
 
-  const records = await ledgerTable
-    .where("[tenantId+referenceId]")
-    .equals([tenantId, referenceId])
-    .toArray();
-
-  const opening = records.find(
-    (record) =>
-      record.partyType === partyType &&
-      record.partyId === partyId &&
-      record.entryType === getOpeningEntryType(partyType),
+  const derived = deriveOpeningBalance(
+    partyType,
+    party.id,
+    partyLedger,
+    partyAllocations,
+    party.openingBalancePaise ?? 0,
   );
 
-  if (!opening) return 0;
-
-  const outstanding = Math.max(
-    0,
-    opening.amountPaise - opening.allocatedPaise,
-  );
-
-  const allocation = Math.min(remainingPaise, outstanding);
-
-  if (allocation <= 0) return 0;
-
-  const updated: PaymentLedgerRecord = {
-    ...opening,
-    allocatedPaise: opening.allocatedPaise + allocation,
-  };
-
-  await ledgerTable.put(updated);
-  await syncTable.add(
-    createSyncEntry(
-      tenantId,
-      "paymentLedger",
-      updated.id,
-      "update",
-      updated,
-      now,
-    ),
-  );
-
-  return allocation;
+  return Math.min(remainingPaise, derived.outstandingPaise);
 }
 
 export async function getPaymentLedger(
@@ -344,9 +376,7 @@ export async function getPaymentLedger(
     : records.filter((record) => record.partyType === "customer");
 
   return visibleRecords.sort((a, b) => {
-    const dateDifference =
-      b.transactionDate.localeCompare(a.transactionDate);
-
+    const dateDifference = b.transactionDate.localeCompare(a.transactionDate);
     return dateDifference || b.createdAt - a.createdAt;
   });
 }
@@ -373,11 +403,31 @@ export async function getPartyLedger(
     .toArray();
 
   return records.sort((a, b) => {
-    const dateDifference =
-      a.transactionDate.localeCompare(b.transactionDate);
-
+    const dateDifference = a.transactionDate.localeCompare(b.transactionDate);
     return dateDifference || a.createdAt - b.createdAt;
   });
+}
+
+export async function getPaymentAllocations(
+  tenantId: string,
+  ledgerEntryId?: string,
+): Promise<PaymentAllocationRecord[]> {
+  const access = assertTenantAccess(tenantId, "Payment Ledger", "view");
+  const allowSuppliers = canViewSupplierLedger(access.role);
+
+  const rows = ledgerEntryId
+    ? await localDb.paymentAllocations
+        .where("[tenantId+ledgerEntryId]")
+        .equals([tenantId, ledgerEntryId])
+        .toArray()
+    : await localDb.paymentAllocations
+        .where("tenantId")
+        .equals(tenantId)
+        .toArray();
+
+  return allowSuppliers
+    ? rows
+    : rows.filter((row) => row.partyType === "customer");
 }
 
 export async function getPaymentLedgerSummary(
@@ -388,16 +438,26 @@ export async function getPaymentLedgerSummary(
 
   const [
     rawRecords,
+    allocations,
     sales,
+    salesReturns,
     purchases,
+    purchaseReturns,
     customers,
     suppliers,
   ] = await Promise.all([
     localDb.table<PaymentLedgerRecord>("paymentLedger")
       .where("tenantId").equals(tenantId).toArray(),
+    localDb.paymentAllocations.where("tenantId").equals(tenantId).toArray(),
     localDb.sales.where("tenantId").equals(tenantId).toArray(),
+    localDb.table<SalesReturnRecord>("salesReturns")
+      .where("tenantId").equals(tenantId).toArray(),
     allowSuppliers
       ? localDb.purchases.where("tenantId").equals(tenantId).toArray()
+      : Promise.resolve([]),
+    allowSuppliers
+      ? localDb.table<PurchaseReturnRecord>("purchaseReturns")
+          .where("tenantId").equals(tenantId).toArray()
       : Promise.resolve([]),
     localDb.customers.where("tenantId").equals(tenantId).toArray(),
     allowSuppliers
@@ -427,71 +487,67 @@ export async function getPaymentLedgerSummary(
     if (record.entryType === "customer_receipt") {
       summary.totalCustomerReceiptsPaise += record.amountPaise;
       summary.totalCustomerAdvancePaise += record.advancePaise;
-    }
-
-    if (record.entryType === "supplier_payment") {
+    } else if (record.entryType === "customer_receipt_reversal") {
+      summary.totalCustomerReceiptsPaise = Math.max(
+        0,
+        summary.totalCustomerReceiptsPaise - record.amountPaise,
+      );
+      summary.totalCustomerAdvancePaise = Math.max(
+        0,
+        summary.totalCustomerAdvancePaise - record.advancePaise,
+      );
+    } else if (record.entryType === "supplier_payment") {
       summary.totalSupplierPaymentsPaise += record.amountPaise;
       summary.totalSupplierAdvancePaise += record.advancePaise;
-    }
-
-    if (record.entryType === "sales_return_credit") {
+    } else if (record.entryType === "supplier_payment_reversal") {
+      summary.totalSupplierPaymentsPaise = Math.max(
+        0,
+        summary.totalSupplierPaymentsPaise - record.amountPaise,
+      );
+      summary.totalSupplierAdvancePaise = Math.max(
+        0,
+        summary.totalSupplierAdvancePaise - record.advancePaise,
+      );
+    } else if (record.entryType === "sales_return_credit") {
       summary.totalCustomerAdvancePaise += record.advancePaise;
-    }
-
-    if (record.entryType === "purchase_return_credit") {
+    } else if (record.entryType === "purchase_return_credit") {
       summary.totalSupplierAdvancePaise += record.advancePaise;
-    }
-
-    if (record.entryType === "customer_opening_balance") {
-      summary.customerOpeningBalancePaise += Math.max(
-        0,
-        record.amountPaise - record.allocatedPaise,
-      );
-    }
-
-    if (record.entryType === "supplier_opening_balance") {
-      summary.supplierOpeningBalancePaise += Math.max(
-        0,
-        record.amountPaise - record.allocatedPaise,
-      );
     }
   }
 
-  const customerOpeningIds = new Set(
-    records
-      .filter((record) => record.entryType === "customer_opening_balance")
-      .map((record) => record.partyId),
-  );
-
-  const supplierOpeningIds = new Set(
-    records
-      .filter((record) => record.entryType === "supplier_opening_balance")
-      .map((record) => record.partyId),
-  );
-
   for (const customer of customers) {
-    if (!customerOpeningIds.has(customer.id)) {
-      summary.customerOpeningBalancePaise +=
-        customer.openingBalancePaise ?? 0;
-    }
+    const derived = deriveOpeningBalance(
+      "customer",
+      customer.id,
+      records,
+      allocations,
+      customer.openingBalancePaise ?? 0,
+    );
+    summary.customerOpeningBalancePaise += derived.outstandingPaise;
   }
 
   for (const supplier of suppliers) {
-    if (!supplierOpeningIds.has(supplier.id)) {
-      summary.supplierOpeningBalancePaise +=
-        supplier.openingBalancePaise ?? 0;
-    }
+    const derived = deriveOpeningBalance(
+      "supplier",
+      supplier.id,
+      records,
+      allocations,
+      supplier.openingBalancePaise ?? 0,
+    );
+    summary.supplierOpeningBalancePaise += derived.outstandingPaise;
   }
 
   for (const sale of sales) {
     if (sale.status === "completed") {
-      summary.customerInvoiceDuePaise += Math.max(0, sale.duePaise);
+      const balance = deriveSaleBalance(sale, salesReturns, allocations);
+      summary.customerInvoiceDuePaise += balance.duePaise;
     }
   }
 
   for (const purchase of purchases) {
     if (purchase.status === "completed") {
-      summary.supplierInvoiceDuePaise += Math.max(0, purchase.duePaise);
+      const balance = derivePurchaseBalance(purchase, purchaseReturns, allocations);
+      summary.supplierInvoiceDuePaise += balance.duePaise;
     }
   }
 
@@ -537,20 +593,29 @@ export async function receiveCustomerPayment(
   validateDate(input.transactionDate);
 
   const salesTable = localDb.table<SaleRecord>("sales");
+  const returnsTable = localDb.table<SalesReturnRecord>("salesReturns");
   const ledgerTable = localDb.table<PaymentLedgerRecord>("paymentLedger");
+  const allocationsTable = localDb.paymentAllocations;
   const customersTable = localDb.table<CustomerRecord>("customers");
   const syncTable = localDb.table<SyncOperation>("syncQueue");
   const auditTable = localDb.table<AuditLogRecord>("auditLogs");
 
   const now = Date.now();
+  const ledgerId = createId();
 
   return localDb.transaction(
     "rw",
-    salesTable,
-    ledgerTable,
-    customersTable,
-    syncTable,
-    auditTable,
+    [
+      salesTable,
+      returnsTable,
+      ledgerTable,
+      allocationsTable,
+      customersTable,
+      syncTable,
+      auditTable,
+      localDb.accounts,
+      localDb.journalEntries,
+    ],
     async () => {
       const customer = await customersTable.get(input.customerId);
 
@@ -560,6 +625,7 @@ export async function receiveCustomerPayment(
 
       await ensureOpeningBalanceLedger(
         ledgerTable,
+        allocationsTable,
         syncTable,
         auditTable,
         "customer",
@@ -570,64 +636,93 @@ export async function receiveCustomerPayment(
 
       let remainingPaise = input.amountPaise;
       let allocatedPaise = 0;
+      const newAllocations: PaymentAllocationRecord[] = [];
 
-      const openingAllocation = await allocateOpeningBalance(
+      const openingAllocation = await computeOpeningAllocationAmount(
         ledgerTable,
-        syncTable,
+        allocationsTable,
         input.tenantId,
         "customer",
-        input.customerId,
+        customer,
         remainingPaise,
-        now,
       );
 
-      remainingPaise -= openingAllocation;
-      allocatedPaise += openingAllocation;
+      if (openingAllocation > 0) {
+        newAllocations.push({
+          id: createId(),
+          tenantId: input.tenantId,
+          operationId: createId(),
+          ledgerEntryId: ledgerId,
+          partyType: "customer",
+          partyId: customer.id,
+          targetType: "opening_balance",
+          targetId: openingBalanceTargetId("customer", customer.id),
+          amountPaise: openingAllocation,
+          direction: "apply",
+          createdAt: now,
+          createdBy: access.userId,
+          notes: "Applied to customer opening balance",
+        });
+        remainingPaise -= openingAllocation;
+        allocatedPaise += openingAllocation;
+      }
 
-      const customerSales = await salesTable
-        .where("tenantId")
-        .equals(input.tenantId)
-        .filter(
-          (sale) =>
-            sale.customerId === input.customerId &&
-            sale.status === "completed" &&
-            sale.duePaise > 0,
-        )
-        .toArray();
+      const [customerSales, tenantReturns, customerAllocations] = await Promise.all([
+        salesTable
+          .where("tenantId")
+          .equals(input.tenantId)
+          .filter(
+            (sale) =>
+              sale.customerId === input.customerId &&
+              sale.status === "completed",
+          )
+          .toArray(),
+        returnsTable.where("tenantId").equals(input.tenantId).toArray(),
+        allocationsTable
+          .where("[tenantId+partyType+partyId]")
+          .equals([input.tenantId, "customer", input.customerId])
+          .toArray(),
+      ]);
 
       sortOldestFirst(customerSales);
 
+      // Completed sale records are strictly immutable: record append-only
+      // PaymentAllocationRecord rows instead of mutating sale paidPaise/duePaise.
       for (const sale of customerSales) {
         if (remainingPaise <= 0) break;
 
-        const allocation = Math.min(remainingPaise, sale.duePaise);
+        const derived = deriveSaleBalance(
+          sale,
+          tenantReturns,
+          customerAllocations,
+        );
+        if (derived.duePaise <= 0) continue;
+
+        const allocation = Math.min(remainingPaise, derived.duePaise);
         if (allocation <= 0) continue;
 
-        const updatedSale: SaleRecord = {
-          ...sale,
-          paidPaise: sale.paidPaise + allocation,
-          duePaise: sale.duePaise - allocation,
-          updatedAt: now,
-        };
-
-        await salesTable.put(updatedSale);
-        await syncTable.add(
-          createSyncEntry(
-            input.tenantId,
-            "sale",
-            updatedSale.id,
-            "update",
-            updatedSale,
-            now,
-          ),
-        );
+        newAllocations.push({
+          id: createId(),
+          tenantId: input.tenantId,
+          operationId: createId(),
+          ledgerEntryId: ledgerId,
+          partyType: "customer",
+          partyId: customer.id,
+          targetType: "sale",
+          targetId: sale.id,
+          amountPaise: allocation,
+          direction: "apply",
+          createdAt: now,
+          createdBy: access.userId,
+          notes: `Applied to sale invoice ${sale.invoiceNumber}`,
+        });
 
         allocatedPaise += allocation;
         remainingPaise -= allocation;
       }
 
       const ledgerRecord: PaymentLedgerRecord = {
-        id: createId(),
+        id: ledgerId,
         tenantId: input.tenantId,
         partyType: "customer",
         partyId: input.customerId,
@@ -645,19 +740,39 @@ export async function receiveCustomerPayment(
 
       await ledgerTable.add(ledgerRecord);
       await syncTable.add(
-        createSyncEntry(
-          input.tenantId,
-          "paymentLedger",
-          ledgerRecord.id,
-          "create",
-          ledgerRecord,
-          now,
-        ),
+        buildSyncOperation({
+          tenantId: input.tenantId,
+          entity: "paymentLedger",
+          recordId: ledgerRecord.id,
+          operation: "create",
+          payload: ledgerRecord,
+          actorId: access.userId,
+          createdAt: now,
+        }),
       );
+
+      if (newAllocations.length > 0) {
+        await allocationsTable.bulkAdd(newAllocations);
+        for (const alloc of newAllocations) {
+          await syncTable.add(
+            buildSyncOperation({
+              tenantId: input.tenantId,
+              entity: "paymentAllocation",
+              recordId: alloc.id,
+              operation: "create",
+              payload: alloc,
+              operationId: alloc.operationId,
+              actorId: access.userId,
+              createdAt: now,
+            }),
+          );
+        }
+      }
 
       const auditRecord = createAuditRecord(
         input.tenantId,
         ledgerRecord.id,
+        "payment",
         `Customer payment received: ${input.amountPaise} paise.`,
         access.userId,
         now,
@@ -667,21 +782,28 @@ export async function receiveCustomerPayment(
           openingBalanceAllocationPaise: openingAllocation,
           allocatedPaise,
           advancePaise: remainingPaise,
+          allocationCount: newAllocations.length,
           paymentMethod: input.paymentMethod,
         },
       );
 
       await auditTable.add(auditRecord);
       await syncTable.add(
-        createSyncEntry(
-          input.tenantId,
-          "auditLog",
-          auditRecord.id,
-          "create",
-          auditRecord,
-          now,
-        ),
+        buildSyncOperation({
+          tenantId: input.tenantId,
+          entity: "auditLog",
+          recordId: auditRecord.id,
+          operation: "create",
+          payload: auditRecord,
+          actorId: access.userId,
+          createdAt: now,
+        }),
       );
+      await postPaymentLedgerJournalInTx({
+        entry: ledgerRecord,
+        actorId: access.userId,
+        queueSync: true,
+      });
 
       return ledgerRecord;
     },
@@ -713,20 +835,29 @@ export async function recordSupplierPayment(
   validateDate(input.transactionDate);
 
   const purchasesTable = localDb.table<PurchaseRecord>("purchases");
+  const returnsTable = localDb.table<PurchaseReturnRecord>("purchaseReturns");
   const ledgerTable = localDb.table<PaymentLedgerRecord>("paymentLedger");
+  const allocationsTable = localDb.paymentAllocations;
   const suppliersTable = localDb.table<SupplierRecord>("suppliers");
   const syncTable = localDb.table<SyncOperation>("syncQueue");
   const auditTable = localDb.table<AuditLogRecord>("auditLogs");
 
   const now = Date.now();
+  const ledgerId = createId();
 
   return localDb.transaction(
     "rw",
-    purchasesTable,
-    ledgerTable,
-    suppliersTable,
-    syncTable,
-    auditTable,
+    [
+      purchasesTable,
+      returnsTable,
+      ledgerTable,
+      allocationsTable,
+      suppliersTable,
+      syncTable,
+      auditTable,
+      localDb.accounts,
+      localDb.journalEntries,
+    ],
     async () => {
       const supplier = await suppliersTable.get(input.supplierId);
 
@@ -736,6 +867,7 @@ export async function recordSupplierPayment(
 
       await ensureOpeningBalanceLedger(
         ledgerTable,
+        allocationsTable,
         syncTable,
         auditTable,
         "supplier",
@@ -746,64 +878,94 @@ export async function recordSupplierPayment(
 
       let remainingPaise = input.amountPaise;
       let allocatedPaise = 0;
+      const newAllocations: PaymentAllocationRecord[] = [];
 
-      const openingAllocation = await allocateOpeningBalance(
+      const openingAllocation = await computeOpeningAllocationAmount(
         ledgerTable,
-        syncTable,
+        allocationsTable,
         input.tenantId,
         "supplier",
-        input.supplierId,
+        supplier,
         remainingPaise,
-        now,
       );
 
-      remainingPaise -= openingAllocation;
-      allocatedPaise += openingAllocation;
+      if (openingAllocation > 0) {
+        newAllocations.push({
+          id: createId(),
+          tenantId: input.tenantId,
+          operationId: createId(),
+          ledgerEntryId: ledgerId,
+          partyType: "supplier",
+          partyId: supplier.id,
+          targetType: "opening_balance",
+          targetId: openingBalanceTargetId("supplier", supplier.id),
+          amountPaise: openingAllocation,
+          direction: "apply",
+          createdAt: now,
+          createdBy: access.userId,
+          notes: "Applied to supplier opening balance",
+        });
+        remainingPaise -= openingAllocation;
+        allocatedPaise += openingAllocation;
+      }
 
-      const supplierPurchases = await purchasesTable
-        .where("tenantId")
-        .equals(input.tenantId)
-        .filter(
-          (purchase) =>
-            purchase.supplierId === input.supplierId &&
-            purchase.status === "completed" &&
-            purchase.duePaise > 0,
-        )
-        .toArray();
+      const [supplierPurchases, tenantReturns, supplierAllocations] =
+        await Promise.all([
+          purchasesTable
+            .where("tenantId")
+            .equals(input.tenantId)
+            .filter(
+              (purchase) =>
+                purchase.supplierId === input.supplierId &&
+                purchase.status === "completed",
+            )
+            .toArray(),
+          returnsTable.where("tenantId").equals(input.tenantId).toArray(),
+          allocationsTable
+            .where("[tenantId+partyType+partyId]")
+            .equals([input.tenantId, "supplier", input.supplierId])
+            .toArray(),
+        ]);
 
       sortOldestFirst(supplierPurchases);
 
+      // Completed purchase records are strictly immutable: record append-only
+      // PaymentAllocationRecord rows instead of mutating purchase paidPaise/duePaise.
       for (const purchase of supplierPurchases) {
         if (remainingPaise <= 0) break;
 
-        const allocation = Math.min(remainingPaise, purchase.duePaise);
+        const derived = derivePurchaseBalance(
+          purchase,
+          tenantReturns,
+          supplierAllocations,
+        );
+        if (derived.duePaise <= 0) continue;
+
+        const allocation = Math.min(remainingPaise, derived.duePaise);
         if (allocation <= 0) continue;
 
-        const updatedPurchase: PurchaseRecord = {
-          ...purchase,
-          paidPaise: purchase.paidPaise + allocation,
-          duePaise: purchase.duePaise - allocation,
-          updatedAt: now,
-        };
-
-        await purchasesTable.put(updatedPurchase);
-        await syncTable.add(
-          createSyncEntry(
-            input.tenantId,
-            "purchase",
-            updatedPurchase.id,
-            "update",
-            updatedPurchase,
-            now,
-          ),
-        );
+        newAllocations.push({
+          id: createId(),
+          tenantId: input.tenantId,
+          operationId: createId(),
+          ledgerEntryId: ledgerId,
+          partyType: "supplier",
+          partyId: supplier.id,
+          targetType: "purchase",
+          targetId: purchase.id,
+          amountPaise: allocation,
+          direction: "apply",
+          createdAt: now,
+          createdBy: access.userId,
+          notes: `Applied to purchase invoice ${purchase.invoiceNumber}`,
+        });
 
         allocatedPaise += allocation;
         remainingPaise -= allocation;
       }
 
       const ledgerRecord: PaymentLedgerRecord = {
-        id: createId(),
+        id: ledgerId,
         tenantId: input.tenantId,
         partyType: "supplier",
         partyId: input.supplierId,
@@ -821,19 +983,39 @@ export async function recordSupplierPayment(
 
       await ledgerTable.add(ledgerRecord);
       await syncTable.add(
-        createSyncEntry(
-          input.tenantId,
-          "paymentLedger",
-          ledgerRecord.id,
-          "create",
-          ledgerRecord,
-          now,
-        ),
+        buildSyncOperation({
+          tenantId: input.tenantId,
+          entity: "paymentLedger",
+          recordId: ledgerRecord.id,
+          operation: "create",
+          payload: ledgerRecord,
+          actorId: access.userId,
+          createdAt: now,
+        }),
       );
+
+      if (newAllocations.length > 0) {
+        await allocationsTable.bulkAdd(newAllocations);
+        for (const alloc of newAllocations) {
+          await syncTable.add(
+            buildSyncOperation({
+              tenantId: input.tenantId,
+              entity: "paymentAllocation",
+              recordId: alloc.id,
+              operation: "create",
+              payload: alloc,
+              operationId: alloc.operationId,
+              actorId: access.userId,
+              createdAt: now,
+            }),
+          );
+        }
+      }
 
       const auditRecord = createAuditRecord(
         input.tenantId,
         ledgerRecord.id,
+        "payment",
         `Supplier payment recorded: ${input.amountPaise} paise.`,
         access.userId,
         now,
@@ -843,23 +1025,220 @@ export async function recordSupplierPayment(
           openingBalanceAllocationPaise: openingAllocation,
           allocatedPaise,
           advancePaise: remainingPaise,
+          allocationCount: newAllocations.length,
           paymentMethod: input.paymentMethod,
         },
       );
 
       await auditTable.add(auditRecord);
       await syncTable.add(
-        createSyncEntry(
-          input.tenantId,
-          "auditLog",
-          auditRecord.id,
-          "create",
-          auditRecord,
-          now,
-        ),
+        buildSyncOperation({
+          tenantId: input.tenantId,
+          entity: "auditLog",
+          recordId: auditRecord.id,
+          operation: "create",
+          payload: auditRecord,
+          actorId: access.userId,
+          createdAt: now,
+        }),
       );
+      await postPaymentLedgerJournalInTx({
+        entry: ledgerRecord,
+        actorId: access.userId,
+        queueSync: true,
+      });
 
       return ledgerRecord;
+    },
+  );
+}
+
+/**
+ * Reverses a customer receipt or supplier payment strictly via append-only
+ * compensating records (never edits or deletes the original ledger entry or
+ * allocations). Prevents double-reversal.
+ */
+export async function reversePaymentLedgerEntry(
+  input: ReversePaymentLedgerInput,
+): Promise<PaymentLedgerRecord> {
+  const access = assertTenantAccess(
+    input.tenantId,
+    "Payment Ledger",
+    "manage",
+  );
+  assertPermission(
+    access.role === "owner" ||
+      access.role === "manager" ||
+      access.role === "accountant",
+    "Only owner, manager, or accountant can reverse payment ledger entries.",
+  );
+
+  if (input.createdBy !== access.userId) {
+    throw new Error("The active user does not match the reversal actor.");
+  }
+
+  const reason = input.reason.trim();
+  if (!reason) {
+    throw new Error("A reason is required to reverse a payment entry.");
+  }
+
+  validateDate(input.transactionDate);
+
+  const ledgerTable = localDb.table<PaymentLedgerRecord>("paymentLedger");
+  const allocationsTable = localDb.paymentAllocations;
+  const syncTable = localDb.table<SyncOperation>("syncQueue");
+  const auditTable = localDb.table<AuditLogRecord>("auditLogs");
+
+  const now = Date.now();
+  const reversalId = createId();
+  const reversalRef = `reversal:${input.ledgerEntryId}`;
+
+  return localDb.transaction(
+    "rw",
+    [
+      ledgerTable,
+      allocationsTable,
+      syncTable,
+      auditTable,
+      localDb.accounts,
+      localDb.journalEntries,
+    ],
+    async () => {
+      const original = await ledgerTable.get(input.ledgerEntryId);
+      if (!original || original.tenantId !== input.tenantId) {
+        throw new Error("Original payment ledger entry not found.");
+      }
+
+      if (
+        original.entryType !== "customer_receipt" &&
+        original.entryType !== "supplier_payment"
+      ) {
+        throw new Error(
+          "Only customer receipts and supplier payments can be reversed.",
+        );
+      }
+
+      const existingReversal = await ledgerTable
+        .where("[tenantId+referenceId]")
+        .equals([input.tenantId, reversalRef])
+        .first();
+
+      if (existingReversal) {
+        throw new Error("This payment ledger entry has already been reversed.");
+      }
+
+      const originalAllocations = await allocationsTable
+        .where("[tenantId+ledgerEntryId]")
+        .equals([input.tenantId, original.id])
+        .toArray();
+
+      const reversalAllocations: PaymentAllocationRecord[] = originalAllocations
+        .filter((alloc) => alloc.direction === "apply")
+        .map((alloc) => ({
+          id: createId(),
+          tenantId: input.tenantId,
+          operationId: createId(),
+          ledgerEntryId: reversalId,
+          partyType: alloc.partyType,
+          partyId: alloc.partyId,
+          targetType: alloc.targetType,
+          targetId: alloc.targetId,
+          amountPaise: alloc.amountPaise,
+          direction: "reverse",
+          createdAt: now,
+          createdBy: access.userId,
+          notes: `Reversal of allocation ${alloc.id}: ${reason}`,
+        }));
+
+      const reversalRecord: PaymentLedgerRecord = {
+        id: reversalId,
+        tenantId: input.tenantId,
+        partyType: original.partyType,
+        partyId: original.partyId,
+        partyName: original.partyName,
+        entryType:
+          original.entryType === "customer_receipt"
+            ? "customer_receipt_reversal"
+            : "supplier_payment_reversal",
+        amountPaise: original.amountPaise,
+        allocatedPaise: original.allocatedPaise,
+        advancePaise: original.advancePaise,
+        paymentMethod: original.paymentMethod,
+        referenceId: reversalRef,
+        referenceNumber: original.referenceNumber || original.id.slice(0, 8),
+        notes: `Reversal: ${reason}`,
+        transactionDate: input.transactionDate,
+        createdAt: now,
+        createdBy: access.userId,
+      };
+
+      await ledgerTable.add(reversalRecord);
+      await syncTable.add(
+        buildSyncOperation({
+          tenantId: input.tenantId,
+          entity: "paymentLedger",
+          recordId: reversalRecord.id,
+          operation: "create",
+          payload: reversalRecord,
+          actorId: access.userId,
+          createdAt: now,
+        }),
+      );
+
+      if (reversalAllocations.length > 0) {
+        await allocationsTable.bulkAdd(reversalAllocations);
+        for (const alloc of reversalAllocations) {
+          await syncTable.add(
+            buildSyncOperation({
+              tenantId: input.tenantId,
+              entity: "paymentAllocation",
+              recordId: alloc.id,
+              operation: "create",
+              payload: alloc,
+              operationId: alloc.operationId,
+              actorId: access.userId,
+              createdAt: now,
+            }),
+          );
+        }
+      }
+
+      const auditRecord = createAuditRecord(
+        input.tenantId,
+        reversalRecord.id,
+        "reversal",
+        `Reversed ${original.entryType} (${original.amountPaise} paise): ${reason}`,
+        access.userId,
+        now,
+        {
+          reversedLedgerEntryId: original.id,
+          partyType: original.partyType,
+          partyId: original.partyId,
+          amountPaise: original.amountPaise,
+          reversedAllocationCount: reversalAllocations.length,
+          reason,
+        },
+      );
+
+      await auditTable.add(auditRecord);
+      await syncTable.add(
+        buildSyncOperation({
+          tenantId: input.tenantId,
+          entity: "auditLog",
+          recordId: auditRecord.id,
+          operation: "create",
+          payload: auditRecord,
+          actorId: access.userId,
+          createdAt: now,
+        }),
+      );
+      await postPaymentLedgerJournalInTx({
+        entry: reversalRecord,
+        actorId: access.userId,
+        queueSync: true,
+      });
+
+      return reversalRecord;
     },
   );
 }

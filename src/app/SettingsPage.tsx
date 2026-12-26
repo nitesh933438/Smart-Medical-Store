@@ -18,6 +18,7 @@ import {
   saveStoreSettings,
   type StoreSettings,
 } from "../database/cloud/storeSettings";
+import { validateGstin } from "../utils/gst";
 import { auth } from "../database/cloud/firebase";
 
 import "./SettingsPage.css";
@@ -27,6 +28,7 @@ const DEFAULT_SETTINGS: StoreSettings = {
   ownerName: "",
   phone: "",
   email: "",
+  gstin: "",
   address: "",
   city: "",
   state: "",
@@ -140,6 +142,15 @@ export default function SettingsPage() {
       return;
     }
 
+    const trimmedGstin = (settings.gstin ?? "").trim().toUpperCase();
+    if (trimmedGstin) {
+      const gstinCheck = validateGstin(trimmedGstin);
+      if (!gstinCheck.valid) {
+        setError(gstinCheck.error || "Please enter a valid 15-character GSTIN.");
+        return;
+      }
+    }
+
     setSaving(true);
     setError("");
     setNotice("");
@@ -150,6 +161,7 @@ export default function SettingsPage() {
         ownerName: settings.ownerName.trim(),
         phone: settings.phone.trim(),
         email: settings.email.trim(),
+        gstin: trimmedGstin,
         address: settings.address.trim(),
         city: settings.city.trim(),
         state: settings.state.trim(),
@@ -290,6 +302,20 @@ export default function SettingsPage() {
                 }
                 placeholder="Enter email"
                 maxLength={254}
+                disabled={!canEdit || saving}
+              />
+            </label>
+
+            <label className="settings-field">
+              <span>GSTIN (Optional)</span>
+
+              <input
+                value={settings.gstin ?? ""}
+                onChange={(event) =>
+                  updateField("gstin", event.target.value.toUpperCase())
+                }
+                placeholder="e.g. 27ABCDE1234F1Z5"
+                maxLength={15}
                 disabled={!canEdit || saving}
               />
             </label>

@@ -82,7 +82,29 @@ describe("Local pharmacy service baseline tests", () => {
     expect(first.duePaise).toBe(10000);
 
     // Second purchase with same medicine + batchNumber (case-insensitive) + expiry
-    // merges into the existing batch via the v12 compound index.
+    // merges into the existing batch via the v12 compound index when valuation matches.
+    await expect(
+      createPurchase({
+        tenantId: TENANT_ID,
+        supplierId: supplier.id,
+        invoiceNumber: "PUR-CONFLICT",
+        purchaseDate: Date.now(),
+        items: [
+          {
+            medicineId: medicine.id,
+            batchNumber: "pcm-01",
+            expiryMonth: 12,
+            expiryYear: 2028,
+            quantity: 15,
+            purchasePricePaise: 1600,
+            mrpPaise: 2500,
+          },
+        ],
+        paidPaise: 24000,
+        createdBy: USER_ID,
+      }),
+    ).rejects.toThrow(/different purchase price or MRP/i);
+
     const second = await createPurchase({
       tenantId: TENANT_ID,
       supplierId: supplier.id,
@@ -95,15 +117,15 @@ describe("Local pharmacy service baseline tests", () => {
           expiryMonth: 12,
           expiryYear: 2028,
           quantity: 15,
-          purchasePricePaise: 1600,
+          purchasePricePaise: 1500,
           mrpPaise: 2500,
         },
       ],
-      paidPaise: 24000,
+      paidPaise: 22500,
       createdBy: USER_ID,
     });
 
-    expect(second.totalPaise).toBe(24000);
+    expect(second.totalPaise).toBe(22500);
 
     const batches = await localDb.batches
       .where("[tenantId+medicineId+expiryYear+expiryMonth]")
@@ -112,7 +134,7 @@ describe("Local pharmacy service baseline tests", () => {
 
     expect(batches).toHaveLength(1);
     expect(batches[0].quantity).toBe(25);
-    expect(batches[0].purchasePaise).toBe(1600);
+    expect(batches[0].purchasePaise).toBe(1500);
 
     const movements = await localDb.stockMovements
       .where("tenantId")

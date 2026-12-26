@@ -1,6 +1,9 @@
 import "./returnsDatabase";
 
 import { localDb } from "./db";
+import { derivePurchaseBalance } from "./accountingService";
+import { postPurchaseReturnJournalInTx } from "./accountingEngine";
+import { buildSyncOperation } from "./syncQueueService";
 import { assertTenantAccess } from "./serviceAccess";
 
 import type {
@@ -18,7 +21,10 @@ import type {
   PurchaseReturnRecord,
 } from "../../types/returnsTypes";
 
-import type { PaymentLedgerRecord } from "../../types/paymentLedgerTypes";
+import type {
+  PaymentAllocationRecord,
+  PaymentLedgerRecord,
+} from "../../types/paymentLedgerTypes";
 
 function createId(): string {
   return crypto.randomUUID();
@@ -58,18 +64,17 @@ function createSyncEntry(
   operation: "create" | "update",
   payload: unknown,
   now: number,
+  actorId?: string,
 ): SyncOperation {
-  return {
-    id: createId(),
+  return buildSyncOperation({
     tenantId,
     entity,
     recordId,
     operation,
     payload,
     createdAt: now,
-    attempts: 0,
-    status: "pending",
-  };
+    actorId,
+  });
 }
 
 export async function getPurchaseReturns(
@@ -145,6 +150,7 @@ export async function createPurchaseReturn(
   const movementsTable =
     localDb.table<StockMovementRecord>("stockMovements");
   const ledgerTable = localDb.table<PaymentLedgerRecord>("paymentLedger");
+  const allocationsTable = localDb.table<PaymentAllocationRecord>("paymentAllocations");
   const auditTable = localDb.table<AuditLogRecord>("auditLogs");
   const syncTable = localDb.table<SyncOperation>("syncQueue");
 
@@ -161,8 +167,11 @@ export async function createPurchaseReturn(
       returnItemsTable,
       movementsTable,
       ledgerTable,
+      allocationsTable,
       auditTable,
       syncTable,
+      localDb.accounts,
+      localDb.journalEntries,
     ],
     async () => {
       const purchase = await purchasesTable.get(input.purchaseId);
@@ -365,29 +374,31 @@ export async function createPurchaseReturn(
         });
       }
 
+      const existingAllocations = await allocationsTable
+        .where("[tenantId+targetType+targetId]")
+        .equals([input.tenantId, "purchase", purchase.id])
+        .toArray();
+
+      const currentBalance = derivePurchaseBalance(
+        purchase,
+        previousReturns,
+        existingAllocations,
+      );
+
       if (
         !Number.isSafeInteger(totalReturnPaise) ||
         totalReturnPaise <= 0 ||
-        totalReturnPaise > purchase.totalPaise
+        totalReturnPaise > currentBalance.netTotalPaise
       ) {
         throw new Error(
-          "The purchase return amount is invalid or exceeds the original purchase value.",
+          "The purchase return amount is invalid or exceeds the remaining purchase value.",
         );
       }
 
-      const newPurchaseTotal = purchase.totalPaise - totalReturnPaise;
-      const dueReduction = Math.min(purchase.duePaise, totalReturnPaise);
+      // Completed purchases are strictly immutable: derive due reduction and
+      // supplier credit without modifying the original purchase document.
+      const dueReduction = Math.min(currentBalance.duePaise, totalReturnPaise);
       const supplierCreditPaise = totalReturnPaise - dueReduction;
-      const newPurchaseDue = purchase.duePaise - dueReduction;
-      const newPurchasePaid = newPurchaseTotal - newPurchaseDue;
-
-      const updatedPurchase: PurchaseRecord = {
-        ...purchase,
-        totalPaise: newPurchaseTotal,
-        paidPaise: newPurchasePaid,
-        duePaise: newPurchaseDue,
-        updatedAt: now,
-      };
 
       const returnRecord: PurchaseReturnRecord = {
         id: returnId,
@@ -416,21 +427,10 @@ export async function createPurchaseReturn(
             "update",
             batch,
             now,
+            access.userId,
           ),
         );
       }
-
-      await purchasesTable.put(updatedPurchase);
-      await syncTable.add(
-        createSyncEntry(
-          input.tenantId,
-          "purchase",
-          updatedPurchase.id,
-          "update",
-          updatedPurchase,
-          now,
-        ),
-      );
 
       await returnsTable.add(returnRecord);
       await returnItemsTable.bulkAdd(newReturnItems);
@@ -445,6 +445,7 @@ export async function createPurchaseReturn(
             "create",
             movement,
             now,
+            access.userId,
           ),
         );
       }
@@ -480,6 +481,7 @@ export async function createPurchaseReturn(
           "create",
           ledgerEntry,
           now,
+          access.userId,
         ),
       );
 
@@ -512,6 +514,7 @@ export async function createPurchaseReturn(
           "create",
           auditRecord,
           now,
+          access.userId,
         ),
       );
 
@@ -523,6 +526,7 @@ export async function createPurchaseReturn(
           "create",
           returnRecord,
           now,
+          access.userId,
         ),
       );
 
@@ -535,9 +539,21 @@ export async function createPurchaseReturn(
             "create",
             item,
             now,
+            access.userId,
           ),
         );
       }
+
+      await postPurchaseReturnJournalInTx({
+        purchaseReturn: returnRecord,
+        purchase,
+        purchaseItems: purchase.items,
+        returnItems: newReturnItems,
+        dueReductionPaise: dueReduction,
+        supplierCreditPaise,
+        actorId: access.userId,
+        queueSync: true,
+      });
 
       return returnRecord;
     },

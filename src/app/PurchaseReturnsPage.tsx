@@ -32,7 +32,11 @@ function formatMoney(paise: number): string {
   }).format(paise / 100);
 }
 
-export default function PurchaseReturnsPage() {
+export default function PurchaseReturnsPage({
+  onIssueDebitNote,
+}: {
+  onIssueDebitNote?: (record: PurchaseReturnRecord) => void;
+} = {}) {
   const { access } = useStoreAccess();
   const tenantId = access?.tenantId;
   const canManage = canManagePage(access.role, "Purchase Returns");
@@ -372,6 +376,7 @@ export default function PurchaseReturnsPage() {
                     <th>Date</th>
                     <th>Credit amount</th>
                     <th>Status</th>
+                    {onIssueDebitNote && <th>GST Note</th>}
                   </tr>
                 </thead>
 
@@ -385,6 +390,19 @@ export default function PurchaseReturnsPage() {
                       <td>
                         <span className="rl-status">{record.status}</span>
                       </td>
+                      {onIssueDebitNote && (
+                        <td>
+                          {record.status === "completed" && (
+                            <button
+                              type="button"
+                              className="rl-secondary-btn"
+                              onClick={() => onIssueDebitNote(record)}
+                            >
+                              Issue Debit Note
+                            </button>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>

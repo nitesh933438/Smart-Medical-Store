@@ -1,7 +1,11 @@
 import "./returnsDatabase";
 
 import { localDb } from "./db";
+import { deriveSaleBalance } from "./accountingService";
+import { postSalesReturnJournalInTx } from "./accountingEngine";
+import { buildSyncOperation } from "./syncQueueService";
 import { assertTenantAccess } from "./serviceAccess";
+import { isBatchExpired, isBatchRecalled } from "./complianceService";
 
 import type {
   AuditLogRecord,
@@ -18,7 +22,10 @@ import type {
   SalesReturnRecord,
 } from "../../types/returnsTypes";
 
-import type { PaymentLedgerRecord } from "../../types/paymentLedgerTypes";
+import type {
+  PaymentAllocationRecord,
+  PaymentLedgerRecord,
+} from "../../types/paymentLedgerTypes";
 
 function createId(): string {
   return crypto.randomUUID();
@@ -58,18 +65,17 @@ function createSyncEntry(
   operation: "create" | "update",
   payload: unknown,
   now: number,
+  actorId?: string,
 ): SyncOperation {
-  return {
-    id: createId(),
+  return buildSyncOperation({
     tenantId,
     entity,
     recordId,
     operation,
     payload,
     createdAt: now,
-    attempts: 0,
-    status: "pending",
-  };
+    actorId,
+  });
 }
 
 export async function getSalesReturns(
@@ -143,6 +149,7 @@ export async function createSalesReturn(
   const movementsTable =
     localDb.table<StockMovementRecord>("stockMovements");
   const ledgerTable = localDb.table<PaymentLedgerRecord>("paymentLedger");
+  const allocationsTable = localDb.table<PaymentAllocationRecord>("paymentAllocations");
   const auditTable = localDb.table<AuditLogRecord>("auditLogs");
   const syncTable = localDb.table<SyncOperation>("syncQueue");
 
@@ -159,8 +166,11 @@ export async function createSalesReturn(
       returnItemsTable,
       movementsTable,
       ledgerTable,
+      allocationsTable,
       auditTable,
       syncTable,
+      localDb.accounts,
+      localDb.journalEntries,
     ],
     async () => {
       const sale = await salesTable.get(input.saleId);
@@ -173,6 +183,13 @@ export async function createSalesReturn(
         throw new Error("Only completed sales can be returned.");
       }
 
+      const roundedTotalPaise = sale.totalPaise + (sale.roundOffPaise ?? 0);
+      const validExact = sale.paidPaise + sale.duePaise === sale.totalPaise;
+      const validRoundedCash =
+        sale.roundOffPaise !== undefined &&
+        sale.roundOffPaise > 0 &&
+        sale.duePaise === 0 &&
+        sale.paidPaise === roundedTotalPaise;
       if (
         !Number.isSafeInteger(sale.totalPaise) ||
         !Number.isSafeInteger(sale.paidPaise) ||
@@ -180,7 +197,7 @@ export async function createSalesReturn(
         sale.totalPaise < 0 ||
         sale.paidPaise < 0 ||
         sale.duePaise < 0 ||
-        sale.paidPaise + sale.duePaise !== sale.totalPaise
+        (!validExact && !validRoundedCash)
       ) {
         throw new Error("The original sale has invalid accounting values.");
       }
@@ -335,6 +352,20 @@ export async function createSalesReturn(
             );
           }
 
+          if (isBatchRecalled(currentBatch)) {
+            throw new Error(
+              `Batch ${currentBatch.batchNumber} (${saleItem.medicineName}) is ${currentBatch.status} and cannot be restocked. Uncheck "Restockable" to record a non-restockable return.`,
+            );
+          }
+
+          const [ry, rm, rd] = input.returnDate.split("-").map(Number);
+          const returnDateMs = new Date(ry, rm - 1, rd).getTime();
+          if (isBatchExpired(currentBatch, returnDateMs)) {
+            throw new Error(
+              `Batch ${currentBatch.batchNumber} (${saleItem.medicineName}) is expired and cannot be restocked into sellable stock. Uncheck "Restockable" to record a non-restockable return.`,
+            );
+          }
+
           const newQuantity = currentBatch.quantity + requested.quantity;
 
           if (!Number.isSafeInteger(newQuantity) || newQuantity < 0) {
@@ -363,29 +394,31 @@ export async function createSalesReturn(
         }
       }
 
+      const existingAllocations = await allocationsTable
+        .where("[tenantId+targetType+targetId]")
+        .equals([input.tenantId, "sale", sale.id])
+        .toArray();
+
+      const currentBalance = deriveSaleBalance(
+        sale,
+        previousReturns,
+        existingAllocations,
+      );
+
       if (
         !Number.isSafeInteger(totalReturnPaise) ||
         totalReturnPaise <= 0 ||
-        totalReturnPaise > sale.totalPaise
+        totalReturnPaise > currentBalance.netTotalPaise
       ) {
         throw new Error(
-          "The return amount is invalid or exceeds the original sale value.",
+          "The return amount is invalid or exceeds the remaining sale value.",
         );
       }
 
-      const newSaleTotal = sale.totalPaise - totalReturnPaise;
-      const dueReduction = Math.min(sale.duePaise, totalReturnPaise);
+      // Completed sales are strictly immutable: derive due reduction and
+      // refund/credit without modifying the original sale document.
+      const dueReduction = Math.min(currentBalance.duePaise, totalReturnPaise);
       const refundOrCreditPaise = totalReturnPaise - dueReduction;
-      const newSaleDue = sale.duePaise - dueReduction;
-      const newSalePaid = newSaleTotal - newSaleDue;
-
-      const updatedSale: SaleRecord = {
-        ...sale,
-        totalPaise: newSaleTotal,
-        paidPaise: newSalePaid,
-        duePaise: newSaleDue,
-        updatedAt: now,
-      };
 
       const returnRecord: SalesReturnRecord = {
         id: returnId,
@@ -415,21 +448,10 @@ export async function createSalesReturn(
             "update",
             batch,
             now,
+            access.userId,
           ),
         );
       }
-
-      await salesTable.put(updatedSale);
-      await syncTable.add(
-        createSyncEntry(
-          input.tenantId,
-          "sale",
-          updatedSale.id,
-          "update",
-          updatedSale,
-          now,
-        ),
-      );
 
       await returnsTable.add(returnRecord);
       await returnItemsTable.bulkAdd(newReturnItems);
@@ -446,6 +468,7 @@ export async function createSalesReturn(
               "create",
               movement,
               now,
+              access.userId,
             ),
           );
         }
@@ -487,6 +510,7 @@ export async function createSalesReturn(
             "create",
             ledgerEntry,
             now,
+            access.userId,
           ),
         );
       }
@@ -520,6 +544,7 @@ export async function createSalesReturn(
           "create",
           auditRecord,
           now,
+          access.userId,
         ),
       );
 
@@ -531,6 +556,7 @@ export async function createSalesReturn(
           "create",
           returnRecord,
           now,
+          access.userId,
         ),
       );
 
@@ -543,9 +569,28 @@ export async function createSalesReturn(
             "create",
             item,
             now,
+            access.userId,
           ),
         );
       }
+
+      const batchesById = new Map<string, BatchRecord>(updatedBatches);
+      for (const item of newReturnItems) {
+        if (item.restockable && !batchesById.has(item.batchId)) {
+          const b = await batchesTable.get(item.batchId);
+          if (b) batchesById.set(b.id, b);
+        }
+      }
+      await postSalesReturnJournalInTx({
+        salesReturn: returnRecord,
+        returnItems: newReturnItems,
+        sale,
+        dueReductionPaise: dueReduction,
+        refundOrCreditPaise,
+        batchesById,
+        actorId: access.userId,
+        queueSync: true,
+      });
 
       return returnRecord;
     },

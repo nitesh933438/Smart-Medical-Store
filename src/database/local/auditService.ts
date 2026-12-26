@@ -2,12 +2,12 @@
 import { assertTenantAccess } from "./serviceAccess";
 
 import { localDb } from "./db";
+import { buildSyncOperation } from "./syncQueueService";
 
 import type {
   AuditAction,
   AuditEntity,
   AuditLogRecord,
-  SyncOperation,
 } from "../../types/domain";
 
 export interface CreateAuditLogInput {
@@ -77,17 +77,15 @@ export async function addAuditLog(
     metadata: input.metadata,
   };
 
-  const syncOperation: SyncOperation = {
-    id: createId(),
+  const syncOperation = buildSyncOperation({
     tenantId: input.tenantId,
     entity: "auditLog",
     recordId: record.id,
     operation: "create",
     payload: record,
+    actorId: access.userId,
     createdAt: now,
-    attempts: 0,
-    status: "pending",
-  };
+  });
 
   await localDb.transaction(
     "rw",

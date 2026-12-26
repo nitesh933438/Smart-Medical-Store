@@ -1,7 +1,15 @@
 
+import {
+  canReviewScheduleClassification,
+  isMandatoryPrescriptionSchedule,
+  isMedicinePrescriptionRequired,
+  requiresExplicitScheduleClassification,
+} from "../../app/permissions";
 import { assertTenantAccess } from "./serviceAccess";
 import { localDb } from "./db";
-import type { MedicineRecord, SyncOperation } from "../../types/domain";
+import { buildSyncOperation } from "./syncQueueService";
+import { validateHsnCode } from "../../utils/gst";
+import type { AuditLogRecord, MedicineRecord, SyncOperation } from "../../types/domain";
 
 export type CreateMedicineInput = Omit<
   MedicineRecord,
@@ -10,7 +18,27 @@ export type CreateMedicineInput = Omit<
 
 export type UpdateMedicineInput = Partial<
   Omit<MedicineRecord, "id" | "tenantId" | "createdAt" | "updatedAt">
->;
+> & {
+  scheduleChangeReason?: string;
+};
+
+export function getDrugScheduleRank(schedule?: string): number {
+  switch (schedule) {
+    case "X":
+      return 5;
+    case "H1":
+      return 4;
+    case "H":
+      return 3;
+    case "C":
+    case "C1":
+      return 2;
+    case "G":
+      return 1;
+    default:
+      return 0;
+  }
+}
 
 function createId(): string {
   return crypto.randomUUID();
@@ -32,17 +60,13 @@ function createSyncOperation(
   operation: SyncOperation["operation"],
   payload: unknown,
 ): SyncOperation {
-  return {
-    id: createId(),
+  return buildSyncOperation({
     tenantId,
-    entity: "medicines",
+    entity: "medicine",
     recordId,
     operation,
     payload,
-    createdAt: Date.now(),
-    attempts: 0,
-    status: "pending",
-  };
+  });
 }
 
 export async function getMedicines(
@@ -88,10 +112,68 @@ export async function searchMedicines(
 export async function addMedicine(
   input: CreateMedicineInput,
 ): Promise<MedicineRecord> {
-  assertTenantAccess(input.tenantId, "Medicines", "manage");
+  const access = assertTenantAccess(input.tenantId, "Medicines", "manage");
 
   const tenantId = validateText(input.tenantId, "Store");
   const name = validateText(input.name, "Medicine name");
+
+  if (input.hsnCode?.trim()) {
+    const hsnCheck = validateHsnCode(input.hsnCode);
+    if (!hsnCheck.valid) throw new Error(hsnCheck.error);
+  }
+  if (
+    input.gstRateBps !== undefined &&
+    (!Number.isSafeInteger(input.gstRateBps) ||
+      input.gstRateBps < 0 ||
+      input.gstRateBps > 5000)
+  ) {
+    throw new Error("GST rate must be an integer between 0 and 5000 bps (0%–50%).");
+  }
+
+  const now = Date.now();
+  const schedule = input.schedule;
+  const cleanDecisionReason = input.classificationDecisionReason?.trim() || undefined;
+  let rxRequired = false;
+  let reviewedBy = input.classificationReviewedBy?.trim() || undefined;
+  let reviewedAt = input.classificationReviewedAt;
+
+  if (isMandatoryPrescriptionSchedule(schedule)) {
+    if (input.prescriptionRequired === false) {
+      throw new Error(
+        `Schedule ${schedule} medicines cannot be marked non-prescription.`,
+      );
+    }
+    rxRequired = true;
+  } else if (requiresExplicitScheduleClassification(schedule)) {
+    if (typeof input.prescriptionRequired !== "boolean") {
+      throw new Error(
+        `Schedule ${schedule} medicines require an explicit prescription policy classification (prescriptionRequired: true, or owner/manager-approved false with documented reason).`,
+      );
+    }
+    if (input.prescriptionRequired === false) {
+      if (!canReviewScheduleClassification(access.role)) {
+        throw new Error(
+          `Only a store owner or manager may classify a Schedule ${schedule} medicine as non-prescription (OTC).`,
+        );
+      }
+      if (!cleanDecisionReason) {
+        throw new Error(
+          `Provide a documented classificationDecisionReason to approve Schedule ${schedule} as non-prescription.`,
+        );
+      }
+      rxRequired = false;
+      reviewedBy = access.userId;
+      reviewedAt = now;
+    } else {
+      rxRequired = true;
+      if (cleanDecisionReason) {
+        reviewedBy = access.userId;
+        reviewedAt = now;
+      }
+    }
+  } else {
+    rxRequired = Boolean(input.prescriptionRequired);
+  }
 
   const medicine: MedicineRecord = {
     ...input,
@@ -102,13 +184,19 @@ export async function addMedicine(
     manufacturer: input.manufacturer?.trim() || undefined,
     sku: input.sku?.trim() || undefined,
     barcode: input.barcode?.trim() || undefined,
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
+    hsnCode: input.hsnCode?.replace(/\s+/g, "").trim() || undefined,
+    prescriptionRequired: rxRequired,
+    classificationDecisionReason: cleanDecisionReason,
+    classificationReviewedBy: reviewedBy,
+    classificationReviewedAt: reviewedAt,
+    createdAt: now,
+    updatedAt: now,
   };
 
   await localDb.transaction(
     "rw",
     localDb.medicines,
+    localDb.auditLogs,
     localDb.syncQueue,
     async () => {
       const existing = await localDb.medicines
@@ -147,6 +235,42 @@ export async function addMedicine(
           medicine,
         ),
       );
+
+      if (
+        (schedule && schedule !== "OTC") ||
+        rxRequired ||
+        Boolean(cleanDecisionReason)
+      ) {
+        const audit: AuditLogRecord = {
+          id: createId(),
+          tenantId,
+          entity: "medicine",
+          entityId: medicine.id,
+          action: "create",
+          description: `Classified ${medicine.name} (Schedule: ${schedule ?? "OTC"}, Rx: ${rxRequired}).`,
+          performedBy: access.userId,
+          performedByName: access.role,
+          createdAt: now,
+          metadata: {
+            schedule: schedule ?? "OTC",
+            prescriptionRequired: rxRequired,
+            classificationDecisionReason: cleanDecisionReason,
+            classificationReviewedBy: reviewedBy,
+          },
+        };
+        await localDb.auditLogs.add(audit);
+        await localDb.syncQueue.add(
+          buildSyncOperation({
+            tenantId,
+            entity: "auditLog",
+            recordId: audit.id,
+            operation: "create",
+            payload: audit,
+            actorId: access.userId,
+            createdAt: now,
+          }),
+        );
+      }
     },
   );
 
@@ -158,7 +282,7 @@ export async function updateMedicine(
   medicineId: string,
   changes: UpdateMedicineInput,
 ): Promise<MedicineRecord> {
-  assertTenantAccess(tenantId, "Medicines", "manage");
+  const access = assertTenantAccess(tenantId, "Medicines", "manage");
 
   validateText(tenantId, "Store");
   validateText(medicineId, "Medicine ID");
@@ -168,6 +292,7 @@ export async function updateMedicine(
   await localDb.transaction(
     "rw",
     localDb.medicines,
+    localDb.auditLogs,
     localDb.syncQueue,
     async () => {
       const existing = await localDb.medicines.get(medicineId);
@@ -182,18 +307,128 @@ export async function updateMedicine(
         throw new Error("Medicine name is required.");
       }
 
+      if (changes.hsnCode !== undefined && changes.hsnCode.trim()) {
+        const hsnCheck = validateHsnCode(changes.hsnCode);
+        if (!hsnCheck.valid) throw new Error(hsnCheck.error);
+      }
+      if (
+        changes.gstRateBps !== undefined &&
+        (!Number.isSafeInteger(changes.gstRateBps) ||
+          changes.gstRateBps < 0 ||
+          changes.gstRateBps > 5000)
+      ) {
+        throw new Error("GST rate must be an integer between 0 and 5000 bps (0%–50%).");
+      }
+
+      const nextSchedule =
+        changes.schedule !== undefined ? changes.schedule : existing.schedule;
+      const prevRank = getDrugScheduleRank(existing.schedule);
+      const nextRank = getDrugScheduleRank(nextSchedule);
+      const existingRx = isMedicinePrescriptionRequired(existing);
+      const isScheduleDowngrade = nextRank < prevRank;
+      const reasonInput =
+        changes.classificationDecisionReason?.trim() ||
+        changes.scheduleChangeReason?.trim() ||
+        undefined;
+
+      if (
+        isMandatoryPrescriptionSchedule(nextSchedule) &&
+        changes.prescriptionRequired === false
+      ) {
+        throw new Error(
+          `Schedule ${nextSchedule} medicines must remain marked as prescription-required.`,
+        );
+      }
+
+      if (
+        requiresExplicitScheduleClassification(nextSchedule) &&
+        changes.schedule !== undefined &&
+        changes.schedule !== existing.schedule &&
+        typeof changes.prescriptionRequired !== "boolean"
+      ) {
+        throw new Error(
+          `Changing a medicine to Schedule ${nextSchedule} requires an explicit prescriptionRequired classification.`,
+        );
+      }
+
+      const resolvedRxRequired = isMandatoryPrescriptionSchedule(nextSchedule)
+        ? true
+        : requiresExplicitScheduleClassification(nextSchedule)
+          ? typeof changes.prescriptionRequired === "boolean"
+            ? changes.prescriptionRequired
+            : existingRx
+          : typeof changes.prescriptionRequired === "boolean"
+            ? changes.prescriptionRequired
+            : existingRx;
+
+      const isRxDowngrade = existingRx && !resolvedRxRequired;
+      const isNewScheduleNonRxApproval =
+        requiresExplicitScheduleClassification(nextSchedule) &&
+        resolvedRxRequired === false &&
+        (existing.schedule !== nextSchedule ||
+          existing.prescriptionRequired !== false ||
+          changes.classificationDecisionReason !== undefined);
+
+      if (isScheduleDowngrade || isRxDowngrade || isNewScheduleNonRxApproval) {
+        if (!canReviewScheduleClassification(access.role)) {
+          throw new Error(
+            "Only a store owner or manager may downgrade a medicine's legal schedule or approve a Schedule G/C/C1 non-prescription exemption.",
+          );
+        }
+        if (!reasonInput) {
+          throw new Error(
+            "Provide a documented reason (classificationDecisionReason / scheduleChangeReason) to downgrade a legal schedule or exempt prescription requirement.",
+          );
+        }
+      }
+
+      const now = Date.now();
+      const { scheduleChangeReason, ...persistedChanges } = changes;
+      const cleanReviewUpdate =
+        isScheduleDowngrade ||
+        isRxDowngrade ||
+        isNewScheduleNonRxApproval ||
+        Boolean(reasonInput);
+
       const updated: MedicineRecord = {
         ...existing,
-        ...changes,
+        ...persistedChanges,
         id: existing.id,
         tenantId: existing.tenantId,
         createdAt: existing.createdAt,
         name: name ?? existing.name,
-        genericName: changes.genericName?.trim() || existing.genericName,
-        manufacturer: changes.manufacturer?.trim() || existing.manufacturer,
-        sku: changes.sku?.trim() || existing.sku,
-        barcode: changes.barcode?.trim() || existing.barcode,
-        updatedAt: Date.now(),
+        genericName:
+          changes.genericName !== undefined
+            ? changes.genericName.trim() || undefined
+            : existing.genericName,
+        manufacturer:
+          changes.manufacturer !== undefined
+            ? changes.manufacturer.trim() || undefined
+            : existing.manufacturer,
+        sku:
+          changes.sku !== undefined
+            ? changes.sku.trim() || undefined
+            : existing.sku,
+        barcode:
+          changes.barcode !== undefined
+            ? changes.barcode.trim() || undefined
+            : existing.barcode,
+        hsnCode:
+          changes.hsnCode !== undefined
+            ? changes.hsnCode.replace(/\s+/g, "").trim() || undefined
+            : existing.hsnCode,
+        schedule: nextSchedule,
+        prescriptionRequired: resolvedRxRequired,
+        classificationDecisionReason: cleanReviewUpdate
+          ? reasonInput ?? existing.classificationDecisionReason
+          : existing.classificationDecisionReason,
+        classificationReviewedBy: cleanReviewUpdate
+          ? access.userId
+          : existing.classificationReviewedBy,
+        classificationReviewedAt: cleanReviewUpdate
+          ? now
+          : existing.classificationReviewedAt,
+        updatedAt: now,
       };
 
       const allMedicines = await localDb.medicines
@@ -225,6 +460,53 @@ export async function updateMedicine(
       }
 
       await localDb.medicines.put(updated);
+
+      const complianceChanged =
+        updated.schedule !== existing.schedule ||
+        updated.prescriptionRequired !== existing.prescriptionRequired ||
+        updated.classificationDecisionReason !== existing.classificationDecisionReason ||
+        updated.gstRateBps !== existing.gstRateBps ||
+        updated.gstInclusive !== existing.gstInclusive ||
+        updated.hsnCode !== existing.hsnCode;
+
+      if (complianceChanged) {
+        const audit: AuditLogRecord = {
+          id: createId(),
+          tenantId,
+          entity: "medicine",
+          entityId: medicineId,
+          action: "update",
+          description: `Updated compliance classification for ${updated.name} (Schedule: ${existing.schedule ?? "none"} -> ${updated.schedule ?? "none"}, Rx: ${existing.prescriptionRequired} -> ${updated.prescriptionRequired}, GST: ${existing.gstRateBps ?? "none"} -> ${updated.gstRateBps ?? "none"} bps).`,
+          performedBy: access.userId,
+          performedByName: access.role,
+          createdAt: now,
+          metadata: {
+            previousSchedule: existing.schedule,
+            newSchedule: updated.schedule,
+            previousPrescriptionRequired: existing.prescriptionRequired,
+            newPrescriptionRequired: updated.prescriptionRequired,
+            previousHsnCode: existing.hsnCode,
+            newHsnCode: updated.hsnCode,
+            previousGstRateBps: existing.gstRateBps,
+            newGstRateBps: updated.gstRateBps,
+            scheduleDowngrade: isScheduleDowngrade,
+            reason:
+              reasonInput || scheduleChangeReason?.trim() || undefined,
+          },
+        };
+        await localDb.auditLogs.add(audit);
+        await localDb.syncQueue.add(
+          buildSyncOperation({
+            tenantId,
+            entity: "auditLog",
+            recordId: audit.id,
+            operation: "create",
+            payload: audit,
+            actorId: access.userId,
+            createdAt: now,
+          }),
+        );
+      }
 
       await localDb.syncQueue.add(
         createSyncOperation(

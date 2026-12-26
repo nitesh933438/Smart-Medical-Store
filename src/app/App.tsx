@@ -4,6 +4,7 @@ import {
   Building2,
   ChartNoAxesCombined,
   DatabaseBackup,
+  FileCheck2,
   ChevronDown,
   CircleHelp,
   History,
@@ -22,9 +23,12 @@ import {
   WifiOff,
   RotateCcw,
   BookOpen,
+  AlertTriangle,
+  Calculator,
+  Landmark,
 } from "lucide-react";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import AuthGate from "./AuthGate";
 import { useStoreAccess } from "./AccessGate";
@@ -32,6 +36,21 @@ import SuperAdminDashboard from "./SuperAdminDashboard";
 
 import { firebaseConfigured } from "../database/cloud/firebase";
 import { getStoreSettings } from "../database/cloud/storeSettings";
+import {
+  startTenantSyncScheduler,
+  stopTenantSyncScheduler,
+} from "../database/cloud/syncScheduler";
+import { SyncHealthRows, SyncStatusButton } from "./SyncStatusPanel";
+import {
+  getPendingRecoveryTerminalState,
+  RESTRICTED_RECOVERY_EVENT,
+  type PendingRestrictedRecoveryRecord,
+  type RestrictedRecoveryLockSummary,
+  type VolatileRestrictedRecoveryRecord,
+} from "../database/local/restrictedRecoveryStore";
+import {
+  reconcileCommittedRestrictedSaleBundle,
+} from "../database/local/salesService";
 
 import MedicinesPage from "./MedicinesPage";
 import InventoryPage from "./InventoryPage";
@@ -50,6 +69,9 @@ import DashboardOverview from "./DashboardOverview";
 import SalesReturnsPage from "./SalesReturnsPage";
 import PurchaseReturnsPage from "./PurchaseReturnsPage";
 import PaymentLedgerPage from "./PaymentLedgerPage";
+import CompliancePage, { type ComplianceGstNoteSeed } from "./CompliancePage";
+import AccountingPage from "./AccountingPage";
+import ReconciliationPage from "./ReconciliationPage";
 
 import "./ExpensesPage.css";
 import "./AuditLogsPage.css";
@@ -57,6 +79,8 @@ import "./StaffPage.css";
 import "./SettingsPage.css";
 import "./BackupRestorePage.css";
 import "./ReturnsLedgerPage.css";
+import "./AccountingPage.css";
+import "./ReconciliationPage.css";
 
 import {
   canAccessPage,
@@ -82,9 +106,12 @@ const nav: {
   { label: "Customers", icon: Users },
   { label: "Suppliers", icon: Building2 },
   { label: "Reports", icon: ChartNoAxesCombined },
+  { label: "Accounting", icon: Calculator },
+  { label: "Bank Reconciliation", icon: Landmark },
   { label: "Staff & Permissions", icon: ShieldCheck },
   { label: "Audit Logs", icon: History },
   { label: "Backup & Restore", icon: DatabaseBackup },
+  { label: "Compliance", icon: FileCheck2 },
   { label: "Settings", icon: Settings },
 ];
 
@@ -140,6 +167,18 @@ function Dashboard() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [activePage, setActivePage] =
     useState<StorePage>("Overview");
+  const [pendingGstNoteSeed, setPendingGstNoteSeed] =
+    useState<ComplianceGstNoteSeed | null>(null);
+  const [pendingRecoveries, setPendingRecoveries] = useState<
+    Array<PendingRestrictedRecoveryRecord | VolatileRestrictedRecoveryRecord>
+  >([]);
+  const [otherUserLocks, setOtherUserLocks] = useState<
+    RestrictedRecoveryLockSummary[]
+  >([]);
+  const [recoveryDbError, setRecoveryDbError] = useState("");
+  const [recoveringSaleId, setRecoveringSaleId] = useState<string | null>(null);
+  const [recoveryError, setRecoveryError] = useState("");
+  const [recoveryNotice, setRecoveryNotice] = useState("");
 
   const [online, setOnline] = useState(
     typeof navigator !== "undefined"
@@ -170,6 +209,99 @@ function Dashboard() {
       window.removeEventListener("offline", off);
     };
   }, []);
+
+  // Background offline-to-cloud sync scheduler bound to verified store session
+  useEffect(() => {
+    const tenantId = access.tenantId;
+    const userId = access.userId;
+
+    if (
+      !tenantId ||
+      !userId ||
+      access.isSuperAdmin ||
+      access.role === "super_admin"
+    ) {
+      stopTenantSyncScheduler();
+      return;
+    }
+
+    const controller = startTenantSyncScheduler(tenantId, userId);
+    return () => {
+      stopTenantSyncScheduler(controller);
+    };
+  }, [access.tenantId, access.userId, access.isSuperAdmin, access.role]);
+
+  const loadPendingRecoveries = useCallback(async () => {
+    if (
+      !access.tenantId ||
+      !access.userId ||
+      access.isSuperAdmin ||
+      access.role === "super_admin"
+    ) {
+      setPendingRecoveries([]);
+      setOtherUserLocks([]);
+      setRecoveryDbError("");
+      return;
+    }
+
+    try {
+      const state = await getPendingRecoveryTerminalState(
+        access.tenantId,
+        access.userId,
+        access.role
+      );
+      const recoverable = canManagePage(access.role, "New Sale")
+        ? [...state.recoverableVolatile, ...state.recoverableDurable]
+        : [];
+      setPendingRecoveries(recoverable);
+      setOtherUserLocks(
+        state.summaries.filter((s) => !s.canCurrentUserRecover)
+      );
+      setRecoveryDbError(state.recoveryDbError ?? "");
+      if (recoverable.length === 0 && !state.recoveryDbError) {
+        setRecoveryError("");
+      }
+    } catch (err) {
+      setRecoveryDbError(
+        err instanceof Error
+          ? err.message
+          : "Unable to read local recovery store."
+      );
+    }
+  }, [access.tenantId, access.userId, access.isSuperAdmin, access.role]);
+
+  useEffect(() => {
+    void loadPendingRecoveries();
+  }, [loadPendingRecoveries]);
+
+  useEffect(() => {
+    const handleRecoveryChanged = () => {
+      void loadPendingRecoveries();
+    };
+    window.addEventListener(RESTRICTED_RECOVERY_EVENT, handleRecoveryChanged);
+    return () => {
+      window.removeEventListener(
+        RESTRICTED_RECOVERY_EVENT,
+        handleRecoveryChanged
+      );
+    };
+  }, [loadPendingRecoveries]);
+
+  const hasVolatileRecovery =
+    pendingRecoveries.some((r) => "recoveryError" in r) ||
+    otherUserLocks.some((s) => s.source === "volatile");
+
+  useEffect(() => {
+    if (pendingRecoveries.length === 0 && !hasVolatileRecovery) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [pendingRecoveries.length, hasVolatileRecovery]);
 
   // Operating system theme changes
   useEffect(() => {
@@ -306,8 +438,61 @@ function Dashboard() {
       return;
     }
 
+    if (
+      page !== activePage &&
+      pendingRecoveries.some((r) => "recoveryError" in r)
+    ) {
+      setRecoveryError(
+        `CLOUD COMMITTED — LOCAL RECOVERY REQUIRED for invoice ${pendingRecoveries[0].invoiceNumber}. Complete local recovery before switching pages.`
+      );
+      setMenuOpen(false);
+      return;
+    }
+
+    if (
+      activePage === "New Sale" &&
+      page !== "New Sale" &&
+      pendingRecoveries.length > 0
+    ) {
+      setRecoveryError(
+        `Complete local save recovery for cloud-committed invoice ${pendingRecoveries[0].invoiceNumber} before navigating away from New Sale.`
+      );
+      setMenuOpen(false);
+      return;
+    }
+
     setActivePage(page);
     setMenuOpen(false);
+  }
+
+  async function handleDashboardRecovery(
+    recovery: PendingRestrictedRecoveryRecord | VolatileRestrictedRecoveryRecord
+  ) {
+    if (!access.tenantId || !access.userId) return;
+    try {
+      setRecoveringSaleId(recovery.id);
+      setRecoveryError("");
+      setRecoveryNotice("");
+      const result = await reconcileCommittedRestrictedSaleBundle(
+        access.tenantId,
+        recovery.bundle
+      );
+      await loadPendingRecoveries();
+      setRecoveryNotice(
+        result.alreadySavedLocally
+          ? `Cloud-committed invoice ${result.sale.invoiceNumber} was already saved and verified locally.`
+          : `Cloud-committed invoice ${result.sale.invoiceNumber} saved and verified locally.`
+      );
+    } catch (err) {
+      await loadPendingRecoveries();
+      setRecoveryError(
+        err instanceof Error
+          ? `CLOUD COMMITTED — LOCAL RECOVERY REQUIRED (${recovery.invoiceNumber}): ${err.message}`
+          : `Local recovery failed for ${recovery.invoiceNumber}. Do not create a duplicate sale.`
+      );
+    } finally {
+      setRecoveringSaleId(null);
+    }
   }
 
   function toggleTheme() {
@@ -468,6 +653,8 @@ function Dashboard() {
                   <b className="good">Verified</b>
                 </div>
 
+                <SyncHealthRows />
+
                 <div className="health-foot">
                   <ShieldCheck size={17} />
                   Store access is verified through the
@@ -491,10 +678,34 @@ function Dashboard() {
         return <PurchasesPage />;
 
       case "Sales Returns":
-        return <SalesReturnsPage />;
+        return (
+          <SalesReturnsPage
+            onIssueCreditNote={(ret) => {
+              setPendingGstNoteSeed({
+                noteType: "credit_note",
+                referenceId: ret.saleId,
+                returnId: ret.id,
+                reason: ret.reason || `Sales return for ${ret.invoiceNumber}`,
+              });
+              setActivePage("Compliance");
+            }}
+          />
+        );
 
       case "Purchase Returns":
-        return <PurchaseReturnsPage />;
+        return (
+          <PurchaseReturnsPage
+            onIssueDebitNote={(ret) => {
+              setPendingGstNoteSeed({
+                noteType: "debit_note",
+                referenceId: ret.purchaseId,
+                returnId: ret.id,
+                reason: ret.reason || `Purchase return for ${ret.invoiceNumber}`,
+              });
+              setActivePage("Compliance");
+            }}
+          />
+        );
 
       case "Payment Ledger":
         return <PaymentLedgerPage />;
@@ -511,6 +722,12 @@ function Dashboard() {
       case "Reports":
         return <ReportsPage />;
 
+      case "Accounting":
+        return <AccountingPage />;
+
+      case "Bank Reconciliation":
+        return <ReconciliationPage />;
+
       case "Staff & Permissions":
         return <StaffPage />;
 
@@ -519,6 +736,14 @@ function Dashboard() {
 
       case "Backup & Restore":
         return <BackupRestorePage />;
+
+      case "Compliance":
+        return (
+          <CompliancePage
+            initialGstNoteSeed={pendingGstNoteSeed}
+            onClearGstNoteSeed={() => setPendingGstNoteSeed(null)}
+          />
+        );
 
       case "Settings":
         return <SettingsPage />;
@@ -670,6 +895,8 @@ function Dashboard() {
               </span>
             </div>
 
+            <SyncStatusButton />
+
             <button
               type="button"
               className="icon-btn"
@@ -691,6 +918,101 @@ function Dashboard() {
         </header>
 
         <div className="content">
+          {recoveryDbError && (
+            <div className="purchase-error" role="alert" style={{ marginBottom: 16 }}>
+              <AlertTriangle size={16} style={{ marginRight: 8, verticalAlign: "text-bottom" }} />
+              Recovery store warning: {recoveryDbError}
+            </div>
+          )}
+
+          {pendingRecoveries.length > 0 && (
+            <div
+              className="purchase-error"
+              role="alert"
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: 12,
+                alignItems: "center",
+                justifyContent: "space-between",
+                marginBottom: 16,
+              }}
+            >
+              <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+                <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+                <div>
+                  <strong>
+                    {"recoveryError" in pendingRecoveries[0]
+                      ? `CLOUD COMMITTED — LOCAL RECOVERY REQUIRED (${pendingRecoveries.length})`
+                      : `Pending Cloud-Committed Sale Recovery (${pendingRecoveries.length})`}
+                  </strong>
+                  <p style={{ margin: "4px 0 0" }}>
+                    Invoice <strong>{pendingRecoveries[0].invoiceNumber}</strong> was committed in Firestore but still needs verified local persistence.
+                    {pendingRecoveries[0].userId !== access.userId
+                      ? " Supervisor recovery preserves original dispenser attribution."
+                      : ""}
+                    {" "}Do not re-bill.
+                    {recoveryError ? ` ${recoveryError}` : ""}
+                  </p>
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {activePage !== "New Sale" && canAccessPage(access.role, "New Sale") && (
+                  <button
+                    type="button"
+                    className="purchase-secondary-btn"
+                    onClick={() => openPage("New Sale")}
+                  >
+                    Open Sales Page
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="purchase-primary-btn"
+                  disabled={recoveringSaleId !== null}
+                  onClick={() => void handleDashboardRecovery(pendingRecoveries[0])}
+                >
+                  {recoveringSaleId === pendingRecoveries[0].id
+                    ? "Recovering..."
+                    : "Retry Local Save Now"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {otherUserLocks.length > 0 && (
+            <div className="purchase-error" role="alert" style={{ marginBottom: 16 }}>
+              <AlertTriangle size={16} style={{ marginRight: 8, verticalAlign: "text-bottom" }} />
+              <strong>
+                Terminal Local Recovery Lock ({otherUserLocks.length}):
+              </strong>{" "}
+              Invoice <strong>{otherUserLocks.map((s) => s.invoiceNumber).join(", ")}</strong> was committed in Firestore by another user and still awaits local save.
+              Have the original pharmacist or a store owner/manager sign in to recover it (patient/Rx details hidden).
+            </div>
+          )}
+
+          {recoveryNotice && (
+            <div
+              className="purchase-notice"
+              role="status"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                marginBottom: 16,
+              }}
+            >
+              <span>{recoveryNotice}</span>
+              <button
+                type="button"
+                className="purchase-secondary-btn"
+                onClick={() => setRecoveryNotice("")}
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {!canAccessPage(access.role, activePage) ? (
             <section className="panel">
               <div className="panel-heading">

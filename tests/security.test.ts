@@ -9,11 +9,16 @@ import {
 import {
   canAccessPage,
   canDeleteStoreRecord,
+  canDispenseMedicine,
+  canDispensePrescriptionRequired,
+  canDispenseSchedule,
   canManagePage,
   canRecordCustomerPayment,
   canRecordStockMovementType,
   canRecordSupplierPayment,
+  canReviewScheduleClassification,
   canViewSupplierLedger,
+  isMedicinePrescriptionRequired,
   type StorePage,
 } from "../src/app/permissions";
 import {
@@ -147,11 +152,13 @@ describe("Unified RBAC matrix (permissions.ts)", () => {
   });
 
   it("restricts pharmacist, cashier, accountant, and staff appropriately", () => {
-    // Pharmacist
+    // Pharmacist (can dispense sales/returns for Schedule H1/X; no expenses/delete)
     expect(canManagePage("pharmacist", "Medicines")).toBe(true);
     expect(canManagePage("pharmacist", "Inventory & Batches")).toBe(true);
     expect(canManagePage("pharmacist", "Purchases")).toBe(true);
-    expect(canManagePage("pharmacist", "New Sale")).toBe(false);
+    expect(canManagePage("pharmacist", "New Sale")).toBe(true);
+    expect(canManagePage("pharmacist", "Sales Returns")).toBe(true);
+    expect(canManagePage("pharmacist", "Compliance")).toBe(true);
     expect(canAccessPage("pharmacist", "New Sale")).toBe(true);
     expect(canAccessPage("pharmacist", "Expenses")).toBe(false);
     expect(canDeleteStoreRecord("pharmacist")).toBe(false);
@@ -189,6 +196,63 @@ describe("Unified RBAC matrix (permissions.ts)", () => {
     expect(canAccessPage("staff", "New Sale")).toBe(false);
     expect(canAccessPage("staff", "Customers")).toBe(false);
     expect(canAccessPage("staff", "Payment Ledger")).toBe(false);
+
+    // Schedule dispensing parity with firestore.rules (H, H1, X => owner/manager/pharmacist only)
+    for (const restricted of ["H", "H1", "X"] as const) {
+      expect(canDispenseSchedule("owner", restricted)).toBe(true);
+      expect(canDispenseSchedule("manager", restricted)).toBe(true);
+      expect(canDispenseSchedule("pharmacist", restricted)).toBe(true);
+      expect(canDispenseSchedule("cashier", restricted)).toBe(false);
+      expect(canDispenseSchedule("accountant", restricted)).toBe(false);
+      expect(canDispenseSchedule("staff", restricted)).toBe(false);
+      expect(canDispenseSchedule(null, restricted)).toBe(false);
+    }
+    for (const nonRestricted of ["OTC", "G", "C", "C1"] as const) {
+      expect(canDispenseSchedule("cashier", nonRestricted)).toBe(true);
+      expect(canDispenseSchedule("pharmacist", nonRestricted)).toBe(true);
+      expect(canDispenseSchedule("owner", nonRestricted)).toBe(true);
+      expect(canDispenseSchedule("manager", nonRestricted)).toBe(true);
+      expect(canDispenseSchedule("accountant", nonRestricted)).toBe(false);
+      expect(canDispenseSchedule("staff", nonRestricted)).toBe(false);
+      expect(canDispenseSchedule(null, nonRestricted)).toBe(false);
+    }
+
+    // Rule 65(2) pilot policy: cashiers are blocked from ALL prescriptionRequired medicines
+    expect(canDispensePrescriptionRequired("owner")).toBe(true);
+    expect(canDispensePrescriptionRequired("manager")).toBe(true);
+    expect(canDispensePrescriptionRequired("pharmacist")).toBe(true);
+    expect(canDispensePrescriptionRequired("cashier")).toBe(false);
+    expect(canDispensePrescriptionRequired("accountant")).toBe(false);
+    expect(canDispensePrescriptionRequired("staff")).toBe(false);
+    expect(canDispensePrescriptionRequired(null)).toBe(false);
+
+    for (const sched of ["OTC", "G", "C", "C1", "H", "H1", "X"] as const) {
+      expect(canDispenseMedicine("owner", { schedule: sched, prescriptionRequired: true })).toBe(true);
+      expect(canDispenseMedicine("manager", { schedule: sched, prescriptionRequired: true })).toBe(true);
+      expect(canDispenseMedicine("pharmacist", { schedule: sched, prescriptionRequired: true })).toBe(true);
+      expect(canDispenseMedicine("cashier", { schedule: sched, prescriptionRequired: true })).toBe(false);
+      expect(canDispenseMedicine("accountant", { schedule: sched, prescriptionRequired: true })).toBe(false);
+      expect(canDispenseMedicine("staff", { schedule: sched, prescriptionRequired: true })).toBe(false);
+    }
+    for (const otcOrNonRx of ["OTC", "G", "C", "C1"] as const) {
+      expect(canDispenseMedicine("cashier", { schedule: otcOrNonRx, prescriptionRequired: false })).toBe(true);
+    }
+
+    // Fail-closed Schedule G/C/C1 default when prescriptionRequired is omitted
+    for (const explicitSched of ["G", "C", "C1"] as const) {
+      expect(isMedicinePrescriptionRequired({ schedule: explicitSched })).toBe(true);
+      expect(isMedicinePrescriptionRequired({ schedule: explicitSched, prescriptionRequired: false })).toBe(false);
+      expect(canDispenseMedicine("cashier", { schedule: explicitSched })).toBe(false);
+      expect(canDispenseMedicine("pharmacist", { schedule: explicitSched })).toBe(true);
+    }
+    expect(isMedicinePrescriptionRequired({ schedule: "OTC" })).toBe(false);
+    expect(canDispenseMedicine("cashier", { schedule: "OTC" })).toBe(true);
+
+    expect(canReviewScheduleClassification("owner")).toBe(true);
+    expect(canReviewScheduleClassification("manager")).toBe(true);
+    expect(canReviewScheduleClassification("pharmacist")).toBe(false);
+    expect(canReviewScheduleClassification("cashier")).toBe(false);
+    expect(canReviewScheduleClassification(null)).toBe(false);
   });
 });
 

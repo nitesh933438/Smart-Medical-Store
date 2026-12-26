@@ -3,19 +3,36 @@ import { assertTenantAccess } from "./serviceAccess";
 import Dexie from "dexie";
 
 import { localDb } from "./db";
+import {
+  getDerivedPurchaseById,
+  getDerivedPurchasesForTenant,
+} from "./accountingService";
+import { postPurchaseJournalInTx } from "./accountingEngine";
+import { buildSyncOperation } from "./syncQueueService";
+import {
+  calculateLineGst,
+  calculateSection170RoundOff,
+  getIndianFinancialYear,
+  validateGstin,
+  validateSupplierInvoiceNumber,
+} from "../../utils/gst";
+import { isBatchExpired, isBatchRecalled } from "./complianceService";
 import { formatLocalDateKey } from "../../utils/format";
 import type {
   BatchRecord,
+  PaymentMethod,
   PurchaseItemRecord,
   PurchaseRecord,
   StockMovementRecord,
   SupplierRecord,
   SyncOperation,
 } from "../../types/domain";
+import type { GstSupplyType } from "../../types/complianceTypes";
 
 export interface CreatePurchaseItemInput {
   medicineId: string;
   batchNumber: string;
+  batchBarcode?: string;
   expiryMonth: number;
   expiryYear: number;
   quantity: number;
@@ -23,6 +40,10 @@ export interface CreatePurchaseItemInput {
   mrpPaise: number;
   discountPaise?: number;
   taxPaise?: number;
+  manualTaxOverride?: boolean;
+  gstRateBps?: number;
+  gstInclusive?: boolean;
+  hsnCode?: string;
 }
 
 export interface CreatePurchaseInput {
@@ -30,8 +51,11 @@ export interface CreatePurchaseInput {
   supplierId: string;
   invoiceNumber: string;
   purchaseDate: number;
+  supplyType?: GstSupplyType;
+  placeOfSupplyState?: string;
   items: CreatePurchaseItemInput[];
   paidPaise?: number;
+  paymentMethod?: PaymentMethod;
   notes?: string;
   createdBy: string;
 }
@@ -50,6 +74,10 @@ function validatePurchase(input: CreatePurchaseInput): void {
   validateText(input.tenantId, "Tenant");
   validateText(input.supplierId, "Supplier");
   validateText(input.invoiceNumber, "Invoice number");
+  const supplierInvCheck = validateSupplierInvoiceNumber(input.invoiceNumber);
+  if (!supplierInvCheck.valid) {
+    throw new Error(supplierInvCheck.error || "Invalid supplier invoice number.");
+  }
   validateText(input.createdBy, "User");
 
   if (!Number.isFinite(input.purchaseDate) || input.purchaseDate <= 0) {
@@ -87,6 +115,12 @@ function validatePurchase(input: CreatePurchaseInput): void {
       throw new Error("Invalid purchase price or MRP.");
     }
 
+    if (item.purchasePricePaise > item.mrpPaise) {
+      throw new Error(
+        `Purchase price cannot exceed MRP for batch ${item.batchNumber.trim()}.`,
+      );
+    }
+
     const discount = item.discountPaise ?? 0;
     const tax = item.taxPaise ?? 0;
 
@@ -109,6 +143,15 @@ function validatePurchase(input: CreatePurchaseInput): void {
   if (!Number.isSafeInteger(paid) || paid < 0) {
     throw new Error("Invalid paid amount.");
   }
+
+  if (
+    input.paymentMethod !== undefined &&
+    !["cash", "upi", "card", "bank_transfer", "credit", "other"].includes(
+      input.paymentMethod,
+    )
+  ) {
+    throw new Error("Invalid purchase payment method.");
+  }
 }
 
 function createSyncOperation(
@@ -116,18 +159,18 @@ function createSyncOperation(
   entity: string,
   recordId: string,
   payload: unknown,
+  actorId?: string,
+  operationId?: string,
 ): SyncOperation {
-  return {
-    id: createId(),
+  return buildSyncOperation({
     tenantId,
     entity,
     recordId,
     operation: "create",
     payload,
-    createdAt: Date.now(),
-    attempts: 0,
-    status: "pending",
-  };
+    actorId,
+    operationId,
+  });
 }
 
 export async function getPurchases(
@@ -137,11 +180,7 @@ export async function getPurchases(
 
   if (!tenantId) return [];
 
-  return localDb.purchases
-    .where("tenantId")
-    .equals(tenantId)
-    .reverse()
-    .sortBy("purchaseDate");
+  return getDerivedPurchasesForTenant(tenantId);
 }
 
 export async function getPurchase(
@@ -152,13 +191,8 @@ export async function getPurchase(
 
   if (!tenantId || !purchaseId) return undefined;
 
-  const purchase = await localDb.purchases.get(purchaseId);
-
-  if (!purchase || purchase.tenantId !== tenantId) {
-    return undefined;
-  }
-
-  return purchase;
+  const purchase = await getDerivedPurchaseById(tenantId, purchaseId);
+  return purchase ?? undefined;
 }
 
 export async function createPurchase(
@@ -185,6 +219,8 @@ export async function createPurchase(
         localDb.stockMovements,
         localDb.syncQueue,
         localDb.suppliers,
+        localDb.accounts,
+        localDb.journalEntries,
       ],
       async () => {
         const supplier: SupplierRecord | undefined =
@@ -201,6 +237,15 @@ export async function createPurchase(
           throw new Error("This supplier is inactive. Select an active supplier.");
         }
 
+        if (supplier.gstin?.trim()) {
+          const gstinCheck = validateGstin(supplier.gstin);
+          if (!gstinCheck.valid) {
+            throw new Error(
+              `Supplier GSTIN is invalid: ${gstinCheck.error}`,
+            );
+          }
+        }
+
         const existingInvoice = await localDb.purchases
           .where("tenantId")
           .equals(input.tenantId)
@@ -215,9 +260,16 @@ export async function createPurchase(
           throw new Error("This invoice number already exists.");
         }
 
+        const supplyType: GstSupplyType = input.supplyType ?? "intra_state";
+        const financialYear = getIndianFinancialYear(input.purchaseDate);
+
         let subtotalPaise = 0;
         let discountPaise = 0;
         let taxPaise = 0;
+        let taxableValuePaise = 0;
+        let cgstPaise = 0;
+        let sgstPaise = 0;
+        let igstPaise = 0;
 
         const purchaseItems: PurchaseItemRecord[] = [];
 
@@ -229,9 +281,42 @@ export async function createPurchase(
           }
 
           const itemDiscount = item.discountPaise ?? 0;
-          const itemTax = item.taxPaise ?? 0;
           const gross = item.quantity * item.purchasePricePaise;
-          const lineTotal = gross - itemDiscount + itemTax;
+          const effectiveRateBps = item.gstRateBps ?? medicine.gstRateBps;
+          const effectiveInclusive =
+            item.gstInclusive ?? medicine.gstInclusive ?? false;
+          const effectiveHsn = item.hsnCode?.trim() || medicine.hsnCode;
+
+          let itemTax = item.taxPaise ?? 0;
+          let itemTaxable = gross - itemDiscount;
+          let itemCgst = supplyType === "inter_state" ? 0 : Math.floor(itemTax / 2);
+          let itemSgst = supplyType === "inter_state" ? 0 : itemTax - itemCgst;
+          let itemIgst = supplyType === "inter_state" ? itemTax : 0;
+          let itemSubtotalContribution = gross;
+          let lineTotal = gross - itemDiscount + itemTax;
+
+          const shouldAutoCalculateGst =
+            effectiveRateBps !== undefined &&
+            !item.manualTaxOverride &&
+            (item.taxPaise === undefined || item.taxPaise === 0);
+
+          if (shouldAutoCalculateGst && effectiveRateBps !== undefined) {
+            const gstCalc = calculateLineGst({
+              quantity: item.quantity,
+              unitPricePaise: item.purchasePricePaise,
+              discountPaise: itemDiscount,
+              gstRateBps: effectiveRateBps,
+              inclusive: effectiveInclusive,
+              supplyType,
+            });
+            itemTax = gstCalc.totalTaxPaise;
+            itemTaxable = gstCalc.taxableValuePaise;
+            itemCgst = gstCalc.cgstPaise;
+            itemSgst = gstCalc.sgstPaise;
+            itemIgst = gstCalc.igstPaise;
+            lineTotal = gstCalc.lineTotalPaise;
+            itemSubtotalContribution = gstCalc.taxableValuePaise + itemDiscount;
+          }
 
           if (
             !Number.isSafeInteger(gross) ||
@@ -259,26 +344,58 @@ export async function createPurchase(
           let batch: BatchRecord;
 
           if (existingBatch) {
+            if (isBatchRecalled(existingBatch)) {
+              throw new Error(
+                `Batch ${existingBatch.batchNumber} for ${medicine.name} is ${existingBatch.status}. Record incoming stock under a new batch number.`,
+              );
+            }
+            if (isBatchExpired(existingBatch, input.purchaseDate)) {
+              throw new Error(
+                `Batch ${existingBatch.batchNumber} for ${medicine.name} is already expired and cannot receive purchase stock.`,
+              );
+            }
+            if (
+              existingBatch.quantity > 0 &&
+              (existingBatch.purchasePaise !== item.purchasePricePaise ||
+                existingBatch.mrpPaise !== item.mrpPaise)
+            ) {
+              throw new Error(
+                `Batch ${existingBatch.batchNumber} already has ${existingBatch.quantity} unit(s) at a different purchase price or MRP. Use a distinct batch number to preserve inventory valuation.`,
+              );
+            }
             batch = {
               ...existingBatch,
               quantity: existingBatch.quantity + item.quantity,
               purchasePaise: item.purchasePricePaise,
               mrpPaise: item.mrpPaise,
+              batchBarcode: item.batchBarcode?.trim() || existingBatch.batchBarcode,
               updatedAt: now,
             };
 
             await localDb.batches.put(batch);
           } else {
+            if (
+              isBatchExpired(
+                { expiryMonth: item.expiryMonth, expiryYear: item.expiryYear },
+                input.purchaseDate,
+              )
+            ) {
+              throw new Error(
+                `Cannot receive already-expired batch ${item.batchNumber.trim()} for ${medicine.name}.`,
+              );
+            }
             batch = {
               id: createId(),
               tenantId: input.tenantId,
               medicineId: item.medicineId,
               batchNumber: item.batchNumber.trim(),
+              batchBarcode: item.batchBarcode?.trim() || undefined,
               expiryMonth: item.expiryMonth,
               expiryYear: item.expiryYear,
               mrpPaise: item.mrpPaise,
               purchasePaise: item.purchasePricePaise,
               quantity: item.quantity,
+              status: "active",
               createdAt: now,
               updatedAt: now,
             };
@@ -292,6 +409,7 @@ export async function createPurchase(
               "batch",
               batch.id,
               batch,
+              access.userId,
             ),
           );
 
@@ -310,6 +428,13 @@ export async function createPurchase(
             mrpPaise: item.mrpPaise,
             discountPaise: itemDiscount,
             taxPaise: itemTax,
+            taxableValuePaise: itemTaxable,
+            cgstPaise: itemCgst,
+            sgstPaise: itemSgst,
+            igstPaise: itemIgst,
+            hsnCode: effectiveHsn,
+            gstRateBps: effectiveRateBps,
+            gstInclusive: effectiveInclusive,
             lineTotalPaise: lineTotal,
             createdAt: now,
           };
@@ -339,12 +464,18 @@ export async function createPurchase(
               "stockMovement",
               movement.id,
               movement,
+              access.userId,
+              movement.operationId,
             ),
           );
 
-          subtotalPaise += gross;
+          subtotalPaise += itemSubtotalContribution;
           discountPaise += itemDiscount;
           taxPaise += itemTax;
+          taxableValuePaise += itemTaxable;
+          cgstPaise += itemCgst;
+          sgstPaise += itemSgst;
+          igstPaise += itemIgst;
         }
 
         const totalPaise =
@@ -359,20 +490,39 @@ export async function createPurchase(
           throw new Error("Invalid purchase total or paid amount.");
         }
 
+        const { roundOffPaise } = calculateSection170RoundOff(totalPaise);
+
+        const resolvedPaymentMethod: PaymentMethod | undefined =
+          paidPaise > 0
+            ? input.paymentMethod && input.paymentMethod !== "credit"
+              ? input.paymentMethod
+              : "cash"
+            : input.paymentMethod ?? "credit";
+
         const purchase: PurchaseRecord = {
           id: purchaseId,
           tenantId: input.tenantId,
           invoiceNumber: input.invoiceNumber.trim(),
           supplierId: supplier.id,
           supplierName: supplier.name,
+          supplierGstin: supplier.gstin,
           purchaseDate: input.purchaseDate,
+          financialYear,
+          supplyType,
+          placeOfSupplyState: input.placeOfSupplyState?.trim() || undefined,
           items: purchaseItems,
           subtotalPaise,
           discountPaise,
           taxPaise,
+          taxableValuePaise,
+          cgstPaise,
+          sgstPaise,
+          igstPaise,
+          roundOffPaise,
           totalPaise,
           paidPaise,
           duePaise: totalPaise - paidPaise,
+          paymentMethod: resolvedPaymentMethod,
           status: "completed",
           notes: input.notes?.trim() || undefined,
           createdAt: now,
@@ -388,8 +538,28 @@ export async function createPurchase(
             "purchase",
             purchase.id,
             purchase,
+            access.userId,
           ),
         );
+
+        for (const purchaseItem of purchaseItems) {
+          await localDb.syncQueue.add(
+            createSyncOperation(
+              input.tenantId,
+              "purchaseItem",
+              purchaseItem.id,
+              purchaseItem,
+              access.userId,
+            ),
+          );
+        }
+
+        await postPurchaseJournalInTx({
+          purchase,
+          paymentMethod: resolvedPaymentMethod,
+          actorId: access.userId,
+          queueSync: true,
+        });
 
         return purchase;
       },
