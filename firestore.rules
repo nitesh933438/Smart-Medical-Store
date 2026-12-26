@@ -1758,6 +1758,7 @@ service cloud.firestore {
             request.resource.data.performedBy == request.auth.uid
             || (
               hasRole(tenantId, ["owner", "manager"])
+              && isNonEmptyStringMax(request.resource.data.performedBy, 128)
               && exists(memberPath(tenantId, request.resource.data.performedBy))
             )
           )
@@ -2342,6 +2343,7 @@ service cloud.firestore {
                 request.resource.data.get("reversedBy", "") == request.auth.uid
                 || (
                   hasRole(tenantId, ["owner", "manager"])
+                  && isNonEmptyStringMax(request.resource.data.get("reversedBy", ""), 128)
                   && exists(memberPath(tenantId, request.resource.data.get("reversedBy", "")))
                 )
               )

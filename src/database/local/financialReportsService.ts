@@ -14,7 +14,10 @@ import {
   isBatchExpired,
   isBatchRecalled,
 } from "./complianceService";
-import { ensureDefaultChartOfAccounts } from "./accountingEngine";
+import {
+  ensureDefaultChartOfAccounts,
+  getSettlementAccountCode,
+} from "./accountingEngine";
 import { formatLocalDateKey } from "../../utils/format";
 import { isValidIsoDateKey } from "../../utils/gst";
 import { buildSafeCsv } from "../../utils/csv";
@@ -47,6 +50,7 @@ export interface FinancialReportFilter {
   tenantId: string;
   startDate?: string; // YYYY-MM-DD
   endDate?: string; // YYYY-MM-DD
+  asOfDate?: string; // YYYY-MM-DD
   financialYear?: string; // e.g., "2026-27"
   accountId?: string;
   customerId?: string;
@@ -62,10 +66,10 @@ export interface DateBounds {
 }
 
 export function resolveReportDateBounds(
-  filter: Pick<FinancialReportFilter, "startDate" | "endDate" | "financialYear">,
+  filter: Pick<FinancialReportFilter, "startDate" | "endDate" | "asOfDate" | "financialYear">,
 ): DateBounds {
   let start = filter.startDate?.trim() || "";
-  let end = filter.endDate?.trim() || "";
+  let end = filter.endDate?.trim() || filter.asOfDate?.trim() || "";
 
   if ((!start || !end) && filter.financialYear?.trim()) {
     const match = /^(\d{4})-(\d{2})$/.exec(filter.financialYear.trim());
@@ -1184,7 +1188,7 @@ export async function getReceivablesAgeingReport(
   filter: FinancialReportFilter,
 ): Promise<AgeingReport> {
   assertTenantAccess(filter.tenantId, "Reports", "view");
-  const asOfIso = filter.endDate?.trim() || formatLocalDateKey();
+  const asOfIso = filter.asOfDate?.trim() || filter.endDate?.trim() || formatLocalDateKey();
   if (!isValidIsoDateKey(asOfIso)) {
     throw new Error(`Invalid ageing as-of date "${asOfIso}".`);
   }
@@ -1304,7 +1308,7 @@ export async function getPayablesAgeingReport(
   filter: FinancialReportFilter,
 ): Promise<AgeingReport> {
   assertTenantAccess(filter.tenantId, "Reports", "view");
-  const asOfIso = filter.endDate?.trim() || formatLocalDateKey();
+  const asOfIso = filter.asOfDate?.trim() || filter.endDate?.trim() || formatLocalDateKey();
   if (!isValidIsoDateKey(asOfIso)) {
     throw new Error(`Invalid ageing as-of date "${asOfIso}".`);
   }
@@ -1658,12 +1662,13 @@ export async function getGrossProfitMarginReport(
       const origItem = saleItemMap.get(ri.saleItemId);
       let returnExclTaxPaise = ri.returnAmountPaise;
       if (origItem && origItem.lineTotalPaise > 0) {
-        const origTaxable =
-          origItem.taxableValuePaise ??
-          Math.max(0, origItem.lineTotalPaise - origItem.taxPaise);
-        returnExclTaxPaise = Math.round(
-          (ri.returnAmountPaise * origTaxable) / origItem.lineTotalPaise,
+        const returnTaxPaise = Math.min(
+          ri.returnAmountPaise,
+          Math.round(
+            (ri.returnAmountPaise * origItem.taxPaise) / origItem.lineTotalPaise,
+          ),
         );
+        returnExclTaxPaise = ri.returnAmountPaise - returnTaxPaise;
       }
       row.netRevenueExclTaxPaise -= returnExclTaxPaise;
       if (ri.restockable && batch) {
@@ -1788,7 +1793,7 @@ export async function getExpenseSummaryReport(
           : undefined;
 
     if (linkedExpense) {
-      const targetCode = filter.paymentMethod === "cash" ? "1010" : "1020";
+      const targetCode = getSettlementAccountCode(filter.paymentMethod);
       const entrySettlementCode = entry.lines.find((l) =>
         cashOrBankCodes.has(l.accountCode),
       )?.accountCode;
@@ -1807,13 +1812,10 @@ export async function getExpenseSummaryReport(
     const entrySettlementCode = entry.lines.find((l) =>
       cashOrBankCodes.has(l.accountCode),
     )?.accountCode;
-    if (filter.paymentMethod === "cash") {
-      return entrySettlementCode === "1010";
-    }
     if (filter.paymentMethod === "credit") {
       return entrySettlementCode === undefined;
     }
-    return entrySettlementCode === "1020";
+    return entrySettlementCode === getSettlementAccountCode(filter.paymentMethod);
   };
 
   let ledgerExpensesTotalPaise = 0;
@@ -1886,7 +1888,7 @@ export async function getStockValuationReport(
   filter: FinancialReportFilter,
 ): Promise<StockValuationReport> {
   assertTenantAccess(filter.tenantId, "Reports", "view");
-  const asOfIso = filter.endDate?.trim() || formatLocalDateKey();
+  const asOfIso = filter.asOfDate?.trim() || filter.endDate?.trim() || formatLocalDateKey();
   const [y, m, d] = isValidIsoDateKey(asOfIso)
     ? asOfIso.split("-").map(Number)
     : [new Date().getFullYear(), new Date().getMonth() + 1, new Date().getDate()];

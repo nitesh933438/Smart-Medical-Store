@@ -1885,4 +1885,111 @@ describe("Phase 4 — Double-Entry Accounting, 20 Financial Reports, Bank Reconc
     const preview = await validateAndPreviewStoreBackup(JSON.stringify(cloudSnap), TENANT_A);
     expect(preview.checksumStatus).toBe("verified");
   });
+
+  it("final audit regression: Expense Summary 'other' filter maps to 1010 and Gross Profit matches P&L half-paisa return rounding", async () => {
+    asRole(OWNER_A, TENANT_A, "owner");
+
+    // 1. Expense Summary paymentMethod === "other" must match 1010 Cash (0 variance)
+    await addExpense({
+      tenantId: TENANT_A,
+      category: "office_supplies",
+      title: "Cash Postage",
+      amountPaise: 3_000,
+      paymentMethod: "cash",
+      expenseDate: Date.parse("2026-07-05"),
+      createdBy: OWNER_A,
+    });
+    await addExpense({
+      tenantId: TENANT_A,
+      category: "other",
+      title: "Voucher Petty Expense",
+      amountPaise: 4_500,
+      paymentMethod: "other",
+      expenseDate: Date.parse("2026-07-05"),
+      createdBy: OWNER_A,
+    });
+
+    const expOther = await getExpenseSummaryReport({
+      tenantId: TENANT_A,
+      startDate: "2026-07-01",
+      endDate: "2026-07-31",
+      paymentMethod: "other",
+    });
+    expect(expOther.totalExpensesPaise).toBe(4_500);
+    expect(expOther.ledgerExpensesTotalPaise).toBe(4_500);
+    expect(expOther.variancePaise).toBe(0);
+
+    // 2. Half-paisa (.5) rounding parity between Gross Profit Margin & P&L on partial inclusive return
+    const medRound = await addMedicine({
+      tenantId: TENANT_A,
+      name: "Half Paisa Return Med",
+      schedule: "OTC",
+      prescriptionRequired: false,
+      gstRateBps: 500,
+      gstInclusive: true,
+    });
+    const sup = await addSupplier({
+      tenantId: TENANT_A,
+      name: "Rounding Supplier",
+      phone: "9999900011",
+      createdBy: OWNER_A,
+    });
+    await createPurchase({
+      tenantId: TENANT_A,
+      invoiceNumber: "SUP/RND/1",
+      supplierId: sup.id,
+      purchaseDate: Date.parse("2026-07-01"),
+      paymentMethod: "cash",
+      items: [
+        {
+          medicineId: medRound.id,
+          batchNumber: "RND-1",
+          expiryMonth: 12,
+          expiryYear: 2029,
+          quantity: 10,
+          purchasePricePaise: 6,
+          mrpPaise: 10,
+          gstRateBps: 500,
+          gstInclusive: false,
+        },
+      ],
+      paidPaise: 63,
+      createdBy: OWNER_A,
+    });
+    // 10 units * 10 paise = 100 paise inclusive @ 5% GST => tax = 5 paise, taxable = 95 paise.
+    const sale = await createSale({
+      tenantId: TENANT_A,
+      invoiceNumber: "INV/RND/1",
+      saleDate: Date.parse("2026-07-10"),
+      items: [{ medicineId: medRound.id, quantity: 10, unitPricePaise: 10 }],
+      paymentMethod: "cash",
+      paidPaise: 100,
+      createdBy: OWNER_A,
+    });
+    // Partial return of 1 unit (10 paise): 10 * 5 / 100 = 0.5 -> returnTax = 1, returnTaxable = 9.
+    await createSalesReturn({
+      tenantId: TENANT_A,
+      saleId: sale.id,
+      returnDate: "2026-07-11",
+      refundMethod: "cash",
+      reason: "Partial rounding parity check",
+      items: [{ saleItemId: sale.items[0].id, quantity: 1, restockable: true }],
+      createdBy: OWNER_A,
+    });
+
+    const pnl = await getProfitAndLossReport({
+      tenantId: TENANT_A,
+      startDate: "2026-07-01",
+      endDate: "2026-07-31",
+    });
+    const gp = await getGrossProfitMarginReport({
+      tenantId: TENANT_A,
+      startDate: "2026-07-01",
+      endDate: "2026-07-31",
+    });
+    expect(pnl.netIncomePaise).toBe(86);
+    expect(gp.totalRevenueExclTaxPaise).toBe(pnl.netIncomePaise);
+    expect(gp.totalGrossProfitPaise).toBe(pnl.grossProfitPaise);
+  });
 });
+

@@ -106,7 +106,7 @@ Every operational posting runs inside the **same Dexie read-write transaction** 
 
 - **`draft`**: Editable and deletable (`updateDraftJournalEntry`, `deleteDraftJournalEntry`). Excluded from all financial statements and Trial Balance.
 - **`posted`**: Validated (`lines.length >= 2`, `totalDebitPaise === totalCreditPaise > 0`, valid accounts). Strictly immutable (`update`/`delete` rejected in both local services and `firestore.rules`).
-- **`reversed`**: Only valid transition from `posted` via `reverseJournalEntry`, which atomically marks the original entry `status: "reversed"` (with `reversedByEntryId`, `reversedBy`, `reversedAt`, `reversalReason`) and posts a new inverted entry (`reversalOfEntryId`). Sync uploads pair pending reversal creation + original update into an atomic Firestore batch (`commitJournalReversalPair`), and `firestore.rules` verifies symmetric link fields (`reversedByEntryId` <-> `reversalOfEntryId`) and `totalDebitPaise` parity via `get`/`getAfter`.
+- **`reversed`**: Only valid transition from `posted` via `reverseJournalEntry`, which atomically marks the original entry `status: "reversed"` (with `reversalEntryId`, `reversedBy`, `reversedAt`, `reversalReason`) and posts a new inverted entry (`reversedEntryId`). Sync uploads pair pending reversal creation + original update into an atomic Firestore batch (`commitJournalReversalPair`), and `firestore.rules` verifies symmetric link fields (`reversalEntryId` <-> `reversedEntryId`) and `totalDebitPaise` parity via `get`/`getAfter`.
 
 ---
 
@@ -124,11 +124,11 @@ Implemented in `src/database/local/financialReportsService.ts` with strict `YYYY
 8. **General Ledger** (`getGeneralLedgerReport`, chronological posted lines)
 9. **Customer Outstanding** (`getCustomerOutstandingReport`, derived from immutable invoices + returns + allocations + opening balance)
 10. **Supplier Outstanding** (`getSupplierOutstandingReport`)
-11. **Receivables Ageing** (`getReceivablesAgeingReport`: 0–30, 31–60, 61–90, 90+ days; includes customer opening balances and tracks `totalUnallocatedAdvancePaise` so total net receivable matches Customer Outstanding)
-12. **Payables Ageing** (`getPayablesAgeingReport`: 0–30, 31–60, 61–90, 90+ days; includes supplier opening balances and tracks `totalUnallocatedAdvancePaise` so total net payable matches Supplier Outstanding)
+11. **Receivables Ageing** (`getReceivablesAgeingReport`: 0–30, 31–60, 61–90, 90+ days; supports `asOfDate`/`endDate`, includes customer opening balances, and tracks `unallocatedAdvancePaise` so total net receivable matches Customer Outstanding)
+12. **Payables Ageing** (`getPayablesAgeingReport`: 0–30, 31–60, 61–90, 90+ days; supports `asOfDate`/`endDate`, includes supplier opening balances, and tracks `unallocatedAdvancePaise` so total net payable matches Supplier Outstanding)
 13. **Daily Sales & Purchase Summary** (`getDailySalesAndPurchaseSummaryReport`)
-14. **Gross Profit Margin Report** (`getGrossProfitMarginReport`, deducts tax-exclusive return amounts consistently with P&L)
-15. **Expense Summary Report** (`getExpenseSummaryReport`, applies `paymentMethod` filter consistently to both operational expenses and ledger totals for zero variance)
+14. **Gross Profit Margin Report** (`getGrossProfitMarginReport`, computes `returnTaxPaise` using the exact same rounding rule as `splitTaxForReturn` and subtracts from `returnAmountPaise` for exact 1-paisa parity with P&L)
+15. **Expense Summary Report** (`getExpenseSummaryReport`, uses `getSettlementAccountCode` consistently across all `paymentMethod` values—including `"other"` -> `1010` Cash—for zero ledger variance)
 16. **Stock Valuation Report** (`getStockValuationReport`: separates **Active Sellable** cost/MRP vs **Expired** vs **Recalled/Quarantined** excluded inventory, plus movement integrity check)
 17. **Stock Movement Report** (`getStockMovementReport`)
 18. **GST & HSN Summary Report** (`getGstAndHsnReport`)
