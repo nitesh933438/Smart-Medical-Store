@@ -1,0 +1,2568 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ------------------------------------------------------------------
+    // Core Auth & Validation Helpers
+    // ------------------------------------------------------------------
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedEmail() {
+      return signedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    function authEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isNonEmptyString(value) {
+      return value is string && value.size() > 0;
+    }
+
+    function isNonEmptyStringMax(value, maxLen) {
+      return value is string && value.size() > 0 && value.size() <= maxLen;
+    }
+
+    function isOptionalStringMax(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isNonNegInt(value) {
+      return value is int && value >= 0;
+    }
+
+    function isPosInt(value) {
+      return value is int && value > 0;
+    }
+
+    function isTimestampMs(value) {
+      return value is int && value > 0;
+    }
+
+    function isValidDateKey(value) {
+      return value is string && value.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidPaymentMethod(value) {
+      return value in [
+        "cash",
+        "upi",
+        "card",
+        "bank_transfer",
+        "credit",
+        "other"
+      ];
+    }
+
+    function isOptionalNonNegInt(data, field) {
+      return !(field in data) || isNonNegInt(data[field]);
+    }
+
+    function isOptionalGstRateBps(data) {
+      return !("gstRateBps" in data)
+        || (data.gstRateBps is int && data.gstRateBps >= 0 && data.gstRateBps <= 5000);
+    }
+
+    function isValidDrugSchedule(value) {
+      return value in ["OTC", "G", "H", "H1", "X", "C", "C1"];
+    }
+
+    function isValidBatchStatus(value) {
+      return value in ["active", "recalled", "quarantined"];
+    }
+
+    function isValidSupplyType(value) {
+      return value in ["intra_state", "inter_state"];
+    }
+
+    function isOptionalSignedInt(data, field) {
+      return !(field in data) || data[field] is int;
+    }
+
+    function isStaffRole(roleValue) {
+      return roleValue in [
+        "manager",
+        "pharmacist",
+        "cashier",
+        "accountant",
+        "staff"
+      ];
+    }
+
+    function isPlatformAdmin() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/platformAdmins/$(request.auth.uid))
+        && get(/databases/$(database)/documents/platformAdmins/$(request.auth.uid)).data.status == "active";
+    }
+
+    function memberPath(tenantId, userId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/members/$(userId);
+    }
+
+    function tenantPath(tenantId) {
+      return /databases/$(database)/documents/tenants/$(tenantId);
+    }
+
+    function invitationPath(tenantId, invitationId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/staffInvitations/$(invitationId);
+    }
+
+    function userPath(userId) {
+      return /databases/$(database)/documents/users/$(userId);
+    }
+
+    // True when the user has a membership document (active OR suspended).
+    // Used ONLY so AccessGate can display the suspended status cleanly
+    // without exposing any protected subcollection data.
+    function hasMemberDoc(tenantId) {
+      return signedIn()
+        && exists(memberPath(tenantId, request.auth.uid));
+    }
+
+    // True ONLY when BOTH the member AND the tenant are active.
+    function isMember(tenantId) {
+      return signedIn()
+        && exists(memberPath(tenantId, request.auth.uid))
+        && get(memberPath(tenantId, request.auth.uid)).data.status == "active"
+        && exists(tenantPath(tenantId))
+        && get(tenantPath(tenantId)).data.status == "active";
+    }
+
+    function role(tenantId) {
+      return get(memberPath(tenantId, request.auth.uid)).data.role;
+    }
+
+    function hasRole(tenantId, allowed) {
+      return isMember(tenantId) && role(tenantId) in allowed;
+    }
+
+    function immutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function medicinePath(tenantId, medicineId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/medicines/$(medicineId);
+    }
+
+    function batchPath(tenantId, batchId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/batches/$(batchId);
+    }
+
+    function salePath(tenantId, saleId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/sales/$(saleId);
+    }
+
+    function purchasePath(tenantId, purchaseId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/purchases/$(purchaseId);
+    }
+
+    function salesReturnPath(tenantId, returnId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/salesReturns/$(returnId);
+    }
+
+    function purchaseReturnPath(tenantId, returnId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/purchaseReturns/$(returnId);
+    }
+
+    function customerPath(tenantId, customerId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/customers/$(customerId);
+    }
+
+    function supplierPath(tenantId, supplierId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/suppliers/$(supplierId);
+    }
+
+    function drugLicencePath(tenantId, licenceId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/drugLicences/$(licenceId);
+    }
+
+    function restrictedRegisterPath(tenantId, entryId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/restrictedRegister/$(entryId);
+    }
+
+    function prescriptionPath(tenantId, prescriptionId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/prescriptions/$(prescriptionId);
+    }
+
+    function gstNotePath(tenantId, noteId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/gstNotes/$(noteId);
+    }
+
+    function gstNoteNumberPath(tenantId, numberKey) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/gstNoteNumbers/$(numberKey);
+    }
+
+    function journalEntryPath(tenantId, entryId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/journalEntries/$(entryId);
+    }
+
+    function reconciliationPath(tenantId, reconciliationId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/reconciliations/$(reconciliationId);
+    }
+
+    function buildGstNoteNumberKey(noteType, financialYear, noteNumber) {
+      return noteType + "__" + financialYear + "__" + noteNumber.upper().replace("[^A-Z0-9]", "_");
+    }
+
+    function isValidPharmacistVerificationStatus(value) {
+      return value in ["unverified", "pending_review", "manually_verified", "rejected"];
+    }
+
+    function isRestrictedSchedule(value) {
+      return value in ["H", "H1", "X"];
+    }
+
+    function requiresExplicitScheduleClassification(value) {
+      return value in ["G", "C", "C1"];
+    }
+
+    function scheduleRank(value) {
+      return value == "X" ? 5
+        : value == "H1" ? 4
+        : value == "H" ? 3
+        : (value in ["C", "C1"] ? 2 : (value == "G" ? 1 : 0));
+    }
+
+    function isMedicineClassificationValidOnCreate(tenantId, reqData) {
+      let sched = reqData.get("schedule", "OTC");
+      return isRestrictedSchedule(sched)
+        ? reqData.get("prescriptionRequired", false) == true
+        : (
+          requiresExplicitScheduleClassification(sched)
+            ? (
+              ("prescriptionRequired" in reqData)
+              && reqData.prescriptionRequired is bool
+              && (
+                reqData.prescriptionRequired == true
+                || (
+                  hasRole(tenantId, ["owner", "manager"])
+                  && ("classificationDecisionReason" in reqData)
+                  && isNonEmptyStringMax(reqData.classificationDecisionReason, 400)
+                  && reqData.get("classificationReviewedBy", "") == request.auth.uid
+                  && isTimestampMs(reqData.get("classificationReviewedAt", 0))
+                )
+              )
+            )
+            : true
+        );
+    }
+
+    function isMedicineClassificationValidOnUpdate(tenantId, resData, reqData) {
+      let prevSched = resData.get("schedule", "OTC");
+      let nextSched = reqData.get("schedule", "OTC");
+      let prevRx = requiresExplicitScheduleClassification(prevSched)
+        ? resData.get("prescriptionRequired", true)
+        : (isRestrictedSchedule(prevSched) || resData.get("prescriptionRequired", false) == true);
+      let nextRx = reqData.get("prescriptionRequired", false);
+      let isDowngrade = scheduleRank(nextSched) < scheduleRank(prevSched)
+        || (prevRx == true && nextRx == false);
+      let schedOk = isRestrictedSchedule(nextSched)
+        ? nextRx == true
+        : (
+          requiresExplicitScheduleClassification(nextSched)
+            ? (
+              ("prescriptionRequired" in reqData)
+              && reqData.prescriptionRequired is bool
+              && (
+                nextRx == true
+                || (
+                  (
+                    prevSched == nextSched
+                    && resData.get("prescriptionRequired", true) == false
+                    && ("classificationDecisionReason" in resData)
+                    && isNonEmptyStringMax(resData.classificationDecisionReason, 400)
+                    && ("classificationReviewedBy" in resData)
+                    && isNonEmptyString(resData.classificationReviewedBy)
+                    && reqData.get("classificationDecisionReason", "") == resData.classificationDecisionReason
+                    && reqData.get("classificationReviewedBy", "") == resData.classificationReviewedBy
+                    && reqData.get("classificationReviewedAt", 0) == resData.get("classificationReviewedAt", 0)
+                  )
+                  || (
+                    hasRole(tenantId, ["owner", "manager"])
+                    && ("classificationDecisionReason" in reqData)
+                    && isNonEmptyStringMax(reqData.classificationDecisionReason, 400)
+                    && reqData.get("classificationReviewedBy", "") == request.auth.uid
+                    && isTimestampMs(reqData.get("classificationReviewedAt", 0))
+                  )
+                )
+              )
+            )
+            : true
+        );
+
+      return schedOk
+        && (!isDowngrade || hasRole(tenantId, ["owner", "manager"]));
+    }
+
+    function dateKeyToInt(dateStr) {
+      return int(dateStr[0:4]) * 10000
+        + int(dateStr[5:7]) * 100
+        + int(dateStr[8:10]);
+    }
+
+    function todayInt() {
+      return request.time.year() * 10000
+        + request.time.month() * 100
+        + request.time.day();
+    }
+
+    function dateKeyToTimestamp(dateStr) {
+      return timestamp.date(int(dateStr[0:4]), int(dateStr[5:7]), int(dateStr[8:10]));
+    }
+
+    function isBatchSellable(batchData, medicineId) {
+      return batchData.medicineId == medicineId
+        && batchData.get("status", "active") == "active"
+        && (batchData.expiryYear * 100 + batchData.expiryMonth)
+          >= (request.time.year() * 100 + request.time.month());
+    }
+
+    function isLicenceNotExpired(licData) {
+      return (!("validUntil" in licData) || dateKeyToInt(licData.validUntil) >= todayInt())
+        && (!("retentionFeeDueDate" in licData) || dateKeyToInt(licData.retentionFeeDueDate) >= todayInt());
+    }
+
+    function isLicenceDocAuthorized(tenantId, lic, schedule) {
+      let activities = lic.get("permittedActivities", []);
+      let boundUser = lic.get("pharmacistUserId", "");
+      let categoryCovers = schedule == "X"
+        ? (lic.category == "form_20F" && (activities.size() == 0 || ("retail_schedule_x" in activities)))
+        : (lic.category == "form_20" && (activities.size() == 0 || ("retail_general" in activities) || ("retail_schedule_h" in activities) || ("retail_schedule_h1" in activities)));
+
+      return lic.tenantId == tenantId
+        && lic.status in ["active", "expiring_soon"]
+        && isLicenceNotExpired(lic)
+        && categoryCovers
+        && lic.get("pharmacistVerificationStatus", "unverified") == "manually_verified"
+        && lic.get("pharmacistRegNo", "").size() > 0
+        && (
+          (boundUser.size() > 0 && boundUser == request.auth.uid)
+          || (request.auth.uid in lic.get("authorizedDispenserIds", []))
+        );
+    }
+
+    function isRestrictedRegisterLinkedToSaleItem(tenantId, saleId, medicineId, effectiveSched, reqData) {
+      let regId = reqData.get("restrictedRegisterId", "");
+      let regPath = restrictedRegisterPath(tenantId, regId);
+      let regData = getAfter(regPath).data;
+      return regId is string
+        && regId.size() > 0
+        && !exists(regPath)
+        && regData.saleId == saleId
+        && regData.medicineId == medicineId
+        && regData.batchId == reqData.batchId
+        && regData.schedule == effectiveSched
+        && regData.quantitySupplied == reqData.quantity
+        && regData.drugLicenceId == reqData.get("drugLicenceId", "")
+        && regData.dispensedBy == request.auth.uid;
+    }
+
+    function isSaleItemScheduleAuthorized(tenantId, saleId, medicineId, reqData) {
+      let medData = getAfter(medicinePath(tenantId, medicineId)).data;
+      let effectiveSched = ("schedule" in medData) ? medData.schedule : "OTC";
+      let reqSched = reqData.get("schedule", "");
+      let reqMatchesMed = ("schedule" in medData)
+        ? (reqSched == medData.schedule)
+        : (reqSched == "" || !isRestrictedSchedule(reqSched));
+      let saleData = getAfter(salePath(tenantId, saleId)).data;
+      let rxId = saleData.get("prescriptionId", "");
+      let needsRx = isRestrictedSchedule(effectiveSched)
+        || (requiresExplicitScheduleClassification(effectiveSched) && medData.get("prescriptionRequired", true) != false)
+        || medData.get("prescriptionRequired", false) == true;
+
+      return reqMatchesMed
+        && medData.get("status", "active") == "active"
+        && ("id" in saleData)
+        && (
+          !needsRx
+          || (
+            role(tenantId) in ["owner", "manager", "pharmacist"]
+            && rxId is string && rxId.size() > 0
+            && (
+              effectiveSched != "X"
+              ? existsAfter(prescriptionPath(tenantId, rxId))
+              : getAfter(prescriptionPath(tenantId, rxId)).data.isDuplicateRetained == true
+            )
+          )
+        )
+        && (
+          !isRestrictedSchedule(effectiveSched)
+          || isRestrictedRegisterLinkedToSaleItem(tenantId, saleId, medicineId, effectiveSched, reqData)
+        );
+    }
+
+    function isRestrictedRegisterValid(tenantId, reqData) {
+      let medData = getAfter(medicinePath(tenantId, reqData.medicineId)).data;
+      let saleData = getAfter(salePath(tenantId, reqData.saleId)).data;
+      let batchData = getAfter(batchPath(tenantId, reqData.batchId)).data;
+      let lic = getAfter(drugLicencePath(tenantId, reqData.drugLicenceId)).data;
+      let rxId = reqData.get("prescriptionId", "");
+      let retentionOk = (reqData.schedule == "H1" && reqData.retentionYears == 3)
+        || (reqData.schedule in ["H", "X"] && reqData.retentionYears == 2);
+      let retDateOk = int(reqData.retentionUntilDate[0:4]) == (int(reqData.saleDate[0:4]) + reqData.retentionYears)
+        && reqData.retentionUntilDate[4:10] == reqData.saleDate[4:10];
+
+      return isBatchSellable(batchData, reqData.medicineId)
+        && ("schedule" in medData) && medData.schedule == reqData.schedule
+        && retentionOk
+        && retDateOk
+        && rxId is string && rxId.size() > 0
+        && saleData.get("prescriptionId", "") == rxId
+        && (
+          reqData.schedule != "X"
+          ? existsAfter(prescriptionPath(tenantId, rxId))
+          : getAfter(prescriptionPath(tenantId, rxId)).data.isDuplicateRetained == true
+        )
+        && isLicenceDocAuthorized(tenantId, lic, reqData.schedule)
+        && reqData.get("dispensedByPharmacistRegNo", "") == lic.pharmacistRegNo;
+    }
+
+    function isGstNoteValidAgainstRef(tenantId, reqData) {
+      let refData = reqData.referenceType == "sale"
+        ? getAfter(salePath(tenantId, reqData.referenceId)).data
+        : getAfter(purchasePath(tenantId, reqData.referenceId)).data;
+      let refTs = timestamp.value(
+        reqData.referenceType == "sale" ? refData.saleDate : refData.purchaseDate
+      );
+      let refPartyId = reqData.referenceType == "sale"
+        ? refData.get("customerId", "")
+        : refData.get("supplierId", "");
+      let refPartyGstin = reqData.referenceType == "sale"
+        ? refData.get("customerGstin", "")
+        : refData.get("supplierGstin", "");
+      let sec34DeadlineInt = (refTs.month() >= 4 ? (refTs.year() + 1) : refTs.year()) * 10000 + 1130;
+      let noteTsEndOfDay = dateKeyToTimestamp(reqData.noteDate) + duration.value(1, "d");
+      let sec34Ok = reqData.noteType != "credit_note" || dateKeyToInt(reqData.noteDate) <= sec34DeadlineInt;
+      let taxOk = (refData.taxPaise == 0 && reqData.totalTaxPaise == 0)
+        || (refData.taxPaise > 0 && reqData.totalTaxPaise <= (refData.taxPaise + 100));
+
+      return reqData.referenceInvoiceNumber == refData.invoiceNumber
+        && reqData.supplyType == refData.get("supplyType", "intra_state")
+        && (!("partyId" in reqData) || refPartyId == "" || reqData.partyId == refPartyId)
+        && (!("partyGstin" in reqData) || refPartyGstin == "" || reqData.partyGstin == refPartyGstin)
+        && noteTsEndOfDay > refTs
+        && sec34Ok
+        && taxOk
+        && (reqData.taxableValuePaise + reqData.totalTaxPaise) <= refData.totalPaise;
+    }
+
+    function isGstNoteNumberReserved(tenantId, documentId, reqData) {
+      let key = buildGstNoteNumberKey(reqData.noteType, reqData.financialYear, reqData.noteNumber);
+      let resPath = gstNoteNumberPath(tenantId, key);
+      let resData = getAfter(resPath).data;
+      return !exists(resPath)
+        && resData.tenantId == tenantId
+        && resData.noteId == documentId
+        && resData.noteNumber == reqData.noteNumber.upper()
+        && resData.financialYear == reqData.financialYear
+        && resData.noteType == reqData.noteType;
+    }
+
+    // ------------------------------------------------------------------
+    // USER PROFILES
+    // ------------------------------------------------------------------
+
+    match /users/{userId} {
+
+      allow read: if signedIn()
+        && (
+          request.auth.uid == userId
+          || isPlatformAdmin()
+          || (
+            resource.data.tenantId is string
+            && hasRole(resource.data.tenantId, ["owner", "manager"])
+          )
+        );
+
+      // Store owner registration OR employee invitation acceptance.
+      // Requires verified email matching lowercase auth token email.
+      allow create: if hasVerifiedEmail()
+        && request.auth.uid == userId
+        && (
+          // Owner store registration
+          (
+            request.resource.data.keys().hasAll([
+              "uid", "name", "email", "phone", "status",
+              "applicationId", "createdAt", "updatedAt"
+            ])
+            && request.resource.data.keys().hasOnly([
+              "uid", "name", "email", "phone", "status",
+              "applicationId", "createdAt", "updatedAt"
+            ])
+            && request.resource.data.uid == userId
+            && isNonEmptyStringMax(request.resource.data.name, 120)
+            && request.resource.data.email is string
+            && request.resource.data.email == authEmailLower()
+            && isNonEmptyStringMax(request.resource.data.phone, 24)
+            && request.resource.data.status == "pending"
+            && request.resource.data.applicationId == userId
+            && isTimestampMs(request.resource.data.createdAt)
+            && isTimestampMs(request.resource.data.updatedAt)
+            && getAfter(
+              /databases/$(database)/documents/storeApplications/$(userId)
+            ).data.userId == userId
+            && getAfter(
+              /databases/$(database)/documents/storeApplications/$(userId)
+            ).data.status == "pending"
+            && getAfter(
+              /databases/$(database)/documents/storeApplications/$(userId)
+            ).data.ownerEmail == authEmailLower()
+          )
+          ||
+          // Employee invitation acceptance
+          (
+            request.resource.data.keys().hasAll([
+              "uid", "name", "email", "tenantId",
+              "role", "status", "createdAt", "updatedAt"
+            ])
+            && request.resource.data.keys().hasOnly([
+              "uid", "name", "email", "tenantId",
+              "role", "status", "createdAt", "updatedAt"
+            ])
+            && request.resource.data.uid == userId
+            && isNonEmptyStringMax(request.resource.data.name, 120)
+            && request.resource.data.email is string
+            && request.resource.data.email == authEmailLower()
+            && request.resource.data.status == "active"
+            && isNonEmptyString(request.resource.data.tenantId)
+            && isStaffRole(request.resource.data.role)
+            && isTimestampMs(request.resource.data.createdAt)
+            && isTimestampMs(request.resource.data.updatedAt)
+            && getAfter(
+              memberPath(request.resource.data.tenantId, userId)
+            ).data.userId == userId
+            && getAfter(
+              memberPath(request.resource.data.tenantId, userId)
+            ).data.role == request.resource.data.role
+            && getAfter(
+              memberPath(request.resource.data.tenantId, userId)
+            ).data.status == "active"
+            && getAfter(
+              invitationPath(
+                request.resource.data.tenantId,
+                getAfter(
+                  memberPath(request.resource.data.tenantId, userId)
+                ).data.invitationId
+              )
+            ).data.status == "accepted"
+            && getAfter(
+              invitationPath(
+                request.resource.data.tenantId,
+                getAfter(
+                  memberPath(request.resource.data.tenantId, userId)
+                ).data.invitationId
+              )
+            ).data.acceptedBy == userId
+            && getAfter(
+              invitationPath(
+                request.resource.data.tenantId,
+                getAfter(
+                  memberPath(request.resource.data.tenantId, userId)
+                ).data.invitationId
+              )
+            ).data.tenantId == request.resource.data.tenantId
+          )
+        );
+
+      allow update: if isPlatformAdmin()
+        && resource.data.status == "pending"
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "tenantId", "role", "status", "updatedAt"
+        ])
+        && isTimestampMs(request.resource.data.updatedAt)
+        && (
+          (
+            request.resource.data.status == "active"
+            && request.resource.data.role == "owner"
+            && isNonEmptyString(request.resource.data.tenantId)
+          )
+          ||
+          request.resource.data.status == "rejected"
+        );
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // PLATFORM ADMINS
+    // ------------------------------------------------------------------
+
+    match /platformAdmins/{userId} {
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow create, update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // STORE APPLICATIONS
+    // ------------------------------------------------------------------
+
+    match /storeApplications/{userId} {
+
+      allow get: if signedIn()
+        && (request.auth.uid == userId || isPlatformAdmin());
+      allow list: if isPlatformAdmin();
+
+      allow create: if hasVerifiedEmail()
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasAll([
+          "storeName", "ownerName", "ownerEmail", "phone",
+          "address", "city", "state", "postalCode",
+          "userId", "status", "createdAt", "updatedAt", "submittedAt"
+        ])
+        && request.resource.data.keys().hasOnly([
+          "storeName", "ownerName", "ownerEmail", "phone",
+          "address", "city", "state", "postalCode",
+          "userId", "status", "createdAt", "updatedAt", "submittedAt"
+        ])
+        && isNonEmptyStringMax(request.resource.data.storeName, 120)
+        && isNonEmptyStringMax(request.resource.data.ownerName, 120)
+        && isNonEmptyStringMax(request.resource.data.phone, 24)
+        && isNonEmptyStringMax(request.resource.data.address, 250)
+        && isNonEmptyStringMax(request.resource.data.city, 100)
+        && isNonEmptyStringMax(request.resource.data.state, 100)
+        && isNonEmptyStringMax(request.resource.data.postalCode, 12)
+        && request.resource.data.userId == userId
+        && request.resource.data.ownerEmail is string
+        && request.resource.data.ownerEmail == authEmailLower()
+        && request.resource.data.status == "pending"
+        && isTimestampMs(request.resource.data.createdAt)
+        && isTimestampMs(request.resource.data.updatedAt)
+        && request.resource.data.submittedAt is timestamp
+        && getAfter(userPath(userId)).data.applicationId == userId
+        && getAfter(userPath(userId)).data.status == "pending"
+        && getAfter(userPath(userId)).data.email == authEmailLower();
+
+      allow update: if isPlatformAdmin()
+        && resource.data.status == "pending"
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "status", "tenantId", "updatedAt"
+        ])
+        && isTimestampMs(request.resource.data.updatedAt)
+        && (
+          (
+            request.resource.data.status == "approved"
+            && isNonEmptyString(request.resource.data.tenantId)
+            && getAfter(tenantPath(request.resource.data.tenantId)).data.ownerId == userId
+            && getAfter(memberPath(request.resource.data.tenantId, userId)).data.role == "owner"
+            && getAfter(userPath(userId)).data.status == "active"
+            && getAfter(userPath(userId)).data.tenantId == request.resource.data.tenantId
+          )
+          ||
+          (
+            request.resource.data.status == "rejected"
+            && getAfter(userPath(userId)).data.status == "rejected"
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // TENANTS
+    // ------------------------------------------------------------------
+
+    match /tenants/{tenantId} {
+
+      // Suspended members may read ONLY this minimal tenant status doc
+      // (name, status, ownerId, timestamps) so AccessGate shows the suspended
+      // screen cleanly. All subcollections strictly require isMember(tenantId).
+      allow get: if hasMemberDoc(tenantId) || isPlatformAdmin();
+      allow list: if isPlatformAdmin();
+
+      allow create: if isPlatformAdmin()
+        && request.resource.data.keys().hasAll([
+          "name", "status", "ownerId", "createdAt"
+        ])
+        && request.resource.data.keys().hasOnly([
+          "name", "status", "ownerId", "createdAt"
+        ])
+        && isNonEmptyStringMax(request.resource.data.name, 120)
+        && request.resource.data.status == "active"
+        && isNonEmptyString(request.resource.data.ownerId)
+        && isTimestampMs(request.resource.data.createdAt)
+        && get(
+          /databases/$(database)/documents/storeApplications/$(request.resource.data.ownerId)
+        ).data.status == "pending"
+        && getAfter(
+          memberPath(tenantId, request.resource.data.ownerId)
+        ).data.role == "owner";
+
+      allow update: if isPlatformAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(["status", "updatedAt"])
+        && request.resource.data.status in ["active", "suspended"]
+        && isTimestampMs(request.resource.data.updatedAt);
+
+      allow delete: if false;
+
+      // ----------------------------------------------------------------
+      // STORE SETTINGS
+      // ----------------------------------------------------------------
+
+      match /settings/{documentId} {
+
+        allow read: if documentId == "general"
+          && isMember(tenantId);
+
+        allow create: if documentId == "general"
+          && hasRole(tenantId, ["owner"])
+          && request.resource.data.keys().hasAll([
+            "storeName", "ownerName", "phone", "email",
+            "address", "city", "state", "postalCode",
+            "theme", "updatedAt", "updatedBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "storeName", "ownerName", "phone", "email",
+            "address", "city", "state", "postalCode",
+            "theme", "updatedAt", "updatedBy"
+          ])
+          && isNonEmptyStringMax(request.resource.data.storeName, 120)
+          && request.resource.data.ownerName is string
+          && request.resource.data.phone is string
+          && request.resource.data.email is string
+          && request.resource.data.address is string
+          && request.resource.data.city is string
+          && request.resource.data.state is string
+          && request.resource.data.postalCode is string
+          && request.resource.data.theme in ["light", "dark", "system"]
+          && request.resource.data.updatedAt is timestamp
+          && request.resource.data.updatedBy == request.auth.uid;
+
+        allow update: if documentId == "general"
+          && hasRole(tenantId, ["owner"])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            "storeName", "ownerName", "phone", "email",
+            "address", "city", "state", "postalCode",
+            "theme", "updatedAt", "updatedBy"
+          ])
+          && isNonEmptyStringMax(request.resource.data.storeName, 120)
+          && request.resource.data.theme in ["light", "dark", "system"]
+          && request.resource.data.updatedAt is timestamp
+          && request.resource.data.updatedBy == request.auth.uid;
+
+        allow delete: if false;
+      }
+
+      // ----------------------------------------------------------------
+      // TENANT MEMBERS
+      // ----------------------------------------------------------------
+
+      match /members/{userId} {
+
+        // Users can always read their own membership doc (to detect suspension).
+        // Owners and managers can view the store team (manager is read-only).
+        allow read: if signedIn()
+          && (
+            request.auth.uid == userId
+            || hasRole(tenantId, ["owner", "manager"])
+          );
+
+        allow create: if (
+          // Platform admin creates owner during store approval
+          (
+            isPlatformAdmin()
+            && request.resource.data.keys().hasAll([
+              "userId", "role", "status", "createdAt"
+            ])
+            && request.resource.data.keys().hasOnly([
+              "userId", "role", "status", "createdAt"
+            ])
+            && request.resource.data.userId == userId
+            && request.resource.data.role == "owner"
+            && request.resource.data.status == "active"
+            && isTimestampMs(request.resource.data.createdAt)
+            && getAfter(tenantPath(tenantId)).data.ownerId == userId
+          )
+          ||
+          // Invited employee acceptance (requires verified email + lowercase match)
+          (
+            hasVerifiedEmail()
+            && request.auth.uid == userId
+            && request.resource.data.keys().hasAll([
+              "userId", "role", "status", "createdAt", "invitationId"
+            ])
+            && request.resource.data.keys().hasOnly([
+              "userId", "role", "status", "createdAt", "invitationId"
+            ])
+            && request.resource.data.userId == userId
+            && isStaffRole(request.resource.data.role)
+            && request.resource.data.status == "active"
+            && isTimestampMs(request.resource.data.createdAt)
+            && isNonEmptyString(request.resource.data.invitationId)
+            && getAfter(
+              invitationPath(tenantId, request.resource.data.invitationId)
+            ).data.status == "accepted"
+            && getAfter(
+              invitationPath(tenantId, request.resource.data.invitationId)
+            ).data.acceptedBy == userId
+            && getAfter(
+              invitationPath(tenantId, request.resource.data.invitationId)
+            ).data.email.lower() == authEmailLower()
+            && getAfter(
+              invitationPath(tenantId, request.resource.data.invitationId)
+            ).data.role == request.resource.data.role
+            && getAfter(
+              invitationPath(tenantId, request.resource.data.invitationId)
+            ).data.tenantId == tenantId
+          )
+        );
+
+        // Only active owner can update non-owner staff role/status (never self).
+        allow update: if hasRole(tenantId, ["owner"])
+          && request.auth.uid != userId
+          && resource.data.role != "owner"
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(["role", "status"])
+          && isStaffRole(request.resource.data.role)
+          && request.resource.data.status in ["active", "suspended"];
+
+        allow delete: if false;
+      }
+
+      // ----------------------------------------------------------------
+      // STAFF INVITATIONS
+      // ----------------------------------------------------------------
+
+      match /staffInvitations/{invitationId} {
+
+        allow read: if hasRole(tenantId, ["owner", "manager"])
+          || (
+            hasVerifiedEmail()
+            && resource.data.email is string
+            && resource.data.email.lower() == authEmailLower()
+            && resource.data.status == "pending"
+          );
+
+        allow create: if hasRole(tenantId, ["owner"])
+          && request.resource.data.keys().hasAll([
+            "tenantId", "email", "role",
+            "status", "createdBy", "createdAt"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "tenantId", "email", "role",
+            "status", "createdBy", "createdAt"
+          ])
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyStringMax(request.resource.data.email, 254)
+          && request.resource.data.email == request.resource.data.email.lower()
+          && isStaffRole(request.resource.data.role)
+          && request.resource.data.status == "pending"
+          && request.resource.data.createdBy == request.auth.uid
+          && isTimestampMs(request.resource.data.createdAt);
+
+        allow update: if (
+          // Active owner cancels pending invitation
+          (
+            hasRole(tenantId, ["owner"])
+            && resource.data.status == "pending"
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(["status"])
+            && request.resource.data.status == "cancelled"
+          )
+          ||
+          // Invited verified employee accepts pending invitation
+          (
+            hasVerifiedEmail()
+            && resource.data.status == "pending"
+            && resource.data.tenantId == tenantId
+            && resource.data.email is string
+            && resource.data.email.lower() == authEmailLower()
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(["status", "acceptedBy", "acceptedAt"])
+            && request.resource.data.status == "accepted"
+            && request.resource.data.acceptedBy == request.auth.uid
+            && isTimestampMs(request.resource.data.acceptedAt)
+            && getAfter(userPath(request.auth.uid)).data.tenantId == tenantId
+            && getAfter(userPath(request.auth.uid)).data.role == resource.data.role
+            && getAfter(memberPath(tenantId, request.auth.uid)).data.invitationId == invitationId
+            && getAfter(memberPath(tenantId, request.auth.uid)).data.status == "active"
+            && getAfter(memberPath(tenantId, request.auth.uid)).data.role == resource.data.role
+          )
+        );
+
+        allow delete: if false;
+      }
+
+      // ----------------------------------------------------------------
+      // MEDICINES
+      // ----------------------------------------------------------------
+
+      match /medicines/{documentId} {
+        allow read: if isMember(tenantId);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && request.resource.data.tenantId == tenantId
+          && request.resource.data.id == documentId
+          && isNonEmptyStringMax(request.resource.data.name, 200)
+          && isOptionalStringMax(request.resource.data, "genericName", 200)
+          && isOptionalStringMax(request.resource.data, "manufacturer", 200)
+          && isOptionalStringMax(request.resource.data, "sku", 100)
+          && isOptionalStringMax(request.resource.data, "barcode", 100)
+          && isOptionalStringMax(request.resource.data, "hsnCode", 12)
+          && isOptionalStringMax(request.resource.data, "restrictedWarning", 400)
+          && isOptionalStringMax(request.resource.data, "classificationDecisionReason", 400)
+          && isOptionalStringMax(request.resource.data, "classificationReviewedBy", 128)
+          && (!("classificationReviewedAt" in request.resource.data) || isTimestampMs(request.resource.data.classificationReviewedAt))
+          && isOptionalGstRateBps(request.resource.data)
+          && (!("gstInclusive" in request.resource.data) || request.resource.data.gstInclusive is bool)
+          && (!("schedule" in request.resource.data) || isValidDrugSchedule(request.resource.data.schedule))
+          && isMedicineClassificationValidOnCreate(tenantId, request.resource.data)
+          && (!("barcodeType" in request.resource.data) || request.resource.data.barcodeType in ["EAN-13", "CODE128", "MANUAL"])
+          && (!("status" in request.resource.data) || request.resource.data.status in ["active", "inactive"])
+          && isTimestampMs(request.resource.data.createdAt)
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "name", "genericName", "manufacturer",
+            "sku", "category", "dosageForm", "strength", "packSize",
+            "barcode", "description", "prescriptionRequired", "status",
+            "schedule", "hsnCode", "gstRateBps", "gstInclusive",
+            "restrictedWarning", "barcodeType",
+            "classificationDecisionReason", "classificationReviewedBy",
+            "classificationReviewedAt", "createdAt", "updatedAt"
+          ]);
+
+        allow update: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && resource.data.tenantId == tenantId
+          && immutableFieldsUnchanged(["id", "tenantId", "createdAt"])
+          && isNonEmptyStringMax(request.resource.data.name, 200)
+          && isOptionalStringMax(request.resource.data, "genericName", 200)
+          && isOptionalStringMax(request.resource.data, "manufacturer", 200)
+          && isOptionalStringMax(request.resource.data, "sku", 100)
+          && isOptionalStringMax(request.resource.data, "barcode", 100)
+          && isOptionalStringMax(request.resource.data, "hsnCode", 12)
+          && isOptionalStringMax(request.resource.data, "restrictedWarning", 400)
+          && isOptionalStringMax(request.resource.data, "classificationDecisionReason", 400)
+          && isOptionalStringMax(request.resource.data, "classificationReviewedBy", 128)
+          && (!("classificationReviewedAt" in request.resource.data) || isTimestampMs(request.resource.data.classificationReviewedAt))
+          && isOptionalGstRateBps(request.resource.data)
+          && (!("gstInclusive" in request.resource.data) || request.resource.data.gstInclusive is bool)
+          && (!("schedule" in request.resource.data) || isValidDrugSchedule(request.resource.data.schedule))
+          && isMedicineClassificationValidOnUpdate(tenantId, resource.data, request.resource.data)
+          && (!("barcodeType" in request.resource.data) || request.resource.data.barcodeType in ["EAN-13", "CODE128", "MANUAL"])
+          && (!("status" in request.resource.data) || request.resource.data.status in ["active", "inactive"])
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "name", "genericName", "manufacturer",
+            "sku", "category", "dosageForm", "strength", "packSize",
+            "barcode", "description", "prescriptionRequired", "status",
+            "schedule", "hsnCode", "gstRateBps", "gstInclusive",
+            "restrictedWarning", "barcodeType",
+            "classificationDecisionReason", "classificationReviewedBy",
+            "classificationReviewedAt", "createdAt", "updatedAt"
+          ]);
+
+        allow delete: if hasRole(tenantId, ["owner", "manager"]);
+      }
+
+      // ----------------------------------------------------------------
+      // BATCHES
+      // ----------------------------------------------------------------
+
+      match /batches/{documentId} {
+        allow read: if isMember(tenantId);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "medicineId", "batchNumber",
+            "expiryMonth", "expiryYear", "mrpPaise", "purchasePaise",
+            "quantity", "createdAt", "updatedAt"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "medicineId", "batchNumber", "batchBarcode",
+            "expiryMonth", "expiryYear", "mrpPaise", "purchasePaise",
+            "quantity", "status", "recallReason", "recalledAt", "recalledBy",
+            "createdAt", "updatedAt"
+          ])
+          && isOptionalStringMax(request.resource.data, "batchBarcode", 100)
+          && isOptionalStringMax(request.resource.data, "recallReason", 400)
+          && (!("status" in request.resource.data) || isValidBatchStatus(request.resource.data.status))
+          && (!("recalledAt" in request.resource.data) || isTimestampMs(request.resource.data.recalledAt))
+          && (!("recalledBy" in request.resource.data) || request.resource.data.recalledBy == request.auth.uid)
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyString(request.resource.data.medicineId)
+          && existsAfter(medicinePath(tenantId, request.resource.data.medicineId))
+          && isNonEmptyStringMax(request.resource.data.batchNumber, 80)
+          && request.resource.data.expiryMonth is int
+          && request.resource.data.expiryMonth >= 1
+          && request.resource.data.expiryMonth <= 12
+          && request.resource.data.expiryYear is int
+          && request.resource.data.expiryYear >= 2000
+          && isNonNegInt(request.resource.data.mrpPaise)
+          && isNonNegInt(request.resource.data.purchasePaise)
+          && request.resource.data.purchasePaise <= request.resource.data.mrpPaise
+          && isNonNegInt(request.resource.data.quantity)
+          && isTimestampMs(request.resource.data.createdAt)
+          && isTimestampMs(request.resource.data.updatedAt);
+
+        // Direct batch mutations restricted to owner/manager/pharmacist only.
+        // Cashiers cannot decrement batches directly via client SDK because
+        // separate-document offline sync cannot bind quantity change to an atomic sale.
+        allow update: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && resource.data.tenantId == tenantId
+          && immutableFieldsUnchanged(["id", "tenantId", "medicineId", "createdAt"])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "medicineId", "batchNumber", "batchBarcode",
+            "expiryMonth", "expiryYear", "mrpPaise", "purchasePaise",
+            "quantity", "status", "recallReason", "recalledAt", "recalledBy",
+            "createdAt", "updatedAt"
+          ])
+          && isOptionalStringMax(request.resource.data, "batchBarcode", 100)
+          && isOptionalStringMax(request.resource.data, "recallReason", 400)
+          && (!("status" in request.resource.data) || isValidBatchStatus(request.resource.data.status))
+          && (!("recalledAt" in request.resource.data) || isTimestampMs(request.resource.data.recalledAt))
+          && (!("recalledBy" in request.resource.data) || request.resource.data.recalledBy == request.auth.uid)
+          && isNonEmptyStringMax(request.resource.data.batchNumber, 80)
+          && request.resource.data.expiryMonth is int
+          && request.resource.data.expiryMonth >= 1
+          && request.resource.data.expiryMonth <= 12
+          && request.resource.data.expiryYear is int
+          && request.resource.data.expiryYear >= 2000
+          && isNonNegInt(request.resource.data.mrpPaise)
+          && isNonNegInt(request.resource.data.purchasePaise)
+          && request.resource.data.purchasePaise <= request.resource.data.mrpPaise
+          && isNonNegInt(request.resource.data.quantity)
+          && isTimestampMs(request.resource.data.updatedAt);
+
+        // Only owner/manager may delete an empty batch record.
+        allow delete: if hasRole(tenantId, ["owner", "manager"])
+          && resource.data.quantity == 0;
+      }
+
+      // ----------------------------------------------------------------
+      // STOCK MOVEMENTS (strictly append-only)
+      // ----------------------------------------------------------------
+
+      match /stockMovements/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
+
+        allow create: if request.resource.data.keys().hasAll([
+            "id", "tenantId", "medicineId", "batchId", "type",
+            "quantityChange", "operationId", "createdAt", "createdBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "medicineId", "batchId", "type",
+            "quantityChange", "referenceId", "operationId", "note",
+            "createdAt", "createdBy"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyString(request.resource.data.medicineId)
+          && isNonEmptyString(request.resource.data.batchId)
+          && existsAfter(medicinePath(tenantId, request.resource.data.medicineId))
+          && existsAfter(batchPath(tenantId, request.resource.data.batchId))
+          && getAfter(batchPath(tenantId, request.resource.data.batchId)).data.medicineId == request.resource.data.medicineId
+          && isNonEmptyString(request.resource.data.operationId)
+          && request.resource.data.quantityChange is int
+          && request.resource.data.quantityChange != 0
+          && isTimestampMs(request.resource.data.createdAt)
+          && request.resource.data.createdBy == request.auth.uid
+          && (
+            (
+              hasRole(tenantId, ["owner", "manager", "pharmacist"])
+              && request.resource.data.type in ["purchase", "sale", "return", "adjustment", "damage"]
+            )
+            ||
+            (
+              hasRole(tenantId, ["cashier"])
+              && (
+                (request.resource.data.type == "sale" && request.resource.data.quantityChange < 0)
+                || (request.resource.data.type == "return" && request.resource.data.quantityChange > 0)
+              )
+            )
+          );
+
+        allow update, delete: if false;
+      }
+
+      // ----------------------------------------------------------------
+      // SALES & SALE ITEMS (strictly immutable)
+      // ----------------------------------------------------------------
+
+      match /sales/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "cashier", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist", "cashier"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "invoiceNumber", "customerName", "saleDate",
+            "subtotalPaise", "discountPaise", "taxPaise", "totalPaise",
+            "paidPaise", "duePaise", "paymentMethod", "status",
+            "createdAt", "updatedAt", "createdBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "invoiceNumber", "financialYear",
+            "customerId", "customerName", "customerPhone", "customerGstin",
+            "supplyType", "placeOfSupplyState", "prescriptionId",
+            "prescriptionReference", "saleDate", "items", "subtotalPaise",
+            "discountPaise", "taxPaise", "taxableValuePaise", "cgstPaise",
+            "sgstPaise", "igstPaise", "roundOffPaise", "totalPaise",
+            "paidPaise", "duePaise", "paymentMethod", "status", "cloudAuthStatus", "notes",
+            "createdAt", "updatedAt", "createdBy"
+          ])
+          && (!("cloudAuthStatus" in request.resource.data)
+            || request.resource.data.cloudAuthStatus in ["cloud_verified", "local_unrestricted"])
+          && isOptionalStringMax(request.resource.data, "financialYear", 16)
+          && isOptionalStringMax(request.resource.data, "customerGstin", 20)
+          && isOptionalStringMax(request.resource.data, "placeOfSupplyState", 80)
+          && isOptionalStringMax(request.resource.data, "prescriptionId", 128)
+          && isOptionalStringMax(request.resource.data, "prescriptionReference", 80)
+          && (!("supplyType" in request.resource.data) || isValidSupplyType(request.resource.data.supplyType))
+          && isOptionalNonNegInt(request.resource.data, "taxableValuePaise")
+          && isOptionalNonNegInt(request.resource.data, "cgstPaise")
+          && isOptionalNonNegInt(request.resource.data, "sgstPaise")
+          && isOptionalNonNegInt(request.resource.data, "igstPaise")
+          && isOptionalSignedInt(request.resource.data, "roundOffPaise")
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyStringMax(request.resource.data.invoiceNumber, 80)
+          && isNonEmptyStringMax(request.resource.data.customerName, 160)
+          && isTimestampMs(request.resource.data.saleDate)
+          && isNonNegInt(request.resource.data.subtotalPaise)
+          && isNonNegInt(request.resource.data.discountPaise)
+          && isNonNegInt(request.resource.data.taxPaise)
+          && isNonNegInt(request.resource.data.totalPaise)
+          && isNonNegInt(request.resource.data.paidPaise)
+          && isNonNegInt(request.resource.data.duePaise)
+          && request.resource.data.discountPaise <= request.resource.data.subtotalPaise
+          && (request.resource.data.subtotalPaise - request.resource.data.discountPaise + request.resource.data.taxPaise == request.resource.data.totalPaise)
+          && (request.resource.data.paidPaise + request.resource.data.duePaise == request.resource.data.totalPaise)
+          && (!("customerId" in request.resource.data)
+            || (request.resource.data.customerId is string
+              && request.resource.data.customerId.size() > 0
+              && existsAfter(customerPath(tenantId, request.resource.data.customerId))))
+          && isValidPaymentMethod(request.resource.data.paymentMethod)
+          && request.resource.data.status in ["completed", "cancelled"]
+          && isTimestampMs(request.resource.data.createdAt)
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.createdBy == request.auth.uid;
+
+        allow update, delete: if false;
+      }
+
+      match /saleItems/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "cashier", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist", "cashier"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "saleId", "medicineId", "batchId",
+            "medicineName", "batchNumber", "expiryMonth", "expiryYear",
+            "quantity", "unitPricePaise", "discountPaise", "taxPaise",
+            "lineTotalPaise", "createdAt"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "saleId", "medicineId", "batchId",
+            "medicineName", "batchNumber", "expiryMonth", "expiryYear",
+            "quantity", "unitPricePaise", "discountPaise", "taxPaise",
+            "lineTotalPaise", "hsnCode", "gstRateBps", "gstInclusive",
+            "taxableValuePaise", "cgstPaise", "sgstPaise", "igstPaise",
+            "schedule", "drugLicenceId", "restrictedRegisterId", "createdAt"
+          ])
+          && isOptionalStringMax(request.resource.data, "hsnCode", 12)
+          && isOptionalStringMax(request.resource.data, "drugLicenceId", 128)
+          && isOptionalStringMax(request.resource.data, "restrictedRegisterId", 128)
+          && isOptionalGstRateBps(request.resource.data)
+          && (!("gstInclusive" in request.resource.data) || request.resource.data.gstInclusive is bool)
+          && (!("schedule" in request.resource.data) || isValidDrugSchedule(request.resource.data.schedule))
+          && isOptionalNonNegInt(request.resource.data, "taxableValuePaise")
+          && isOptionalNonNegInt(request.resource.data, "cgstPaise")
+          && isOptionalNonNegInt(request.resource.data, "sgstPaise")
+          && isOptionalNonNegInt(request.resource.data, "igstPaise")
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyString(request.resource.data.saleId)
+          && isNonEmptyString(request.resource.data.medicineId)
+          && isNonEmptyString(request.resource.data.batchId)
+          && isBatchSellable(
+            getAfter(batchPath(tenantId, request.resource.data.batchId)).data,
+            request.resource.data.medicineId
+          )
+          && isSaleItemScheduleAuthorized(
+            tenantId,
+            request.resource.data.saleId,
+            request.resource.data.medicineId,
+            request.resource.data
+          )
+          && isPosInt(request.resource.data.quantity)
+          && isNonNegInt(request.resource.data.unitPricePaise)
+          && isNonNegInt(request.resource.data.discountPaise)
+          && request.resource.data.discountPaise
+            <= (request.resource.data.quantity * request.resource.data.unitPricePaise)
+          && isNonNegInt(request.resource.data.taxPaise)
+          && isNonNegInt(request.resource.data.lineTotalPaise)
+          && (
+            (
+              ("taxableValuePaise" in request.resource.data)
+              && request.resource.data.lineTotalPaise
+                == (request.resource.data.taxableValuePaise + request.resource.data.taxPaise)
+              && (
+                request.resource.data.get("cgstPaise", 0)
+                + request.resource.data.get("sgstPaise", 0)
+                + request.resource.data.get("igstPaise", 0)
+                == request.resource.data.taxPaise
+              )
+            )
+            || (
+              !("taxableValuePaise" in request.resource.data)
+              && (
+                request.resource.data.lineTotalPaise
+                  == (request.resource.data.quantity * request.resource.data.unitPricePaise)
+                    - request.resource.data.discountPaise
+                    + request.resource.data.taxPaise
+                || request.resource.data.lineTotalPaise
+                  == (request.resource.data.quantity * request.resource.data.unitPricePaise)
+                    - request.resource.data.discountPaise
+              )
+            )
+          )
+          && isTimestampMs(request.resource.data.createdAt);
+
+        allow update, delete: if false;
+      }
+
+      // ----------------------------------------------------------------
+      // PURCHASES & PURCHASE ITEMS (strictly immutable)
+      // ----------------------------------------------------------------
+
+      match /purchases/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "invoiceNumber", "supplierId", "supplierName",
+            "purchaseDate", "subtotalPaise", "discountPaise", "taxPaise",
+            "totalPaise", "paidPaise", "duePaise", "status",
+            "createdAt", "updatedAt", "createdBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "invoiceNumber", "supplierId", "supplierName",
+            "supplierGstin", "purchaseDate", "financialYear", "supplyType",
+            "placeOfSupplyState", "items", "subtotalPaise", "discountPaise",
+            "taxPaise", "taxableValuePaise", "cgstPaise", "sgstPaise",
+            "igstPaise", "roundOffPaise", "totalPaise", "paidPaise",
+            "duePaise", "paymentMethod", "status", "notes", "createdAt", "updatedAt", "createdBy"
+          ])
+          && isOptionalStringMax(request.resource.data, "supplierGstin", 20)
+          && isOptionalStringMax(request.resource.data, "financialYear", 16)
+          && isOptionalStringMax(request.resource.data, "placeOfSupplyState", 80)
+          && (!("supplyType" in request.resource.data) || isValidSupplyType(request.resource.data.supplyType))
+          && (!("paymentMethod" in request.resource.data) || isValidPaymentMethod(request.resource.data.paymentMethod))
+          && isOptionalNonNegInt(request.resource.data, "taxableValuePaise")
+          && isOptionalNonNegInt(request.resource.data, "cgstPaise")
+          && isOptionalNonNegInt(request.resource.data, "sgstPaise")
+          && isOptionalNonNegInt(request.resource.data, "igstPaise")
+          && isOptionalSignedInt(request.resource.data, "roundOffPaise")
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyStringMax(request.resource.data.invoiceNumber, 80)
+          && isNonEmptyString(request.resource.data.supplierId)
+          && existsAfter(supplierPath(tenantId, request.resource.data.supplierId))
+          && isNonEmptyStringMax(request.resource.data.supplierName, 160)
+          && isTimestampMs(request.resource.data.purchaseDate)
+          && isNonNegInt(request.resource.data.subtotalPaise)
+          && isNonNegInt(request.resource.data.discountPaise)
+          && isNonNegInt(request.resource.data.taxPaise)
+          && isNonNegInt(request.resource.data.totalPaise)
+          && isNonNegInt(request.resource.data.paidPaise)
+          && isNonNegInt(request.resource.data.duePaise)
+          && request.resource.data.discountPaise <= request.resource.data.subtotalPaise
+          && (request.resource.data.subtotalPaise - request.resource.data.discountPaise + request.resource.data.taxPaise == request.resource.data.totalPaise)
+          && (request.resource.data.paidPaise + request.resource.data.duePaise == request.resource.data.totalPaise)
+          && request.resource.data.status in ["draft", "completed", "cancelled"]
+          && isTimestampMs(request.resource.data.createdAt)
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.createdBy == request.auth.uid;
+
+        allow update, delete: if false;
+      }
+
+      match /purchaseItems/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "purchaseId", "medicineId", "batchId",
+            "medicineName", "batchNumber", "expiryMonth", "expiryYear",
+            "quantity", "purchasePricePaise", "mrpPaise", "discountPaise",
+            "taxPaise", "lineTotalPaise", "createdAt"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "purchaseId", "medicineId", "batchId",
+            "medicineName", "batchNumber", "expiryMonth", "expiryYear",
+            "quantity", "purchasePricePaise", "mrpPaise", "discountPaise",
+            "taxPaise", "lineTotalPaise", "hsnCode", "gstRateBps",
+            "gstInclusive", "taxableValuePaise", "cgstPaise", "sgstPaise",
+            "igstPaise", "createdAt"
+          ])
+          && isOptionalStringMax(request.resource.data, "hsnCode", 12)
+          && isOptionalGstRateBps(request.resource.data)
+          && (!("gstInclusive" in request.resource.data) || request.resource.data.gstInclusive is bool)
+          && isOptionalNonNegInt(request.resource.data, "taxableValuePaise")
+          && isOptionalNonNegInt(request.resource.data, "cgstPaise")
+          && isOptionalNonNegInt(request.resource.data, "sgstPaise")
+          && isOptionalNonNegInt(request.resource.data, "igstPaise")
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyString(request.resource.data.purchaseId)
+          && existsAfter(purchasePath(tenantId, request.resource.data.purchaseId))
+          && isNonEmptyString(request.resource.data.medicineId)
+          && isNonEmptyString(request.resource.data.batchId)
+          && existsAfter(batchPath(tenantId, request.resource.data.batchId))
+          && isPosInt(request.resource.data.quantity)
+          && isNonNegInt(request.resource.data.purchasePricePaise)
+          && isNonNegInt(request.resource.data.mrpPaise)
+          && request.resource.data.purchasePricePaise <= request.resource.data.mrpPaise
+          && isNonNegInt(request.resource.data.discountPaise)
+          && isNonNegInt(request.resource.data.taxPaise)
+          && isNonNegInt(request.resource.data.lineTotalPaise)
+          && isTimestampMs(request.resource.data.createdAt);
+
+        allow update, delete: if false;
+      }
+
+      // ----------------------------------------------------------------
+      // SALES RETURNS & SALES RETURN ITEMS (strictly immutable)
+      // ----------------------------------------------------------------
+
+      match /salesReturns/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "cashier", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist", "cashier"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "saleId", "invoiceNumber", "customerName",
+            "returnDate", "totalReturnPaise", "refundMethod", "status",
+            "reason", "notes", "createdAt", "createdBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "saleId", "invoiceNumber", "customerId",
+            "customerName", "returnDate", "items", "totalReturnPaise",
+            "refundMethod", "status", "reason", "notes",
+            "createdAt", "createdBy"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyString(request.resource.data.saleId)
+          && existsAfter(salePath(tenantId, request.resource.data.saleId))
+          && isNonEmptyStringMax(request.resource.data.invoiceNumber, 80)
+          && isValidDateKey(request.resource.data.returnDate)
+          && isPosInt(request.resource.data.totalReturnPaise)
+          && isValidPaymentMethod(request.resource.data.refundMethod)
+          && request.resource.data.status in ["completed", "cancelled"]
+          && isTimestampMs(request.resource.data.createdAt)
+          && request.resource.data.createdBy == request.auth.uid;
+
+        allow update, delete: if false;
+      }
+
+      match /salesReturnItems/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "cashier", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist", "cashier"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "returnId", "saleId", "saleItemId",
+            "medicineId", "batchId", "medicineName", "batchNumber",
+            "quantity", "unitPricePaise", "returnAmountPaise",
+            "restockable", "createdAt"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "returnId", "saleId", "saleItemId",
+            "medicineId", "batchId", "medicineName", "batchNumber",
+            "quantity", "unitPricePaise", "returnAmountPaise",
+            "restockable", "createdAt"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyString(request.resource.data.returnId)
+          && existsAfter(salesReturnPath(tenantId, request.resource.data.returnId))
+          && isPosInt(request.resource.data.quantity)
+          && isNonNegInt(request.resource.data.unitPricePaise)
+          && isNonNegInt(request.resource.data.returnAmountPaise)
+          && request.resource.data.restockable is bool
+          && isTimestampMs(request.resource.data.createdAt);
+
+        allow update, delete: if false;
+      }
+
+      // ----------------------------------------------------------------
+      // PURCHASE RETURNS & PURCHASE RETURN ITEMS (strictly immutable)
+      // ----------------------------------------------------------------
+
+      match /purchaseReturns/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "purchaseId", "invoiceNumber", "supplierId",
+            "supplierName", "returnDate", "totalReturnPaise", "status",
+            "reason", "notes", "createdAt", "createdBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "purchaseId", "invoiceNumber", "supplierId",
+            "supplierName", "returnDate", "items", "totalReturnPaise",
+            "status", "reason", "notes", "createdAt", "createdBy"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyString(request.resource.data.purchaseId)
+          && isNonEmptyString(request.resource.data.supplierId)
+          && existsAfter(purchasePath(tenantId, request.resource.data.purchaseId))
+          && existsAfter(supplierPath(tenantId, request.resource.data.supplierId))
+          && isValidDateKey(request.resource.data.returnDate)
+          && isPosInt(request.resource.data.totalReturnPaise)
+          && request.resource.data.status in ["completed", "cancelled"]
+          && isTimestampMs(request.resource.data.createdAt)
+          && request.resource.data.createdBy == request.auth.uid;
+
+        allow update, delete: if false;
+      }
+
+      match /purchaseReturnItems/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "returnId", "purchaseId", "purchaseItemId",
+            "medicineId", "batchId", "medicineName", "batchNumber",
+            "quantity", "purchasePricePaise", "returnAmountPaise", "createdAt"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "returnId", "purchaseId", "purchaseItemId",
+            "medicineId", "batchId", "medicineName", "batchNumber",
+            "quantity", "purchasePricePaise", "returnAmountPaise", "createdAt"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyString(request.resource.data.returnId)
+          && existsAfter(purchaseReturnPath(tenantId, request.resource.data.returnId))
+          && isPosInt(request.resource.data.quantity)
+          && isNonNegInt(request.resource.data.purchasePricePaise)
+          && isNonNegInt(request.resource.data.returnAmountPaise)
+          && isTimestampMs(request.resource.data.createdAt);
+
+        allow update, delete: if false;
+      }
+
+      // ----------------------------------------------------------------
+      // PAYMENT LEDGER (strictly immutable; cashier scoped to customer only)
+      // ----------------------------------------------------------------
+
+      match /paymentLedger/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "accountant"])
+          || (
+            hasRole(tenantId, ["cashier"])
+            && resource.data.partyType == "customer"
+          );
+
+        allow create: if request.resource.data.keys().hasAll([
+            "id", "tenantId", "partyType", "partyId", "partyName",
+            "entryType", "amountPaise", "allocatedPaise", "advancePaise",
+            "paymentMethod", "notes", "transactionDate",
+            "createdAt", "createdBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "partyType", "partyId", "partyName",
+            "entryType", "amountPaise", "allocatedPaise", "advancePaise",
+            "paymentMethod", "referenceId", "referenceNumber", "notes",
+            "transactionDate", "createdAt", "createdBy"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyString(request.resource.data.partyId)
+          && isNonEmptyStringMax(request.resource.data.partyName, 160)
+          && isPosInt(request.resource.data.amountPaise)
+          && isNonNegInt(request.resource.data.allocatedPaise)
+          && isNonNegInt(request.resource.data.advancePaise)
+          && (request.resource.data.allocatedPaise + request.resource.data.advancePaise <= request.resource.data.amountPaise)
+          && (
+            !(request.resource.data.entryType in [
+              "customer_receipt",
+              "supplier_payment",
+              "sales_return_credit",
+              "purchase_return_credit"
+            ])
+            || (request.resource.data.allocatedPaise + request.resource.data.advancePaise == request.resource.data.amountPaise)
+          )
+          && isValidPaymentMethod(request.resource.data.paymentMethod)
+          && isValidDateKey(request.resource.data.transactionDate)
+          && isTimestampMs(request.resource.data.createdAt)
+          && request.resource.data.createdBy == request.auth.uid
+          && (
+            (
+              request.resource.data.partyType == "customer"
+              && existsAfter(customerPath(tenantId, request.resource.data.partyId))
+              && request.resource.data.entryType in [
+                "customer_receipt",
+                "sales_return_credit",
+                "sales_return_refund",
+                "customer_opening_balance",
+                "customer_opening_adjustment",
+                "customer_receipt_reversal"
+              ]
+              && (
+                hasRole(tenantId, ["owner", "manager", "accountant"])
+                || (
+                  hasRole(tenantId, ["cashier"])
+                  && request.resource.data.entryType in [
+                    "customer_receipt",
+                    "sales_return_credit",
+                    "sales_return_refund"
+                  ]
+                )
+              )
+            )
+            ||
+            (
+              request.resource.data.partyType == "supplier"
+              && existsAfter(supplierPath(tenantId, request.resource.data.partyId))
+              && request.resource.data.entryType in [
+                "supplier_payment",
+                "purchase_return_credit",
+                "supplier_opening_balance",
+                "supplier_opening_adjustment",
+                "supplier_payment_reversal"
+              ]
+              && hasRole(tenantId, ["owner", "manager", "accountant"])
+            )
+          );
+
+        allow update, delete: if false;
+      }
+
+      // ----------------------------------------------------------------
+      // PAYMENT ALLOCATIONS (strictly immutable append-only ledger links)
+      // ----------------------------------------------------------------
+
+      match /paymentAllocations/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "accountant"])
+          || (
+            hasRole(tenantId, ["cashier"])
+            && resource.data.partyType == "customer"
+          );
+
+        allow create: if request.resource.data.keys().hasAll([
+            "id", "tenantId", "operationId", "ledgerEntryId", "partyType",
+            "partyId", "targetType", "targetId", "amountPaise", "direction",
+            "createdAt", "createdBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "operationId", "ledgerEntryId", "partyType",
+            "partyId", "targetType", "targetId", "amountPaise", "direction",
+            "createdAt", "createdBy", "notes"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyStringMax(request.resource.data.operationId, 128)
+          && isNonEmptyStringMax(request.resource.data.ledgerEntryId, 128)
+          && isNonEmptyString(request.resource.data.partyId)
+          && isNonEmptyString(request.resource.data.targetId)
+          && isPosInt(request.resource.data.amountPaise)
+          && request.resource.data.direction in ["apply", "reverse"]
+          && isOptionalStringMax(request.resource.data, "notes", 500)
+          && isTimestampMs(request.resource.data.createdAt)
+          && request.resource.data.createdBy == request.auth.uid
+          && (
+            (
+              request.resource.data.partyType == "customer"
+              && request.resource.data.targetType in ["sale", "opening_balance"]
+              && (
+                hasRole(tenantId, ["owner", "manager", "accountant"])
+                || (
+                  hasRole(tenantId, ["cashier"])
+                  && request.resource.data.direction == "apply"
+                )
+              )
+            )
+            ||
+            (
+              request.resource.data.partyType == "supplier"
+              && request.resource.data.targetType in ["purchase", "opening_balance"]
+              && hasRole(tenantId, ["owner", "manager", "accountant"])
+            )
+          );
+
+        allow update, delete: if false;
+      }
+
+      // ----------------------------------------------------------------
+      // CUSTOMERS
+      // ----------------------------------------------------------------
+
+      match /customers/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "cashier", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "cashier"])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyStringMax(request.resource.data.name, 160)
+          && isNonEmptyStringMax(request.resource.data.phone, 24)
+          && isNonNegInt(request.resource.data.openingBalancePaise)
+          && request.resource.data.status in ["active", "inactive"]
+          && isTimestampMs(request.resource.data.createdAt)
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "name", "phone", "alternatePhone", "email",
+            "address", "city", "state", "postalCode", "openingBalancePaise",
+            "status", "notes", "createdAt", "updatedAt", "createdBy"
+          ]);
+
+        allow update: if hasRole(tenantId, ["owner", "manager", "cashier"])
+          && resource.data.tenantId == tenantId
+          && immutableFieldsUnchanged(["id", "tenantId", "createdAt", "createdBy"])
+          && isNonEmptyStringMax(request.resource.data.name, 160)
+          && isNonEmptyStringMax(request.resource.data.phone, 24)
+          && isNonNegInt(request.resource.data.openingBalancePaise)
+          && request.resource.data.status in ["active", "inactive"]
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "name", "phone", "alternatePhone", "email",
+            "address", "city", "state", "postalCode", "openingBalancePaise",
+            "status", "notes", "createdAt", "updatedAt", "createdBy"
+          ]);
+
+        allow delete: if hasRole(tenantId, ["owner", "manager"]);
+      }
+
+      // ----------------------------------------------------------------
+      // SUPPLIERS
+      // ----------------------------------------------------------------
+
+      match /suppliers/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyStringMax(request.resource.data.name, 160)
+          && isNonEmptyStringMax(request.resource.data.phone, 24)
+          && isNonNegInt(request.resource.data.openingBalancePaise)
+          && request.resource.data.status in ["active", "inactive"]
+          && isTimestampMs(request.resource.data.createdAt)
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "name", "companyName", "phone",
+            "alternatePhone", "email", "gstin", "address", "city",
+            "state", "postalCode", "openingBalancePaise", "status",
+            "notes", "createdAt", "updatedAt", "createdBy"
+          ]);
+
+        allow update: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && resource.data.tenantId == tenantId
+          && immutableFieldsUnchanged(["id", "tenantId", "createdAt", "createdBy"])
+          && isNonEmptyStringMax(request.resource.data.name, 160)
+          && isNonEmptyStringMax(request.resource.data.phone, 24)
+          && isNonNegInt(request.resource.data.openingBalancePaise)
+          && request.resource.data.status in ["active", "inactive"]
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "name", "companyName", "phone",
+            "alternatePhone", "email", "gstin", "address", "city",
+            "state", "postalCode", "openingBalancePaise", "status",
+            "notes", "createdAt", "updatedAt", "createdBy"
+          ]);
+
+        allow delete: if hasRole(tenantId, ["owner", "manager"]);
+      }
+
+      // ----------------------------------------------------------------
+      // EXPENSES
+      // ----------------------------------------------------------------
+
+      match /expenses/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "accountant"])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && request.resource.data.category in [
+            "rent", "salary", "electricity", "transport",
+            "maintenance", "office_supplies", "other"
+          ]
+          && isNonEmptyStringMax(request.resource.data.title, 200)
+          && isPosInt(request.resource.data.amountPaise)
+          && isValidPaymentMethod(request.resource.data.paymentMethod)
+          && isTimestampMs(request.resource.data.expenseDate)
+          && isTimestampMs(request.resource.data.createdAt)
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "category", "title", "amountPaise",
+            "paymentMethod", "expenseDate", "description",
+            "referenceNumber", "createdAt", "updatedAt", "createdBy"
+          ]);
+
+        allow update: if hasRole(tenantId, ["owner", "manager"])
+          && resource.data.tenantId == tenantId
+          && immutableFieldsUnchanged(["id", "tenantId", "createdAt", "createdBy"])
+          && request.resource.data.category in [
+            "rent", "salary", "electricity", "transport",
+            "maintenance", "office_supplies", "other"
+          ]
+          && isNonEmptyStringMax(request.resource.data.title, 200)
+          && isPosInt(request.resource.data.amountPaise)
+          && isValidPaymentMethod(request.resource.data.paymentMethod)
+          && isTimestampMs(request.resource.data.expenseDate)
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "category", "title", "amountPaise",
+            "paymentMethod", "expenseDate", "description",
+            "referenceNumber", "createdAt", "updatedAt", "createdBy"
+          ]);
+
+        allow delete: if hasRole(tenantId, ["owner", "manager"]);
+      }
+
+      // ----------------------------------------------------------------
+      // AUDIT LOGS (strictly append-only; actor cannot be spoofed)
+      // ----------------------------------------------------------------
+
+      match /auditLogs/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager"]);
+
+        allow create: if isMember(tenantId)
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "entity", "entityId", "action",
+            "description", "performedBy", "performedByName", "createdAt"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "entity", "entityId", "action",
+            "description", "performedBy", "performedByName",
+            "createdAt", "metadata"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && request.resource.data.entity in [
+            "medicine", "batch", "sale", "purchase", "expense",
+            "customer", "supplier", "staff", "store", "user",
+            "system", "sales_return", "purchase_return", "payment_ledger",
+            "drug_licence", "prescription", "restricted_register",
+            "gst_note", "barcode",
+            "account", "journal_entry", "reconciliation", "backup"
+          ]
+          && isNonEmptyString(request.resource.data.entityId)
+          && request.resource.data.action in [
+            "create", "update", "delete", "approve", "reject",
+            "suspend", "activate", "login", "logout", "role_change",
+            "status_change", "return", "payment", "opening_balance",
+            "reversal", "adjustment", "recall", "dispense",
+            "licence_status", "print", "export",
+            "post", "reconcile", "close", "reopen", "restore", "validate"
+          ]
+          && isNonEmptyStringMax(request.resource.data.description, 500)
+          && (
+            request.resource.data.performedBy == request.auth.uid
+            || (
+              hasRole(tenantId, ["owner", "manager"])
+              && isNonEmptyStringMax(request.resource.data.performedBy, 128)
+              && exists(memberPath(tenantId, request.resource.data.performedBy))
+            )
+          )
+          && isNonEmptyStringMax(request.resource.data.performedByName, 160)
+          && isTimestampMs(request.resource.data.createdAt)
+          && (!("metadata" in request.resource.data) || request.resource.data.metadata is map);
+
+        allow update, delete: if false;
+      }
+
+      // ----------------------------------------------------------------
+      // DRUG LICENCES (owner/manager write; pharmacist/accountant read)
+      // ----------------------------------------------------------------
+
+      match /drugLicences/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "licenceNumber", "category", "licenceType",
+            "issuingAuthority", "state", "issueDate", "status",
+            "createdAt", "updatedAt", "createdBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "licenceNumber", "category", "licenceType",
+            "permittedActivities", "issuingAuthority", "state", "issueDate",
+            "validUntil", "retentionFeeDueDate", "documentRef", "pharmacistName",
+            "pharmacistRegNo", "pharmacistQualification", "pharmacistUserId",
+            "authorizedDispenserIds", "pharmacistVerificationStatus",
+            "pharmacistVerifiedAt", "pharmacistVerifiedBy",
+            "pharmacistVerificationNote", "status", "notes",
+            "createdAt", "updatedAt", "createdBy", "updatedBy"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyStringMax(request.resource.data.licenceNumber, 80)
+          && request.resource.data.category in [
+            "form_20", "form_21", "form_20B", "form_21B",
+            "form_20F", "form_20G", "other"
+          ]
+          && request.resource.data.licenceType in ["retail", "wholesale", "restricted"]
+          && (!("permittedActivities" in request.resource.data)
+            || (request.resource.data.permittedActivities is list
+              && request.resource.data.permittedActivities.size() <= 6))
+          && (!("authorizedDispenserIds" in request.resource.data)
+            || (request.resource.data.authorizedDispenserIds is list
+              && request.resource.data.authorizedDispenserIds.size() <= 50))
+          && isNonEmptyStringMax(request.resource.data.issuingAuthority, 160)
+          && isNonEmptyStringMax(request.resource.data.state, 80)
+          && isValidDateKey(request.resource.data.issueDate)
+          && (!("validUntil" in request.resource.data) || isValidDateKey(request.resource.data.validUntil))
+          && (!("retentionFeeDueDate" in request.resource.data) || isValidDateKey(request.resource.data.retentionFeeDueDate))
+          && (
+            !(request.resource.data.status in ["active", "expiring_soon"])
+            || isLicenceNotExpired(request.resource.data)
+          )
+          && isOptionalStringMax(request.resource.data, "documentRef", 200)
+          && isOptionalStringMax(request.resource.data, "pharmacistName", 160)
+          && isOptionalStringMax(request.resource.data, "pharmacistRegNo", 80)
+          && isOptionalStringMax(request.resource.data, "pharmacistQualification", 120)
+          && isOptionalStringMax(request.resource.data, "pharmacistUserId", 128)
+          && (!("pharmacistVerificationStatus" in request.resource.data)
+            || request.resource.data.pharmacistVerificationStatus in ["unverified", "pending_review"])
+          && isOptionalStringMax(request.resource.data, "pharmacistVerificationNote", 500)
+          && isOptionalStringMax(request.resource.data, "notes", 500)
+          && request.resource.data.status in [
+            "active", "expiring_soon", "expired",
+            "renewal_pending", "suspended", "surrendered"
+          ]
+          && isTimestampMs(request.resource.data.createdAt)
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.createdBy == request.auth.uid;
+
+        allow update: if hasRole(tenantId, ["owner", "manager"])
+          && resource.data.tenantId == tenantId
+          && immutableFieldsUnchanged(["id", "tenantId", "createdAt", "createdBy"])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "licenceNumber", "category", "licenceType",
+            "permittedActivities", "issuingAuthority", "state", "issueDate",
+            "validUntil", "retentionFeeDueDate", "documentRef", "pharmacistName",
+            "pharmacistRegNo", "pharmacistQualification", "pharmacistUserId",
+            "authorizedDispenserIds", "pharmacistVerificationStatus",
+            "pharmacistVerifiedAt", "pharmacistVerifiedBy",
+            "pharmacistVerificationNote", "status", "notes",
+            "createdAt", "updatedAt", "createdBy", "updatedBy"
+          ])
+          && isNonEmptyStringMax(request.resource.data.licenceNumber, 80)
+          && isNonEmptyStringMax(request.resource.data.issuingAuthority, 160)
+          && isNonEmptyStringMax(request.resource.data.state, 80)
+          && request.resource.data.category in [
+            "form_20", "form_21", "form_20B", "form_21B",
+            "form_20F", "form_20G", "other"
+          ]
+          && request.resource.data.licenceType in ["retail", "wholesale", "restricted"]
+          && (!("permittedActivities" in request.resource.data)
+            || (request.resource.data.permittedActivities is list
+              && request.resource.data.permittedActivities.size() <= 6))
+          && (!("authorizedDispenserIds" in request.resource.data)
+            || (request.resource.data.authorizedDispenserIds is list
+              && request.resource.data.authorizedDispenserIds.size() <= 50))
+          && request.resource.data.status in [
+            "active", "expiring_soon", "expired",
+            "renewal_pending", "suspended", "surrendered"
+          ]
+          && isValidDateKey(request.resource.data.issueDate)
+          && (!("validUntil" in request.resource.data) || isValidDateKey(request.resource.data.validUntil))
+          && (!("retentionFeeDueDate" in request.resource.data) || isValidDateKey(request.resource.data.retentionFeeDueDate))
+          && (
+            !(request.resource.data.status in ["active", "expiring_soon"])
+            || isLicenceNotExpired(request.resource.data)
+          )
+          && isOptionalStringMax(request.resource.data, "documentRef", 200)
+          && isOptionalStringMax(request.resource.data, "pharmacistName", 160)
+          && isOptionalStringMax(request.resource.data, "pharmacistRegNo", 80)
+          && isOptionalStringMax(request.resource.data, "pharmacistQualification", 120)
+          && isOptionalStringMax(request.resource.data, "pharmacistUserId", 128)
+          && (!("pharmacistVerificationStatus" in request.resource.data)
+            || isValidPharmacistVerificationStatus(request.resource.data.pharmacistVerificationStatus))
+          && (
+            !("pharmacistVerificationStatus" in request.resource.data)
+            || !(request.resource.data.pharmacistVerificationStatus in ["manually_verified", "rejected"])
+            || (
+              ("pharmacistVerifiedBy" in request.resource.data)
+              && request.resource.data.pharmacistVerifiedBy == request.auth.uid
+              && ("pharmacistVerifiedAt" in request.resource.data)
+              && isTimestampMs(request.resource.data.pharmacistVerifiedAt)
+              && ("pharmacistRegNo" in request.resource.data)
+              && isNonEmptyStringMax(request.resource.data.pharmacistRegNo, 80)
+            )
+            || (
+              ("pharmacistVerificationStatus" in resource.data)
+              && request.resource.data.pharmacistVerificationStatus == resource.data.pharmacistVerificationStatus
+              && request.resource.data.get("pharmacistVerifiedBy", "") == resource.data.get("pharmacistVerifiedBy", "")
+              && request.resource.data.get("pharmacistVerifiedAt", 0) == resource.data.get("pharmacistVerifiedAt", 0)
+              && request.resource.data.get("pharmacistRegNo", "") == resource.data.get("pharmacistRegNo", "")
+              && request.resource.data.get("pharmacistQualification", "") == resource.data.get("pharmacistQualification", "")
+              && request.resource.data.get("pharmacistUserId", "") == resource.data.get("pharmacistUserId", "")
+            )
+          )
+          // Changing registration number, qualification, OR bound pharmacistUserId MUST reset verification to unverified.
+          && (
+            (
+              request.resource.data.get("pharmacistRegNo", "") == resource.data.get("pharmacistRegNo", "")
+              && request.resource.data.get("pharmacistQualification", "") == resource.data.get("pharmacistQualification", "")
+              && request.resource.data.get("pharmacistUserId", "") == resource.data.get("pharmacistUserId", "")
+            )
+            || (request.resource.data.get("pharmacistVerificationStatus", "unverified") == "unverified")
+          )
+          && isOptionalStringMax(request.resource.data, "pharmacistVerificationNote", 500)
+          && isOptionalStringMax(request.resource.data, "notes", 500)
+          && isTimestampMs(request.resource.data.updatedAt)
+          && (!("updatedBy" in request.resource.data) || request.resource.data.updatedBy == request.auth.uid);
+
+        allow delete: if false;
+      }
+
+      // ----------------------------------------------------------------
+      // PRESCRIPTIONS (strictly immutable Rule 65 records)
+      // ----------------------------------------------------------------
+
+      match /prescriptions/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "cashier", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "referenceNumber", "prescriptionDate",
+            "doctorName", "patientName", "items", "refillCount",
+            "createdAt", "createdBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "referenceNumber", "prescriptionDate",
+            "validUntil", "doctorName", "doctorRegistrationNo", "doctorAddress",
+            "customerId", "patientName", "patientAddress", "items",
+            "isDuplicateRetained", "allowRefill", "maxRefills",
+            "refillCount", "documentRef", "notes", "createdAt", "createdBy"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyStringMax(request.resource.data.referenceNumber, 80)
+          && isValidDateKey(request.resource.data.prescriptionDate)
+          && (!("validUntil" in request.resource.data) || isValidDateKey(request.resource.data.validUntil))
+          && isNonEmptyStringMax(request.resource.data.doctorName, 160)
+          && isNonEmptyStringMax(request.resource.data.patientName, 160)
+          && request.resource.data.items is list
+          && request.resource.data.items.size() > 0
+          && request.resource.data.items.size() <= 50
+          && isNonNegInt(request.resource.data.refillCount)
+          && isTimestampMs(request.resource.data.createdAt)
+          && request.resource.data.createdBy == request.auth.uid;
+
+        allow update, delete: if false;
+      }
+
+      // ----------------------------------------------------------------
+      // PRESCRIPTION USAGE COUNTERS (monotonic multi-device refill guard)
+      // ----------------------------------------------------------------
+
+      match /prescriptionUsage/{usageId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "cashier", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "prescriptionId", "medicineId",
+            "maxAuthorizedQty", "dispensedQty", "lastSaleId",
+            "updatedAt", "updatedBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "prescriptionId", "medicineId",
+            "maxAuthorizedQty", "dispensedQty", "lastSaleId",
+            "updatedAt", "updatedBy"
+          ])
+          && request.resource.data.id == usageId
+          && request.resource.data.tenantId == tenantId
+          && usageId == (request.resource.data.prescriptionId + "__" + request.resource.data.medicineId)
+          && existsAfter(prescriptionPath(tenantId, request.resource.data.prescriptionId))
+          && isPosInt(request.resource.data.maxAuthorizedQty)
+          && isPosInt(request.resource.data.dispensedQty)
+          && request.resource.data.dispensedQty <= request.resource.data.maxAuthorizedQty
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.updatedBy == request.auth.uid;
+
+        allow update: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && resource.data.tenantId == tenantId
+          && immutableFieldsUnchanged([
+            "id", "tenantId", "prescriptionId", "medicineId", "maxAuthorizedQty"
+          ])
+          && isPosInt(request.resource.data.dispensedQty)
+          && request.resource.data.dispensedQty > resource.data.dispensedQty
+          && request.resource.data.dispensedQty <= resource.data.maxAuthorizedQty
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.updatedBy == request.auth.uid;
+
+        allow delete: if false;
+      }
+
+      // ----------------------------------------------------------------
+      // RESTRICTED REGISTER (Schedule H/H1/X — strictly immutable)
+      // Strictly owner/manager/pharmacist only (cashiers cannot forge entries).
+      // Cross-checks active verified drugLicence, pharmacist identity, batch,
+      // medicine schedule, sale, Rx, and retention period arithmetic.
+      // ----------------------------------------------------------------
+
+      match /restrictedRegister/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "operationId", "schedule", "serialNumber",
+            "saleId", "invoiceNumber", "saleDate", "medicineId", "medicineName",
+            "batchId", "batchNumber", "expiryMonth", "expiryYear",
+            "quantitySupplied", "doctorName", "patientName", "dispensedBy",
+            "drugLicenceId", "retentionYears", "retentionUntilDate", "createdAt"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "operationId", "schedule", "serialNumber",
+            "saleId", "invoiceNumber", "saleDate", "medicineId", "medicineName",
+            "batchId", "batchNumber", "expiryMonth", "expiryYear",
+            "quantitySupplied", "prescriptionId", "prescriptionReference",
+            "doctorName", "doctorAddress", "patientName", "patientAddress",
+            "dispensedBy", "dispensedByName", "dispensedByPharmacistRegNo",
+            "drugLicenceId", "retentionYears", "retentionUntilDate", "createdAt"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyStringMax(request.resource.data.operationId, 128)
+          && request.resource.data.schedule in ["H", "H1", "X"]
+          && isValidDateKey(request.resource.data.saleDate)
+          && isValidDateKey(request.resource.data.retentionUntilDate)
+          && isPosInt(request.resource.data.quantitySupplied)
+          && request.resource.data.retentionYears in [2, 3]
+          && isNonEmptyStringMax(request.resource.data.drugLicenceId, 128)
+          && isOptionalStringMax(request.resource.data, "dispensedByPharmacistRegNo", 80)
+          && request.resource.data.dispensedBy == request.auth.uid
+          && isTimestampMs(request.resource.data.createdAt)
+          && isRestrictedRegisterValid(tenantId, request.resource.data);
+
+        allow update, delete: if false;
+      }
+
+      // ----------------------------------------------------------------
+      // GST CREDIT / DEBIT NOTES (strictly immutable; RBAC matches local permissions)
+      // ----------------------------------------------------------------
+
+      match /gstNotes/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "cashier", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "operationId", "noteType", "noteNumber",
+            "noteDate", "financialYear", "referenceType", "referenceId",
+            "referenceInvoiceNumber", "partyType", "partyName", "supplyType",
+            "taxableValuePaise", "cgstPaise", "sgstPaise", "igstPaise",
+            "totalTaxPaise", "roundOffPaise", "totalPaise", "reason",
+            "createdAt", "createdBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "operationId", "noteType", "noteNumber",
+            "noteDate", "financialYear", "referenceType", "referenceId",
+            "referenceInvoiceNumber", "returnId", "partyType", "partyId",
+            "partyName", "partyGstin", "supplyType", "taxableValuePaise",
+            "cgstPaise", "sgstPaise", "igstPaise", "totalTaxPaise",
+            "roundOffPaise", "totalPaise", "reason", "createdAt", "createdBy"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && request.resource.data.noteType in ["credit_note", "debit_note"]
+          && request.resource.data.noteNumber is string
+          && request.resource.data.noteNumber.matches('^[A-Za-z0-9\\-/]{1,16}$')
+          && isValidDateKey(request.resource.data.noteDate)
+          && isNonEmptyStringMax(request.resource.data.financialYear, 16)
+          && (
+            (request.resource.data.noteType == "credit_note"
+              && request.resource.data.referenceType == "sale"
+              && request.resource.data.partyType == "customer"
+              && existsAfter(salePath(tenantId, request.resource.data.referenceId)))
+            || (request.resource.data.noteType == "debit_note"
+              && request.resource.data.referenceType == "purchase"
+              && request.resource.data.partyType == "supplier"
+              && existsAfter(purchasePath(tenantId, request.resource.data.referenceId)))
+          )
+          && isGstNoteValidAgainstRef(tenantId, request.resource.data)
+          && isGstNoteNumberReserved(tenantId, documentId, request.resource.data)
+          && (
+            !("returnId" in request.resource.data)
+            || (
+              request.resource.data.referenceType == "sale"
+              && existsAfter(salesReturnPath(tenantId, request.resource.data.returnId))
+              && getAfter(salesReturnPath(tenantId, request.resource.data.returnId)).data.saleId == request.resource.data.referenceId
+            )
+            || (
+              request.resource.data.referenceType == "purchase"
+              && existsAfter(purchaseReturnPath(tenantId, request.resource.data.returnId))
+              && getAfter(purchaseReturnPath(tenantId, request.resource.data.returnId)).data.purchaseId == request.resource.data.referenceId
+            )
+          )
+          && isNonEmptyStringMax(request.resource.data.partyName, 160)
+          && isOptionalStringMax(request.resource.data, "partyGstin", 15)
+          && isNonEmptyStringMax(request.resource.data.reason, 500)
+          && isValidSupplyType(request.resource.data.supplyType)
+          && isNonNegInt(request.resource.data.taxableValuePaise)
+          && isNonNegInt(request.resource.data.cgstPaise)
+          && isNonNegInt(request.resource.data.sgstPaise)
+          && isNonNegInt(request.resource.data.igstPaise)
+          && (request.resource.data.taxableValuePaise > 0 || request.resource.data.totalTaxPaise > 0)
+          && (
+            (request.resource.data.supplyType == "intra_state" && request.resource.data.igstPaise == 0)
+            || (request.resource.data.supplyType == "inter_state"
+              && request.resource.data.cgstPaise == 0
+              && request.resource.data.sgstPaise == 0)
+          )
+          && (request.resource.data.cgstPaise + request.resource.data.sgstPaise + request.resource.data.igstPaise == request.resource.data.totalTaxPaise)
+          && request.resource.data.roundOffPaise is int
+          && isNonNegInt(request.resource.data.totalPaise)
+          && request.resource.data.totalPaise
+            == (request.resource.data.taxableValuePaise + request.resource.data.totalTaxPaise + request.resource.data.roundOffPaise)
+          && isTimestampMs(request.resource.data.createdAt)
+          && request.resource.data.createdBy == request.auth.uid;
+
+        allow update, delete: if false;
+      }
+
+      // Unique Rule 46(b) GST note number sentinel (prevents duplicate note numbers across devices)
+      match /gstNoteNumbers/{numberKey} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist"])
+          && request.resource.data.keys().hasAll([
+            "tenantId", "noteId", "noteNumber", "financialYear",
+            "noteType", "createdAt", "createdBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "tenantId", "noteId", "noteNumber", "financialYear",
+            "noteType", "createdAt", "createdBy"
+          ])
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyStringMax(request.resource.data.noteId, 128)
+          && request.resource.data.noteType in ["credit_note", "debit_note"]
+          && isNonEmptyStringMax(request.resource.data.financialYear, 16)
+          && request.resource.data.noteNumber is string
+          && request.resource.data.noteNumber.matches("^[A-Z0-9\\-/]{1,16}$")
+          && numberKey == buildGstNoteNumberKey(
+            request.resource.data.noteType,
+            request.resource.data.financialYear,
+            request.resource.data.noteNumber
+          )
+          && getAfter(gstNotePath(tenantId, request.resource.data.noteId)).data.tenantId == tenantId
+          && getAfter(gstNotePath(tenantId, request.resource.data.noteId)).data.noteType == request.resource.data.noteType
+          && getAfter(gstNotePath(tenantId, request.resource.data.noteId)).data.financialYear == request.resource.data.financialYear
+          && getAfter(gstNotePath(tenantId, request.resource.data.noteId)).data.noteNumber.upper() == request.resource.data.noteNumber
+          && request.resource.data.createdBy == request.auth.uid
+          && isTimestampMs(request.resource.data.createdAt);
+        allow update, delete: if false;
+      }
+
+      // ----------------------------------------------------------------
+      // CHART OF ACCOUNTS (Phase 4 double-entry accounting)
+      // ----------------------------------------------------------------
+
+      match /accounts/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "accountant"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "code", "name", "group", "normalBalance",
+            "subType", "openingBalancePaise", "isSystem", "isActive",
+            "createdAt", "updatedAt", "createdBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "code", "name", "group", "normalBalance",
+            "subType", "description", "openingBalancePaise", "isSystem",
+            "isActive", "createdAt", "updatedAt", "createdBy"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyStringMax(request.resource.data.code, 24)
+          && isNonEmptyStringMax(request.resource.data.name, 160)
+          && request.resource.data.group in ["asset", "liability", "equity", "income", "expense"]
+          && request.resource.data.normalBalance in ["debit", "credit"]
+          && isNonEmptyStringMax(request.resource.data.subType, 40)
+          && isOptionalStringMax(request.resource.data, "description", 400)
+          && isNonNegInt(request.resource.data.openingBalancePaise)
+          && request.resource.data.isSystem is bool
+          && request.resource.data.isActive is bool
+          && isTimestampMs(request.resource.data.createdAt)
+          && isTimestampMs(request.resource.data.updatedAt)
+          && isNonEmptyStringMax(request.resource.data.createdBy, 128)
+          && (
+            request.resource.data.createdBy == request.auth.uid
+            || (request.resource.data.isSystem == true && exists(memberPath(tenantId, request.resource.data.createdBy)))
+          );
+
+        allow update: if hasRole(tenantId, ["owner", "manager", "accountant"])
+          && resource.data.tenantId == tenantId
+          && immutableFieldsUnchanged([
+            "id", "tenantId", "code", "group", "normalBalance",
+            "subType", "isSystem", "createdAt", "createdBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "code", "name", "group", "normalBalance",
+            "subType", "description", "openingBalancePaise", "isSystem",
+            "isActive", "createdAt", "updatedAt", "createdBy"
+          ])
+          && (!resource.data.isSystem || request.resource.data.isActive == true)
+          && isNonEmptyStringMax(request.resource.data.name, 160)
+          && isOptionalStringMax(request.resource.data, "description", 400)
+          && isNonNegInt(request.resource.data.openingBalancePaise)
+          && request.resource.data.isActive is bool
+          && isTimestampMs(request.resource.data.updatedAt);
+
+        allow delete: if false;
+      }
+
+      // ----------------------------------------------------------------
+      // DOUBLE-ENTRY JOURNAL ENTRIES (balanced; posted immutable except atomic reversal)
+      // ----------------------------------------------------------------
+
+      function isValidJournalEntryPayload(docId, reqData) {
+        return reqData.keys().hasAll([
+            "id", "tenantId", "operationId", "entryNumber", "entryDate",
+            "financialYear", "sourceType", "narration", "lines",
+            "totalDebitPaise", "totalCreditPaise", "status",
+            "createdAt", "updatedAt", "createdBy"
+          ])
+          && reqData.keys().hasOnly([
+            "id", "tenantId", "operationId", "entryNumber", "entryDate",
+            "financialYear", "sourceType", "sourceId", "referenceNumber",
+            "narration", "lines", "totalDebitPaise", "totalCreditPaise",
+            "status", "reversedEntryId", "reversalEntryId", "reversalReason",
+            "reversedAt", "reversedBy", "postedAt", "postedBy",
+            "createdAt", "updatedAt", "createdBy"
+          ])
+          && reqData.id == docId
+          && reqData.tenantId == tenantId
+          && isNonEmptyStringMax(reqData.operationId, 160)
+          && isNonEmptyStringMax(reqData.entryNumber, 40)
+          && isValidDateKey(reqData.entryDate)
+          && isNonEmptyStringMax(reqData.financialYear, 16)
+          && reqData.sourceType in [
+            "manual", "opening_balance", "sale", "purchase",
+            "sales_return", "purchase_return", "expense",
+            "payment_receipt", "payment_disbursement", "payment_reversal",
+            "gst_credit_note", "gst_debit_note",
+            "inventory_adjustment", "reversal"
+          ]
+          && isOptionalStringMax(reqData, "sourceId", 128)
+          && isOptionalStringMax(reqData, "referenceNumber", 80)
+          && isNonEmptyStringMax(reqData.narration, 500)
+          && reqData.lines is list
+          && reqData.lines.size() >= 2
+          && reqData.lines.size() <= 100
+          && isPosInt(reqData.totalDebitPaise)
+          && isPosInt(reqData.totalCreditPaise)
+          && reqData.totalDebitPaise == reqData.totalCreditPaise
+          && isTimestampMs(reqData.createdAt)
+          && isTimestampMs(reqData.updatedAt)
+          && isNonEmptyStringMax(reqData.createdBy, 128);
+      }
+
+      match /journalEntries/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "pharmacist", "accountant"]);
+
+        allow create: if (
+          hasRole(tenantId, ["owner", "manager", "accountant"])
+          && isValidJournalEntryPayload(documentId, request.resource.data)
+          && request.resource.data.status in ["draft", "posted"]
+          && (
+            request.resource.data.createdBy == request.auth.uid
+            || (
+              request.resource.data.sourceType != "manual"
+              && exists(memberPath(tenantId, request.resource.data.createdBy))
+            )
+          )
+          && (
+            request.resource.data.status != "posted"
+            || (
+              isTimestampMs(request.resource.data.get("postedAt", 0))
+              && isNonEmptyStringMax(request.resource.data.get("postedBy", ""), 128)
+            )
+          )
+          && (
+            request.resource.data.sourceType != "reversal"
+            || (
+              request.resource.data.status == "posted"
+              && isNonEmptyString(request.resource.data.get("reversedEntryId", ""))
+              && exists(journalEntryPath(tenantId, request.resource.data.reversedEntryId))
+              && get(journalEntryPath(tenantId, request.resource.data.reversedEntryId)).data.status == "posted"
+              && getAfter(journalEntryPath(tenantId, request.resource.data.reversedEntryId)).data.status == "reversed"
+              && getAfter(journalEntryPath(tenantId, request.resource.data.reversedEntryId)).data.get("reversalEntryId", "") == documentId
+              && request.resource.data.totalDebitPaise == getAfter(journalEntryPath(tenantId, request.resource.data.reversedEntryId)).data.totalDebitPaise
+            )
+          )
+        )
+        || (
+          hasRole(tenantId, ["pharmacist"])
+          && isValidJournalEntryPayload(documentId, request.resource.data)
+          && request.resource.data.sourceType == "sale"
+          && request.resource.data.status == "posted"
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.get("postedBy", "") == request.auth.uid
+          && isTimestampMs(request.resource.data.get("postedAt", 0))
+          && isNonEmptyString(request.resource.data.get("sourceId", ""))
+          && request.resource.data.operationId == ("je:sale:" + request.resource.data.sourceId)
+          && existsAfter(salePath(tenantId, request.resource.data.sourceId))
+          && getAfter(salePath(tenantId, request.resource.data.sourceId)).data.tenantId == tenantId
+          && getAfter(salePath(tenantId, request.resource.data.sourceId)).data.createdBy == request.auth.uid
+        );
+
+        allow update: if hasRole(tenantId, ["owner", "manager", "accountant"])
+          && resource.data.tenantId == tenantId
+          && isValidJournalEntryPayload(documentId, request.resource.data)
+          && (
+            // Draft -> Draft edit or Draft -> Posted
+            (
+              resource.data.status == "draft"
+              && request.resource.data.status in ["draft", "posted"]
+              && immutableFieldsUnchanged([
+                "id", "tenantId", "operationId", "entryNumber",
+                "sourceType", "createdAt", "createdBy"
+              ])
+              && (
+                request.resource.data.status == "draft"
+                || (
+                  request.resource.data.get("postedBy", "") == request.auth.uid
+                  && isTimestampMs(request.resource.data.get("postedAt", 0))
+                )
+              )
+            )
+            ||
+            // Posted -> Reversed ONLY when compensating posted reversal exists
+            (
+              resource.data.status == "posted"
+              && request.resource.data.status == "reversed"
+              && immutableFieldsUnchanged([
+                "id", "tenantId", "operationId", "entryNumber", "entryDate",
+                "financialYear", "sourceType", "sourceId", "referenceNumber",
+                "narration", "lines", "totalDebitPaise", "totalCreditPaise",
+                "postedAt", "postedBy", "createdAt", "createdBy"
+              ])
+              && isNonEmptyString(request.resource.data.get("reversalEntryId", ""))
+              && isNonEmptyStringMax(request.resource.data.get("reversalReason", ""), 500)
+              && isTimestampMs(request.resource.data.get("reversedAt", 0))
+              && (
+                request.resource.data.get("reversedBy", "") == request.auth.uid
+                || (
+                  hasRole(tenantId, ["owner", "manager"])
+                  && isNonEmptyStringMax(request.resource.data.get("reversedBy", ""), 128)
+                  && exists(memberPath(tenantId, request.resource.data.get("reversedBy", "")))
+                )
+              )
+              && getAfter(journalEntryPath(tenantId, request.resource.data.reversalEntryId)).data.status == "posted"
+              && getAfter(journalEntryPath(tenantId, request.resource.data.reversalEntryId)).data.get("reversedEntryId", "") == documentId
+              && getAfter(journalEntryPath(tenantId, request.resource.data.reversalEntryId)).data.totalDebitPaise == resource.data.totalDebitPaise
+            )
+          );
+
+        allow delete: if hasRole(tenantId, ["owner", "manager", "accountant"])
+          && resource.data.status == "draft";
+      }
+
+      // ----------------------------------------------------------------
+      // BANK & CASH RECONCILIATIONS (close: owner/manager/accountant; reopen: owner/manager ONLY)
+      // ----------------------------------------------------------------
+
+      match /reconciliations/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "accountant"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "operationId", "accountId", "accountName",
+            "bookType", "periodStart", "periodEnd",
+            "statementOpeningBalancePaise", "statementClosingBalancePaise",
+            "bookOpeningBalancePaise", "bookClosingBalancePaise",
+            "clearedBalancePaise", "unreconciledDifferencePaise",
+            "matchedCount", "unmatchedCount", "status",
+            "createdAt", "updatedAt", "createdBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "operationId", "accountId", "accountName",
+            "bookType", "periodStart", "periodEnd",
+            "statementOpeningBalancePaise", "statementClosingBalancePaise",
+            "bookOpeningBalancePaise", "bookClosingBalancePaise",
+            "clearedBalancePaise", "unreconciledDifferencePaise",
+            "matchedCount", "unmatchedCount", "status",
+            "closedAt", "closedBy", "reopenedAt", "reopenedBy",
+            "reopenReason", "notes", "createdAt", "updatedAt", "createdBy"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyStringMax(request.resource.data.operationId, 128)
+          && isNonEmptyStringMax(request.resource.data.accountId, 128)
+          && isNonEmptyStringMax(request.resource.data.accountName, 160)
+          && request.resource.data.bookType in ["bank", "cash"]
+          && isValidDateKey(request.resource.data.periodStart)
+          && isValidDateKey(request.resource.data.periodEnd)
+          && request.resource.data.periodStart <= request.resource.data.periodEnd
+          && request.resource.data.statementOpeningBalancePaise is int
+          && request.resource.data.statementClosingBalancePaise is int
+          && request.resource.data.bookOpeningBalancePaise is int
+          && request.resource.data.bookClosingBalancePaise is int
+          && request.resource.data.clearedBalancePaise is int
+          && request.resource.data.unreconciledDifferencePaise is int
+          && isNonNegInt(request.resource.data.matchedCount)
+          && isNonNegInt(request.resource.data.unmatchedCount)
+          && request.resource.data.status == "open"
+          && isTimestampMs(request.resource.data.createdAt)
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.createdBy == request.auth.uid;
+
+        allow update: if resource.data.tenantId == tenantId
+          && immutableFieldsUnchanged([
+            "id", "tenantId", "operationId", "accountId", "accountName",
+            "bookType", "periodStart", "periodEnd", "createdAt", "createdBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "operationId", "accountId", "accountName",
+            "bookType", "periodStart", "periodEnd",
+            "statementOpeningBalancePaise", "statementClosingBalancePaise",
+            "bookOpeningBalancePaise", "bookClosingBalancePaise",
+            "clearedBalancePaise", "unreconciledDifferencePaise",
+            "matchedCount", "unmatchedCount", "status",
+            "closedAt", "closedBy", "reopenedAt", "reopenedBy",
+            "reopenReason", "notes", "createdAt", "updatedAt", "createdBy"
+          ])
+          && request.resource.data.clearedBalancePaise is int
+          && request.resource.data.unreconciledDifferencePaise is int
+          && isNonNegInt(request.resource.data.matchedCount)
+          && isNonNegInt(request.resource.data.unmatchedCount)
+          && isTimestampMs(request.resource.data.updatedAt)
+          && (
+            (
+              resource.data.status == "open"
+              && hasRole(tenantId, ["owner", "manager", "accountant"])
+              && request.resource.data.status in ["open", "closed"]
+              && (
+                request.resource.data.status == "open"
+                || (
+                  request.resource.data.get("closedBy", "") == request.auth.uid
+                  && isTimestampMs(request.resource.data.get("closedAt", 0))
+                )
+              )
+            )
+            ||
+            (
+              resource.data.status == "closed"
+              && hasRole(tenantId, ["owner", "manager"])
+              && request.resource.data.status == "open"
+              && request.resource.data.get("reopenedBy", "") == request.auth.uid
+              && isTimestampMs(request.resource.data.get("reopenedAt", 0))
+              && isNonEmptyStringMax(request.resource.data.get("reopenReason", ""), 500)
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      match /bankStatementLines/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "accountant"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "reconciliationId", "accountId", "lineDate",
+            "description", "debitPaise", "creditPaise", "signedAmountPaise",
+            "fingerprint", "matchStatus", "matchedJournalEntryIds",
+            "matchedAmountPaise", "importedAt", "importedBy", "updatedAt"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "reconciliationId", "accountId", "lineDate",
+            "description", "referenceNumber", "debitPaise", "creditPaise",
+            "signedAmountPaise", "balancePaise", "fingerprint", "matchStatus",
+            "matchedJournalEntryIds", "matchedAmountPaise", "notes",
+            "importedAt", "importedBy", "updatedAt"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyStringMax(request.resource.data.reconciliationId, 128)
+          && existsAfter(reconciliationPath(tenantId, request.resource.data.reconciliationId))
+          && isNonEmptyStringMax(request.resource.data.accountId, 128)
+          && isValidDateKey(request.resource.data.lineDate)
+          && isNonEmptyStringMax(request.resource.data.description, 400)
+          && isOptionalStringMax(request.resource.data, "referenceNumber", 120)
+          && isNonNegInt(request.resource.data.debitPaise)
+          && isNonNegInt(request.resource.data.creditPaise)
+          && ((request.resource.data.debitPaise > 0 && request.resource.data.creditPaise == 0)
+            || (request.resource.data.creditPaise > 0 && request.resource.data.debitPaise == 0))
+          && request.resource.data.signedAmountPaise == (request.resource.data.creditPaise - request.resource.data.debitPaise)
+          && isNonEmptyStringMax(request.resource.data.fingerprint, 160)
+          && request.resource.data.matchStatus == "unmatched"
+          && request.resource.data.matchedJournalEntryIds is list
+          && request.resource.data.matchedJournalEntryIds.size() == 0
+          && request.resource.data.matchedAmountPaise == 0
+          && isTimestampMs(request.resource.data.importedAt)
+          && isTimestampMs(request.resource.data.updatedAt)
+          && request.resource.data.importedBy == request.auth.uid;
+
+        allow update: if hasRole(tenantId, ["owner", "manager", "accountant"])
+          && resource.data.tenantId == tenantId
+          && immutableFieldsUnchanged([
+            "id", "tenantId", "reconciliationId", "accountId", "lineDate",
+            "description", "debitPaise", "creditPaise", "signedAmountPaise",
+            "fingerprint", "importedAt", "importedBy"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "reconciliationId", "accountId", "lineDate",
+            "description", "referenceNumber", "debitPaise", "creditPaise",
+            "signedAmountPaise", "balancePaise", "fingerprint", "matchStatus",
+            "matchedJournalEntryIds", "matchedAmountPaise", "notes",
+            "importedAt", "importedBy", "updatedAt"
+          ])
+          && get(reconciliationPath(tenantId, resource.data.reconciliationId)).data.status == "open"
+          && request.resource.data.matchStatus in ["unmatched", "partially_matched", "matched"]
+          && request.resource.data.matchedJournalEntryIds is list
+          && request.resource.data.matchedJournalEntryIds.size() <= 50
+          && isNonNegInt(request.resource.data.matchedAmountPaise)
+          && isOptionalStringMax(request.resource.data, "notes", 400)
+          && isTimestampMs(request.resource.data.updatedAt);
+
+        allow delete: if false;
+      }
+
+      match /reconciliationHistory/{documentId} {
+        allow read: if hasRole(tenantId, ["owner", "manager", "accountant"]);
+
+        allow create: if hasRole(tenantId, ["owner", "manager", "accountant"])
+          && request.resource.data.keys().hasAll([
+            "id", "tenantId", "reconciliationId", "action",
+            "performedBy", "performedByName", "createdAt"
+          ])
+          && request.resource.data.keys().hasOnly([
+            "id", "tenantId", "reconciliationId", "action",
+            "statementLineId", "journalEntryIds", "amountPaise",
+            "reason", "performedBy", "performedByName", "createdAt"
+          ])
+          && request.resource.data.id == documentId
+          && request.resource.data.tenantId == tenantId
+          && isNonEmptyStringMax(request.resource.data.reconciliationId, 128)
+          && existsAfter(reconciliationPath(tenantId, request.resource.data.reconciliationId))
+          && request.resource.data.action in [
+            "create", "import", "match", "partial_match",
+            "unmatch", "close", "reopen"
+          ]
+          && (
+            request.resource.data.action != "reopen"
+            || hasRole(tenantId, ["owner", "manager"])
+          )
+          && (!("journalEntryIds" in request.resource.data)
+            || (request.resource.data.journalEntryIds is list && request.resource.data.journalEntryIds.size() <= 50))
+          && (!("amountPaise" in request.resource.data) || request.resource.data.amountPaise is int)
+          && isOptionalStringMax(request.resource.data, "reason", 500)
+          && request.resource.data.performedBy == request.auth.uid
+          && isNonEmptyStringMax(request.resource.data.performedByName, 160)
+          && isTimestampMs(request.resource.data.createdAt);
+
+        allow update, delete: if false;
+      }
+
+      // DENY ALL UNKNOWN TENANT SUBCOLLECTIONS
+      match /{document=**} {
+        allow read, write: if false;
+      }
+    }
+
+    // DENY EVERYTHING ELSE
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

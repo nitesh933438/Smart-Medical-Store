@@ -1,0 +1,256 @@
+.gst-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.56);
+}
+
+.gst-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(860px, 100%);
+  max-height: 92vh;
+  overflow: hidden;
+  border: 1px solid var(--border-color, #dfe6eb);
+  border-radius: 16px;
+  background: var(--surface, #ffffff);
+  color: var(--text-primary, #172b3a);
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.25);
+}
+
+.gst-modal-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border-color, #e6ebef);
+  background: var(--surface-secondary, #f7fafb);
+}
+
+.gst-modal-bar strong {
+  font-size: 14px;
+  font-weight: 750;
+}
+
+.gst-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.gst-modal-body {
+  padding: 24px;
+  overflow-y: auto;
+  background: #ffffff;
+  color: #172b3a;
+}
+
+.gst-doc {
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 20px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.gst-doc-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 14px;
+  padding-bottom: 14px;
+  border-bottom: 2px solid #0e9f91;
+}
+
+.gst-doc-head h2 {
+  margin: 0 0 4px;
+  font-size: 20px;
+  color: #0f172a;
+}
+
+.gst-doc-badge {
+  display: inline-block;
+  margin-bottom: 6px;
+  padding: 3px 9px;
+  border-radius: 4px;
+  background: #0e9f91;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+}
+
+.gst-doc-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.gst-doc-meta h4 {
+  margin: 0 0 4px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: #64748b;
+}
+
+.gst-doc-meta p {
+  margin: 0;
+}
+
+.gst-doc-table-wrap {
+  margin-top: 14px;
+  overflow-x: auto;
+}
+
+.gst-doc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.gst-doc-table th,
+.gst-doc-table td {
+  padding: 7px 6px;
+  border: 1px solid #cbd5e1;
+  text-align: left;
+}
+
+.gst-doc-table th {
+  background: #f1f5f9;
+  color: #334155;
+  font-weight: 750;
+}
+
+.gst-doc-table td.num,
+.gst-doc-table th.num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.gst-doc-totals {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
+.gst-doc-totals table {
+  width: min(320px, 100%);
+  border-collapse: collapse;
+}
+
+.gst-doc-totals td {
+  padding: 5px 8px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.gst-doc-totals td:last-child {
+  text-align: right;
+  font-weight: 700;
+}
+
+.gst-doc-totals tr.grand td {
+  border-top: 2px solid #0f172a;
+  border-bottom: 0;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.gst-doc-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px dashed #cbd5e1;
+  font-size: 11px;
+  color: #475569;
+}
+
+.gst-doc-warn {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid #fcd34d;
+  border-radius: 6px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 11px;
+}
+
+.app.dark .gst-modal {
+  background: #13212e;
+  border-color: #263949;
+  color: #e6eff5;
+}
+
+.app.dark .gst-modal-bar {
+  background: #0f1b26;
+  border-color: #263949;
+}
+
+@media (max-width: 640px) {
+  .gst-modal-backdrop {
+    padding: 8px;
+  }
+
+  .gst-modal-body {
+    padding: 12px;
+  }
+
+  .gst-doc {
+    padding: 12px;
+  }
+
+  .gst-doc-meta {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+
+  .gst-modal-backdrop,
+  .gst-modal-backdrop * {
+    visibility: visible;
+  }
+
+  .gst-modal-backdrop {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+    background: #ffffff;
+  }
+
+  .gst-modal {
+    width: 100%;
+    max-height: none;
+    border: 0;
+    box-shadow: none;
+  }
+
+  .gst-modal-bar {
+    display: none;
+  }
+
+  .gst-modal-body {
+    padding: 0;
+    overflow: visible;
+  }
+
+  .gst-doc {
+    border: 0;
+  }
+}

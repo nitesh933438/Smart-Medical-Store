@@ -1,0 +1,8 @@
+{
+  "projects": {
+    "default": "demo-smart-medical-store",
+    "production": "smart-medical-store-33f28"
+  },
+  "targets": {},
+  "etags": {}
+}

@@ -1,0 +1,87 @@
+name: Security & Rules Tests
+
+on:
+  # Manual-only to prevent unnecessary GitHub Actions usage/billing on pushes and PRs.
+  # All security and emulator test steps remain unchanged and can be run on demand.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck, Unit Tests, Build & Firestore Rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Setup Java (JDK 21) for Firebase Emulators
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install dependencies from bun.lock
+        run: bun install --frozen-lockfile
+
+      - name: Verify committed bun.lock and reject obsolete package-lock.json
+        run: |
+          if [ ! -f bun.lock ]; then
+            echo "Missing bun.lock. Bun is required as the package manager."
+            exit 1
+          fi
+          if [ -f package-lock.json ]; then
+            echo "Unexpected package-lock.json detected. Remove obsolete package-lock.json from Git (git rm package-lock.json) and use bun.lock consistently."
+            exit 1
+          fi
+
+      - name: Run dependency security audit (Bun)
+        run: bun audit
+
+      - name: Run TypeScript typecheck
+        run: bun run typecheck
+
+      - name: Run ESLint
+        run: bun run lint
+
+      - name: Run unit and security tests
+        run: bun run test
+
+      - name: Run production build
+        run: bun run build
+
+      - name: Install Firebase CLI globally via Bun (no repo lockfile changes)
+        run: |
+          bun add --global firebase-tools@15.39.0
+          echo "$(bun pm bin -g)" >> "$GITHUB_PATH"
+
+      - name: Cache Firebase Emulator binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: firebase-emulators-${{ runner.os }}-15.39.0
+
+      - name: Run Firestore Security Rules tests in Auth + Firestore Emulators
+        run: |
+          firebase --version
+          firebase emulators:exec \
+            --project demo-smart-medical-store \
+            --only auth,firestore \
+            "bun run test:rules:ci"

@@ -1,0 +1,136 @@
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import { VitePWA } from "vite-plugin-pwa";
+
+export default defineConfig({
+  plugins: [
+    react(),
+    VitePWA({
+      registerType: "autoUpdate",
+      // Icons in public/ are already matched once by workbox.globPatterns; omitting
+      // includeAssets and disabling includeManifestIcons prevents duplicate precache entries.
+      includeManifestIcons: false,
+      devOptions: {
+        enabled: true,
+        type: "module",
+      },
+      manifest: {
+        id: "/",
+        name: "Smart Medical Store",
+        short_name: "Smart Medical",
+        description:
+          "Offline-first pharmacy management, billing, inventory, accounting, and compliance workspace.",
+        start_url: "/",
+        scope: "/",
+        display: "standalone",
+        orientation: "any",
+        background_color: "#f4f7fb",
+        theme_color: "#10243b",
+        lang: "en",
+        icons: [
+          {
+            src: "pwa-192x192.png",
+            sizes: "192x192",
+            type: "image/png",
+            purpose: "any",
+          },
+          {
+            src: "pwa-512x512.png",
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "any",
+          },
+          {
+            src: "pwa-maskable-512x512.png",
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "maskable",
+          },
+        ],
+      },
+      workbox: {
+        // Precache application shell & static assets only (never business/patient/financial API data).
+        globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2}"],
+        cleanupOutdatedCaches: true,
+        clientsClaim: true,
+        skipWaiting: true,
+        navigateFallback: "index.html",
+        navigateFallbackDenylist: [
+          /^\/__\/auth\//,
+          /^\/api\//,
+        ],
+        // Explicit fail-closed security: never runtime-cache Firebase Auth, Firestore,
+        // or any cross-origin API endpoint containing customer/prescription/financial data.
+        runtimeCaching: [
+          {
+            urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
+            handler: "StaleWhileRevalidate",
+            options: {
+              cacheName: "sms-google-fonts-css",
+              expiration: {
+                maxEntries: 8,
+                maxAgeSeconds: 60 * 60 * 24 * 30,
+              },
+            },
+          },
+          {
+            urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
+            handler: "CacheFirst",
+            options: {
+              cacheName: "sms-google-fonts-files",
+              expiration: {
+                maxEntries: 16,
+                maxAgeSeconds: 60 * 60 * 24 * 365,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
+          {
+            urlPattern: /^https:\/\/(firestore|identitytoolkit|securetoken|firebase|firebaseinstallations)\.googleapis\.com\/.*/i,
+            handler: "NetworkOnly",
+          },
+          {
+            urlPattern: /^https:\/\/.*\.firebaseio\.com\/.*/i,
+            handler: "NetworkOnly",
+          },
+        ],
+      },
+    }),
+  ],
+  resolve: {
+    dedupe: ["react", "react-dom"],
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          "vendor-react": ["react", "react-dom"],
+          "vendor-firebase": [
+            "firebase/app",
+            "firebase/auth",
+            "firebase/firestore",
+          ],
+          "vendor-dexie": ["dexie"],
+          "vendor-icons": ["lucide-react"],
+        },
+      },
+    },
+  },
+  optimizeDeps: {
+    include: [
+      "react",
+      "react-dom",
+      "react-dom/client",
+      "react/jsx-runtime",
+      "react/jsx-dev-runtime",
+      "dexie",
+      "firebase/app",
+      "firebase/auth",
+      "firebase/firestore",
+      "lucide-react",
+    ],
+  },
+  server: { host: "0.0.0.0", port: 3000, allowedHosts: true },
+});
