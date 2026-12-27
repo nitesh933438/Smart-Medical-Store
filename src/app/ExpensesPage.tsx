@@ -1,6 +1,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
+import { useAccessibleDialog } from "./useAccessibleDialog";
 import {
   IndianRupee,
   Plus,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { canDeleteStoreRecord, canManagePage } from "./permissions";
 
 import {
@@ -86,9 +88,17 @@ export default function ExpensesPage() {
   const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [pendingDeleteExpense, setPendingDeleteExpense] =
+    useState<ExpenseRecord | null>(null);
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const formDialogRef = useAccessibleDialog<HTMLDivElement>({
+    open: showForm,
+    disabled: saving,
+    onClose: () => setShowForm(false),
+  });
   const [error, setError] = useState("");
 
   const [category, setCategory] = useState<ExpenseCategory>("other");
@@ -311,14 +321,18 @@ export default function ExpensesPage() {
     }
   };
 
-  const handleDelete = async (expense: ExpenseRecord) => {
-    if (!tenantId || !userId || !canDelete) return;
+  const handleDelete = (expense: ExpenseRecord) => {
+    if (!tenantId || !userId || !canDelete || deleting) return;
+    setPendingDeleteExpense(expense);
+  };
 
-    const confirmed = window.confirm(
-      `Delete expense "${expense.title}"? This action cannot be undone.`,
-    );
+  const confirmDeleteExpense = async () => {
+    if (!tenantId || !userId || !canDelete || !pendingDeleteExpense || deleting) {
+      return;
+    }
 
-    if (!confirmed) return;
+    const expense = pendingDeleteExpense;
+    setDeleting(true);
 
     try {
       await deleteExpense(tenantId, expense.id);
@@ -339,6 +353,9 @@ export default function ExpensesPage() {
       );
 
       await loadExpenses();
+    } finally {
+      setDeleting(false);
+      setPendingDeleteExpense(null);
     }
   };
 
@@ -527,6 +544,7 @@ export default function ExpensesPage() {
       {showForm && (
         <div className="expense-modal-backdrop">
           <div
+            ref={formDialogRef}
             className="expense-modal"
             role="dialog"
             aria-modal="true"
@@ -676,6 +694,25 @@ export default function ExpensesPage() {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteExpense)}
+        title="Delete expense"
+        message={
+          pendingDeleteExpense
+            ? `Delete expense "${pendingDeleteExpense.title}"? This action cannot be undone.`
+            : ""
+        }
+        confirmLabel="Delete expense"
+        tone="danger"
+        busy={deleting}
+        onCancel={() => {
+          if (!deleting) setPendingDeleteExpense(null);
+        }}
+        onConfirm={() => {
+          void confirmDeleteExpense();
+        }}
+      />
     </section>
   );
 }

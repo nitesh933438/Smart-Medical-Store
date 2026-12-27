@@ -383,9 +383,9 @@
 .purchase-error {
   margin: 15px 0 0;
   padding: 11px 13px;
-  color: #b42318;
-  background: #fef3f2;
-  border: 1px solid #fecdca;
+  color: var(--danger);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
   border-radius: 8px;
   font-size: 12px;
 }

@@ -111,9 +111,9 @@
 }
 
 .reports-periods button.active {
-  border-color: #0e9f91;
-  background: #e9f8f5;
-  color: #087f74;
+  border-color: var(--accent, #0b7f74);
+  background: var(--accent-soft, #e9f8f5);
+  color: var(--accent, #087f74);
 }
 
 .reports-date-fields {
@@ -181,23 +181,28 @@
 }
 
 .reports-stat-icon.teal {
-  background: #e4f7f3;
-  color: #0b9b89;
+  background: var(--accent-soft, #e4f7f3);
+  color: var(--accent, #0b7f74);
 }
 
 .reports-stat-icon.blue {
-  background: #eaf1ff;
-  color: #477be0;
+  background: var(--info-soft, #eaf1ff);
+  color: var(--info, #1d57b8);
 }
 
 .reports-stat-icon.amber {
-  background: #fff4df;
-  color: #d58a18;
+  background: var(--warning-soft, #fff4df);
+  color: var(--warning, #9a5b00);
 }
 
 .reports-stat-icon.purple {
-  background: #f1eaff;
-  color: #8957ce;
+  background: var(--purple-soft);
+  color: var(--purple);
+}
+
+.dark .reports-stat-icon.purple {
+  background: #2f234a;
+  color: #c2a0ff;
 }
 
 .reports-stats article > span {
@@ -383,10 +388,10 @@
 
 .reports-error {
   padding: 12px 15px;
-  border: 1px solid #f2c8c8;
+  border: 1px solid var(--danger-border, #f2c8c8);
   border-radius: 10px;
-  background: #fff1f1;
-  color: #b42318;
+  background: var(--danger-soft, #fff1f1);
+  color: var(--danger, #b42318);
   font-size: 12px;
 }
 

@@ -1612,6 +1612,15 @@ describe("Firestore security rules", () => {
     });
     await assertSucceeds(regBatch.commit());
 
+    // Applicant may get own application; only active platformAdmins may list collections.
+    await assertSucceeds(
+      getDoc(doc(applicant, "storeApplications", USERS.applicant.uid)),
+    );
+    await assertSucceeds(getDocs(collection(superAdmin, "storeApplications")));
+    await assertSucceeds(getDocs(collection(superAdmin, "tenants")));
+    await assertFails(getDocs(collection(applicant, "storeApplications")));
+    await assertFails(getDocs(collection(applicant, "tenants")));
+
     // super_admin approves application atomically.
     const newTenantId = "tenant-new";
     const approveBatch = writeBatch(superAdmin);

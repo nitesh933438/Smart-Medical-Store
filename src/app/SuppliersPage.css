@@ -240,13 +240,13 @@
 }
 
 .supplier-status.active {
-  color: #087b59;
-  background: #e2f7ed;
+  color: var(--success);
+  background: var(--success-soft);
 }
 
 .supplier-status.inactive {
-  color: #a45a27;
-  background: #fff0e2;
+  color: var(--warning);
+  background: var(--warning-soft);
 }
 
 .supplier-actions {
@@ -274,8 +274,8 @@
 }
 
 .supplier-icon-btn.danger:hover {
-  color: #dc4545;
-  background: #fff0f0;
+  color: var(--danger);
+  background: var(--danger-soft);
 }
 
 .supplier-empty {
@@ -301,10 +301,10 @@
 .supplier-error {
   margin: 12px 20px;
   padding: 10px 12px;
-  border: 1px solid #f3caca;
+  border: 1px solid var(--danger-border);
   border-radius: 8px;
-  color: #b42318;
-  background: #fff1f1;
+  color: var(--danger);
+  background: var(--danger-soft);
   font-size: 12px;
 }
 

@@ -1,5 +1,6 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useAccessibleDialog } from "./useAccessibleDialog";
 import {
   Plus,
   Search,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { canDeleteStoreRecord, canManagePage } from "./permissions";
 import {
   addCustomer,
@@ -67,6 +69,22 @@ export default function CustomersPage() {
   const [editingCustomer, setEditingCustomer] = useState<CustomerRecord | null>(null);
   const [form, setForm] = useState<CustomerForm>(emptyForm);
   const [saving, setSaving] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [pendingAction, setPendingAction] = useState<
+    | { kind: "status"; customer: CustomerRecord; nextStatus: "active" | "inactive" }
+    | { kind: "delete"; customer: CustomerRecord }
+    | null
+  >(null);
+  const customerDialogRef = useAccessibleDialog<HTMLDivElement>({
+    open: modalOpen,
+    disabled: saving,
+    onClose: () => {
+      if (!saving) {
+        setModalOpen(false);
+        setEditingCustomer(null);
+      }
+    },
+  });
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -218,47 +236,49 @@ export default function CustomersPage() {
     }
   };
 
-  const toggleStatus = async (customer: CustomerRecord) => {
-    if (!tenantId || !userId) return;
+  const toggleStatus = (customer: CustomerRecord) => {
+    if (!tenantId || !userId || !canManage || actionBusy) return;
 
     const nextStatus = customer.status === "active" ? "inactive" : "active";
-
-    if (!window.confirm(
-      `${nextStatus === "inactive" ? "Deactivate" : "Activate"} ${customer.name}?`,
-    )) return;
-
-    setError("");
-    setNotice("");
-
-    try {
-      await setCustomerStatus(tenantId, customer.id, nextStatus);
-
-      setNotice("Saved successfully.");
-
-      await loadCustomers();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to update status.");
-    }
+    setPendingAction({ kind: "status", customer, nextStatus });
   };
 
-  const handleDelete = async (customer: CustomerRecord) => {
-    if (!tenantId || !userId) return;
+  const handleDelete = (customer: CustomerRecord) => {
+    if (!tenantId || !userId || !canDelete || actionBusy) return;
+    setPendingAction({ kind: "delete", customer });
+  };
 
-    if (!window.confirm(
-      `Delete customer "${customer.name}"? This action cannot be undone.`,
-    )) return;
+  const executePendingAction = async () => {
+    if (!tenantId || !userId || !pendingAction || actionBusy) return;
 
+    const current = pendingAction;
+    if (current.kind === "status" && !canManage) return;
+    if (current.kind === "delete" && !canDelete) return;
+
+    setActionBusy(true);
     setError("");
     setNotice("");
 
     try {
-      await deleteCustomer(tenantId, customer.id);
+      if (current.kind === "status") {
+        await setCustomerStatus(tenantId, current.customer.id, current.nextStatus);
+      } else {
+        await deleteCustomer(tenantId, current.customer.id);
+      }
 
       setNotice("Saved successfully.");
-
       await loadCustomers();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to delete customer.");
+      setError(
+        err instanceof Error
+          ? err.message
+          : current.kind === "status"
+            ? "Unable to update status."
+            : "Unable to delete customer.",
+      );
+    } finally {
+      setActionBusy(false);
+      setPendingAction(null);
     }
   };
 
@@ -454,12 +474,16 @@ export default function CustomersPage() {
       {modalOpen && (
         <div className="customer-modal-backdrop" onMouseDown={closeModal}>
           <div
+            ref={customerDialogRef}
             className="customer-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="customer-modal-title"
             onMouseDown={(event) => event.stopPropagation()}
           >
             <div className="customer-modal-header">
               <div>
-                <h2>{editingCustomer ? "Edit Customer" : "Add Customer"}</h2>
+                <h2 id="customer-modal-title">{editingCustomer ? "Edit Customer" : "Add Customer"}</h2>
                 <p>Enter customer information below.</p>
               </div>
               <button onClick={closeModal} aria-label="Close modal">
@@ -604,6 +628,43 @@ export default function CustomersPage() {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingAction)}
+        title={
+          pendingAction?.kind === "delete"
+            ? "Delete customer"
+            : pendingAction?.nextStatus === "inactive"
+              ? "Deactivate customer"
+              : "Activate customer"
+        }
+        message={
+          pendingAction?.kind === "delete"
+            ? `Delete customer "${pendingAction.customer.name}"? This action cannot be undone.`
+            : pendingAction
+              ? `${pendingAction.nextStatus === "inactive" ? "Deactivate" : "Activate"} ${pendingAction.customer.name}?`
+              : ""
+        }
+        confirmLabel={
+          pendingAction?.kind === "delete"
+            ? "Delete customer"
+            : pendingAction?.nextStatus === "inactive"
+              ? "Deactivate"
+              : "Activate"
+        }
+        tone={
+          pendingAction?.kind === "status" && pendingAction.nextStatus === "active"
+            ? "primary"
+            : "danger"
+        }
+        busy={actionBusy}
+        onCancel={() => {
+          if (!actionBusy) setPendingAction(null);
+        }}
+        onConfirm={() => {
+          void executePendingAction();
+        }}
+      />
     </section>
   );
 }

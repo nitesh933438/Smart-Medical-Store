@@ -175,15 +175,15 @@
 }
 
 .staff-alert.error {
-  background: #fff0f0;
-  color: #b42318;
-  border: 1px solid #ffd4d4;
+  background: var(--danger-soft);
+  color: var(--danger);
+  border: 1px solid var(--danger-border);
 }
 
 .staff-alert.success {
-  background: #eafaf4;
-  color: #087c58;
-  border: 1px solid #c8efdf;
+  background: var(--success-soft);
+  color: var(--success);
+  border: 1px solid var(--success-border);
 }
 
 .staff-table-wrap {
@@ -290,13 +290,13 @@
 }
 
 .staff-status.active {
-  background: #e8f8f0;
-  color: #078052;
+  background: var(--success-soft);
+  color: var(--success);
 }
 
 .staff-status.suspended {
-  background: #fff0e9;
-  color: #bd562b;
+  background: var(--warning-soft);
+  color: var(--warning);
 }
 
 .staff-status-button {
@@ -313,15 +313,15 @@
 }
 
 .staff-status-button.suspend {
-  border: 1px solid #f3d4d4;
-  color: #c03d3d;
-  background: #fff6f6;
+  border: 1px solid var(--danger-border);
+  color: var(--danger);
+  background: var(--danger-soft);
 }
 
 .staff-status-button.activate {
-  border: 1px solid #cdebdc;
-  color: #087c58;
-  background: #effaf4;
+  border: 1px solid var(--success-border);
+  color: var(--success);
+  background: var(--success-soft);
 }
 
 .staff-empty {
@@ -396,3 +396,94 @@
     min-width: 620px;
   }
 }
+
+.staff-role-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  color: var(--text);
+}
+
+.staff-role-pill.owner {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.staff-role-pill.manager {
+  background: var(--info-soft);
+  border-color: var(--info-border);
+  color: var(--info);
+}
+
+.staff-role-pill.pharmacist {
+  background: var(--success-soft);
+  border-color: var(--success-border);
+  color: var(--success);
+}
+
+.staff-role-pill.cashier {
+  background: var(--warning-soft);
+  border-color: var(--warning-border);
+  color: var(--warning);
+}
+
+.staff-role-pill.accountant {
+  background: var(--purple-soft);
+  border-color: var(--purple-border);
+  color: var(--purple);
+}
+
+.staff-role-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+}
+
+.staff-role-guide-item {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+  background: var(--surface-muted);
+  display: grid;
+  gap: 10px;
+}
+
+.staff-role-guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.staff-role-guide-item dl {
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.staff-role-guide-item dt {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.staff-role-guide-item dd {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.staff-status-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+

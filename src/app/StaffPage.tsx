@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { canAccessPage, canManagePage } from "./permissions";
 
 import {
@@ -43,12 +44,66 @@ const roles: InvitationRole[] = [
 ];
 
 const roleLabels: Record<string, string> = {
+  owner: "Owner",
   manager: "Manager",
   pharmacist: "Pharmacist",
   cashier: "Cashier",
   accountant: "Accountant",
   staff: "Staff",
 };
+
+const isProtectedOwnerRole = (role: string): boolean => role === "owner";
+
+const ROLE_GUIDE: Array<{
+  role: string;
+  badge: "owner" | "manager" | "pharmacist" | "cashier" | "accountant" | "staff";
+  manage: string;
+  viewOnly: string;
+  restrictions: string;
+}> = [
+  {
+    role: "Owner",
+    badge: "owner",
+    manage: "All 19 modules (Sales, Purchases, Stock, Ledger, Accounting, Staff, Backup, Compliance, Settings)",
+    viewOnly: "None — full store control",
+    restrictions: "Tenant-isolated; immutable audit/accounting records preserved.",
+  },
+  {
+    role: "Manager",
+    badge: "manager",
+    manage: "Sales, Medicines, Inventory, Purchases, Returns, Ledger, Expenses, Customers, Suppliers, Reports, Accounting, Bank Recon, Compliance",
+    viewOnly: "Overview, Staff & Permissions, Audit Logs, Settings",
+    restrictions: "No Backup & Restore; cannot change Owner or staff roles.",
+  },
+  {
+    role: "Pharmacist",
+    badge: "pharmacist",
+    manage: "Medicines, Inventory, New Sale, Purchases, Sales/Purchase Returns, Suppliers, Compliance (Rx & H/H1/X dispensing)",
+    viewOnly: "Overview, Customers, Reports, Accounting",
+    restrictions: "No Payment Ledger, Expenses, Bank Recon, Staff, Audit Logs, Backup, or Settings.",
+  },
+  {
+    role: "Cashier",
+    badge: "cashier",
+    manage: "New Sale (OTC / approved non-Rx only), Sales Returns, Customers, Customer Payment Ledger",
+    viewOnly: "Overview, Medicines, Inventory, Reports, Compliance",
+    restrictions: "Blocked from Schedule H/H1/X/Rx dispensing, Supplier Ledger, Purchases, Expenses, and Accounting.",
+  },
+  {
+    role: "Accountant",
+    badge: "accountant",
+    manage: "Payment Ledger, Expenses, Reports, Accounting, Bank Reconciliation",
+    viewOnly: "Overview, Medicines, Inventory, Sales, Purchases, Returns, Customers, Suppliers, Compliance",
+    restrictions: "Cannot dispense, edit stock/sales, reopen closed reconciliations, or manage Staff/Backup/Settings.",
+  },
+  {
+    role: "Staff",
+    badge: "staff",
+    manage: "None (view-only role)",
+    viewOnly: "Overview, Medicines, Inventory & Batches",
+    restrictions: "Read-only lookup access only; no billing, compliance, finance, or admin actions.",
+  },
+];
 
 export default function StaffPage() {
   const { access } = useStoreAccess();
@@ -66,6 +121,8 @@ export default function StaffPage() {
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [busyAction, setBusyAction] = useState("");
+  const [pendingCancelInvitation, setPendingCancelInvitation] =
+    useState<StaffInvitation | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [copiedId, setCopiedId] = useState("");
@@ -188,12 +245,6 @@ export default function StaffPage() {
   async function handleCancelInvitation(invitation: StaffInvitation) {
     if (!tenantId || !canManage || busyAction) return;
 
-    const confirmed = window.confirm(
-      "Are you sure you want to cancel this invitation?"
-    );
-
-    if (!confirmed) return;
-
     setBusyAction(invitation.id);
     setError("");
     setMessage("");
@@ -234,6 +285,7 @@ export default function StaffPage() {
       );
     } finally {
       setBusyAction("");
+      setPendingCancelInvitation(null);
     }
   }
 
@@ -241,7 +293,16 @@ export default function StaffPage() {
     member: StaffMember,
     role: StaffRole
   ) {
-    if (!tenantId || !canManage || busyAction || member.role === role) return;
+    if (
+      !tenantId ||
+      !canManage ||
+      busyAction ||
+      member.role === role ||
+      isProtectedOwnerRole(member.role) ||
+      member.userId === userId
+    ) {
+      return;
+    }
 
     setBusyAction(member.userId);
     setError("");
@@ -287,7 +348,15 @@ export default function StaffPage() {
   }
 
   async function handleStatusChange(member: StaffMember) {
-    if (!tenantId || !canManage || busyAction) return;
+    if (
+      !tenantId ||
+      !canManage ||
+      busyAction ||
+      isProtectedOwnerRole(member.role) ||
+      member.userId === userId
+    ) {
+      return;
+    }
 
     const nextStatus =
       member.status === "active" ? "suspended" : "active";
@@ -552,7 +621,7 @@ export default function StaffPage() {
                             className="danger"
                             disabled={Boolean(busyAction)}
                             onClick={() =>
-                              void handleCancelInvitation(invitation)
+                              setPendingCancelInvitation(invitation)
                             }
                           >
                             <X size={16} />
@@ -615,8 +684,9 @@ export default function StaffPage() {
                     </td>
 
                     <td>
-                      {canManage ? (
+                      {canManage && !isProtectedOwnerRole(member.role) ? (
                         <select
+                          aria-label={`Role for ${member.name || member.email}`}
                           value={member.role}
                           disabled={Boolean(busyAction) || member.userId === userId}
                           onChange={(event) =>
@@ -633,7 +703,9 @@ export default function StaffPage() {
                           ))}
                         </select>
                       ) : (
-                        <span>{roleLabels[member.role]}</span>
+                        <span className={isProtectedOwnerRole(member.role) ? "staff-role-pill owner" : undefined}>
+                          {roleLabels[member.role] ?? member.role}
+                        </span>
                       )}
                     </td>
 
@@ -650,7 +722,18 @@ export default function StaffPage() {
                           className={`staff-status-button ${
                             member.status === "active" ? "suspend" : "activate"
                           }`}
-                          disabled={Boolean(busyAction) || member.userId === userId}
+                          disabled={
+                            Boolean(busyAction) ||
+                            member.userId === userId ||
+                            isProtectedOwnerRole(member.role)
+                          }
+                          title={
+                            isProtectedOwnerRole(member.role)
+                              ? "Store owner account cannot be suspended here"
+                              : member.userId === userId
+                                ? "You cannot suspend your own account"
+                                : undefined
+                          }
                           onClick={() => void handleStatusChange(member)}
                         >
                           <UserMinus size={15} />
@@ -667,6 +750,68 @@ export default function StaffPage() {
           </div>
         )}
       </div>
+
+      <div className="staff-card">
+        <div className="staff-card-heading">
+          <div>
+            <h2>Roles &amp; Access Guide</h2>
+            <p>
+              Overview of what each store role can manage, view, or cannot access.
+            </p>
+          </div>
+          <div className="staff-heading-icon">
+            <ShieldCheck size={20} />
+          </div>
+        </div>
+
+        <div className="staff-role-guide-grid">
+          {ROLE_GUIDE.map((entry) => (
+            <article className="staff-role-guide-item" key={entry.role}>
+              <div className="staff-role-guide-head">
+                <span className={`staff-role-pill ${entry.badge}`}>
+                  {entry.role}
+                </span>
+              </div>
+              <dl>
+                <div>
+                  <dt>Can Manage</dt>
+                  <dd>{entry.manage}</dd>
+                </div>
+                <div>
+                  <dt>View Only</dt>
+                  <dd>{entry.viewOnly}</dd>
+                </div>
+                <div>
+                  <dt>Restrictions</dt>
+                  <dd>{entry.restrictions}</dd>
+                </div>
+              </dl>
+            </article>
+          ))}
+        </div>
+      </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingCancelInvitation)}
+        title="Cancel invitation"
+        message={
+          pendingCancelInvitation
+            ? `Cancel the pending invitation for ${pendingCancelInvitation.email}? They will no longer be able to join using this invitation ID.`
+            : ""
+        }
+        confirmLabel="Cancel invitation"
+        cancelLabel="Keep invitation"
+        tone="danger"
+        busy={Boolean(busyAction)}
+        onCancel={() => {
+          if (!busyAction) setPendingCancelInvitation(null);
+        }}
+        onConfirm={() => {
+          if (pendingCancelInvitation) {
+            void handleCancelInvitation(pendingCancelInvitation);
+          }
+        }}
+      />
     </section>
   );
 }

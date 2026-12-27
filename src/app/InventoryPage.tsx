@@ -1,5 +1,6 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useAccessibleDialog } from "./useAccessibleDialog";
 import {
   AlertTriangle,
   CalendarClock,
@@ -100,6 +101,26 @@ export default function InventoryPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  const formDialogRef = useAccessibleDialog<HTMLElement>({
+    open: showForm,
+    disabled: saving,
+    onClose: () => setShowForm(false),
+  });
+  const adjustDialogRef = useAccessibleDialog<HTMLElement>({
+    open: Boolean(adjusting),
+    disabled: saving,
+    onClose: () => setAdjusting(null),
+  });
+  const historyDialogRef = useAccessibleDialog<HTMLElement>({
+    open: showHistory && Boolean(historyBatch),
+    onClose: () => setShowHistory(false),
+  });
+  const deleteDialogRef = useAccessibleDialog<HTMLElement>({
+    open: Boolean(confirmDeleteBatch),
+    disabled: saving,
+    onClose: () => setConfirmDeleteBatch(null),
+  });
 
   async function loadData() {
     if (!tenantId) {
@@ -746,6 +767,7 @@ export default function InventoryPage() {
       {showForm && (
         <div className="inventory-modal-backdrop">
           <section
+            ref={formDialogRef}
             className="inventory-modal"
             role="dialog"
             aria-modal="true"
@@ -918,6 +940,7 @@ export default function InventoryPage() {
       {adjusting && (
         <div className="inventory-modal-backdrop">
           <section
+            ref={adjustDialogRef}
             className="inventory-modal"
             role="dialog"
             aria-modal="true"
@@ -1006,6 +1029,7 @@ export default function InventoryPage() {
       {showHistory && historyBatch && (
         <div className="inventory-modal-backdrop">
           <section
+            ref={historyDialogRef}
             className="inventory-modal"
             role="dialog"
             aria-modal="true"
@@ -1060,6 +1084,7 @@ export default function InventoryPage() {
       {confirmDeleteBatch && (
         <div className="inventory-modal-backdrop">
           <section
+            ref={deleteDialogRef}
             className="inventory-modal"
             role="dialog"
             aria-modal="true"

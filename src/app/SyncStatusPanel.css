@@ -193,8 +193,8 @@
 }
 
 .sync-failed-item {
-  border: 1px solid #f1bcc6;
-  background: #fff6f8;
+  border: 1px solid var(--danger-border);
+  background: var(--danger-soft);
   border-radius: 9px;
   padding: 8px 9px;
   font-size: 10px;

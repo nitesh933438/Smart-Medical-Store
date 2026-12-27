@@ -1,5 +1,6 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useAccessibleDialog } from "./useAccessibleDialog";
 import {
   Plus,
   Search,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { canDeleteStoreRecord, canManagePage } from "./permissions";
 import {
   addSupplier,
@@ -75,11 +77,27 @@ export default function SuppliersPage() {
   const [suppliers, setSuppliers] = useState<SupplierRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [pendingAction, setPendingAction] = useState<
+    | { kind: "status"; supplier: SupplierRecord; nextStatus: "active" | "inactive" }
+    | { kind: "delete"; supplier: SupplierRecord }
+    | null
+  >(null);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [showForm, setShowForm] = useState(false);
   const [editingSupplier, setEditingSupplier] =
     useState<SupplierRecord | null>(null);
+  const supplierDialogRef = useAccessibleDialog<HTMLDivElement>({
+    open: showForm,
+    disabled: saving,
+    onClose: () => {
+      if (!saving) {
+        setShowForm(false);
+        setEditingSupplier(null);
+      }
+    },
+  });
   const [form, setForm] = useState<SupplierForm>({ ...emptyForm });
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -260,60 +278,50 @@ export default function SuppliersPage() {
     }
   };
 
-  const toggleStatus = async (supplier: SupplierRecord) => {
-    if (!tenantId || !userId) return;
+  const toggleStatus = (supplier: SupplierRecord) => {
+    if (!tenantId || !userId || !canManage || actionBusy) return;
 
     const nextStatus =
       supplier.status === "active" ? "inactive" : "active";
-
-    if (
-      !window.confirm(
-        `${nextStatus === "inactive" ? "Deactivate" : "Activate"} ${supplier.name}?`,
-      )
-    ) {
-      return;
-    }
-
-    setError("");
-    setNotice("");
-
-    try {
-      await setSupplierStatus(tenantId, supplier.id, nextStatus);
-
-      setNotice("Saved successfully.");
-
-      await loadSuppliers();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Unable to update status.",
-      );
-    }
+    setPendingAction({ kind: "status", supplier, nextStatus });
   };
 
-  const removeSupplier = async (supplier: SupplierRecord) => {
-    if (!tenantId || !userId) return;
+  const removeSupplier = (supplier: SupplierRecord) => {
+    if (!tenantId || !userId || !canDelete || actionBusy) return;
+    setPendingAction({ kind: "delete", supplier });
+  };
 
-    if (
-      !window.confirm(
-        `Delete supplier "${supplier.name}"? This cannot be undone.`,
-      )
-    ) {
-      return;
-    }
+  const executePendingAction = async () => {
+    if (!tenantId || !userId || !pendingAction || actionBusy) return;
 
+    const current = pendingAction;
+    if (current.kind === "status" && !canManage) return;
+    if (current.kind === "delete" && !canDelete) return;
+
+    setActionBusy(true);
     setError("");
     setNotice("");
 
     try {
-      await deleteSupplier(tenantId, supplier.id);
+      if (current.kind === "status") {
+        await setSupplierStatus(tenantId, current.supplier.id, current.nextStatus);
+      } else {
+        await deleteSupplier(tenantId, current.supplier.id);
+      }
 
       setNotice("Saved successfully.");
-
       await loadSuppliers();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Unable to delete supplier.",
+        err instanceof Error
+          ? err.message
+          : current.kind === "status"
+            ? "Unable to update status."
+            : "Unable to delete supplier.",
       );
+    } finally {
+      setActionBusy(false);
+      setPendingAction(null);
     }
   };
 
@@ -494,10 +502,16 @@ export default function SuppliersPage() {
 
       {showForm && (
         <div className="supplier-modal-backdrop">
-          <div className="supplier-modal">
+          <div
+            ref={supplierDialogRef}
+            className="supplier-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="supplier-modal-title"
+          >
             <div className="supplier-modal-heading">
               <div>
-                <h2>
+                <h2 id="supplier-modal-title">
                   {editingSupplier ? "Edit Supplier" : "Add New Supplier"}
                 </h2>
                 <p>Enter supplier business and contact information.</p>
@@ -506,6 +520,7 @@ export default function SuppliersPage() {
               <button
                 className="supplier-icon-btn"
                 type="button"
+                aria-label="Close supplier modal"
                 onClick={closeForm}
                 disabled={saving}
               >
@@ -665,6 +680,43 @@ export default function SuppliersPage() {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingAction)}
+        title={
+          pendingAction?.kind === "delete"
+            ? "Delete supplier"
+            : pendingAction?.nextStatus === "inactive"
+              ? "Deactivate supplier"
+              : "Activate supplier"
+        }
+        message={
+          pendingAction?.kind === "delete"
+            ? `Delete supplier "${pendingAction.supplier.name}"? This cannot be undone.`
+            : pendingAction
+              ? `${pendingAction.nextStatus === "inactive" ? "Deactivate" : "Activate"} ${pendingAction.supplier.name}?`
+              : ""
+        }
+        confirmLabel={
+          pendingAction?.kind === "delete"
+            ? "Delete supplier"
+            : pendingAction?.nextStatus === "inactive"
+              ? "Deactivate"
+              : "Activate"
+        }
+        tone={
+          pendingAction?.kind === "status" && pendingAction.nextStatus === "active"
+            ? "primary"
+            : "danger"
+        }
+        busy={actionBusy}
+        onCancel={() => {
+          if (!actionBusy) setPendingAction(null);
+        }}
+        onConfirm={() => {
+          void executePendingAction();
+        }}
+      />
     </section>
   );
 }

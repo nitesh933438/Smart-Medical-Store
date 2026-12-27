@@ -20,6 +20,13 @@ import {
 } from "../database/cloud/storeSettings";
 import { validateGstin } from "../utils/gst";
 import { auth } from "../database/cloud/firebase";
+import {
+  APP_LANG_CHANGE_EVENT,
+  readAppLang,
+  saveAppLang,
+  type AppLang,
+} from "../utils/i18n";
+import { PWAInstallButton } from "./PWAInstallButton";
 
 import "./SettingsPage.css";
 
@@ -60,6 +67,16 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [lang, setLang] = useState<AppLang>(readAppLang);
+
+  useEffect(() => {
+    const handleLang = (event: Event) => {
+      const next = (event as CustomEvent<AppLang>).detail;
+      if (next === "en" || next === "hi") setLang(next);
+    };
+    window.addEventListener(APP_LANG_CHANGE_EVENT, handleLang);
+    return () => window.removeEventListener(APP_LANG_CHANGE_EVENT, handleLang);
+  }, []);
 
   const canEdit = canManagePage(access.role, "Settings");
 
@@ -406,6 +423,26 @@ export default function SettingsPage() {
               <option value="dark">Dark Mode</option>
             </select>
           </label>
+
+          <label className="settings-field settings-theme-field" style={{ marginTop: 14 }}>
+            <span>Language / भाषा</span>
+
+            <select
+              value={lang}
+              onChange={(event) => {
+                const next: AppLang = event.target.value === "hi" ? "hi" : "en";
+                setLang(next);
+                saveAppLang(next);
+              }}
+            >
+              <option value="en">English</option>
+              <option value="hi">हिन्दी (Hindi)</option>
+            </select>
+          </label>
+
+          <div style={{ marginTop: 14, maxWidth: 240 }}>
+            <PWAInstallButton lang={lang} showInstalledBadge />
+          </div>
         </section>
 
         <section className="settings-card">

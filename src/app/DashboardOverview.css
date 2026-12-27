@@ -58,10 +58,10 @@
   align-items: center;
   gap: 10px;
   padding: 13px 15px;
-  border: 1px solid #f2c6c1;
+  border: 1px solid var(--danger-border);
   border-radius: 11px;
-  background: #fff4f2;
-  color: #b42318;
+  background: var(--danger-soft);
+  color: var(--danger);
   font-size: 13px;
 }
 
@@ -165,13 +165,13 @@
 }
 
 .dashboard-expiry-card.expired .dashboard-expiry-icon {
-  background: #fff0ee;
-  color: #c24135;
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .dashboard-expiry-card.expiring .dashboard-expiry-icon {
-  background: #fff7e6;
-  color: #b7791f;
+  background: var(--warning-soft);
+  color: var(--warning);
 }
 
 .dashboard-expiry-card > div:last-child {

@@ -106,6 +106,7 @@ export function SyncStatusButton({ scheduler: explicitScheduler }: SyncStatusBut
   const snapshot = useSyncSchedulerSnapshot(scheduler);
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -121,7 +122,9 @@ export function SyncStatusButton({ scheduler: explicitScheduler }: SyncStatusBut
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
+        event.stopPropagation();
         setOpen(false);
+        triggerRef.current?.focus({ preventScroll: true });
       }
     }
 
@@ -153,6 +156,7 @@ export function SyncStatusButton({ scheduler: explicitScheduler }: SyncStatusBut
   return (
     <div className="sync-control" ref={containerRef}>
       <button
+        ref={triggerRef}
         type="button"
         className={`sync-trigger state-${snapshot.state}`}
         aria-expanded={open}
@@ -185,7 +189,10 @@ export function SyncStatusButton({ scheduler: explicitScheduler }: SyncStatusBut
               type="button"
               className="sync-close-btn"
               aria-label="Close sync panel"
-              onClick={() => setOpen(false)}
+              onClick={() => {
+                setOpen(false);
+                triggerRef.current?.focus({ preventScroll: true });
+              }}
             >
               <X size={15} />
             </button>

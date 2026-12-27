@@ -3,6 +3,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -84,7 +85,11 @@ export default function AccessGate({
   const [verifyNotice, setVerifyNotice] = useState("");
   const [verifyBusy, setVerifyBusy] = useState(false);
 
+  const activeCleanupRef = useRef<(() => void) | null>(null);
+  const signingOutRef = useRef(false);
+
   useEffect(() => {
+    signingOutRef.current = false;
     clearServiceAccess();
 
     let cancelled = false;
@@ -188,6 +193,7 @@ export default function AccessGate({
             evaluateStoreAccess();
           },
           (error) => {
+            if (cancelled || signingOutRef.current || !auth?.currentUser) return;
             console.error("Membership listener failed:", error);
             showError();
           }
@@ -209,6 +215,7 @@ export default function AccessGate({
             evaluateStoreAccess();
           },
           (error) => {
+            if (cancelled || signingOutRef.current || !auth?.currentUser) return;
             console.error("Store listener failed:", error);
             showError();
           }
@@ -322,11 +329,13 @@ export default function AccessGate({
             evaluateStoreAccess();
           },
           (error) => {
+            if (cancelled || signingOutRef.current || !auth?.currentUser) return;
             console.error("Profile listener failed:", error);
             showError();
           }
         );
       } catch (error) {
+        if (cancelled || signingOutRef.current || !auth?.currentUser) return;
         console.error("Account access verification failed:", error);
         showError();
       }
@@ -334,15 +343,27 @@ export default function AccessGate({
 
     void verifyPlatformAdmin();
 
-    return () => {
+    const cleanup = () => {
       cancelled = true;
       clearServiceAccess();
       unsubscribeProfile?.();
+      unsubscribeProfile = undefined;
       stopStoreListeners();
+    };
+    activeCleanupRef.current = cleanup;
+
+    return () => {
+      cleanup();
+      if (activeCleanupRef.current === cleanup) {
+        activeCleanupRef.current = null;
+      }
     };
   }, [user.uid, attempt]);
 
   const handleSignOut = () => {
+    signingOutRef.current = true;
+    activeCleanupRef.current?.();
+    activeCleanupRef.current = null;
     clearServiceAccess();
 
     if (auth) {
@@ -425,21 +446,34 @@ export default function AccessGate({
     };
 
     return (
-      <div className="auth-loading">
-        <div style={{ maxWidth: 440, textAlign: "center", padding: 24 }}>
+      <div className="sms-gate-page">
+        <div className="sms-gate-card is-narrow">
+          <div className="sms-gate-topbar">
+            <button
+              type="button"
+              className="sms-gate-back-btn"
+              onClick={handleSignOut}
+              disabled={verifyBusy}
+            >
+              <span aria-hidden="true">←</span> Back to sign in
+            </button>
+          </div>
           <h2>Verify your email address</h2>
           <p>
             Before registering a store or accepting a staff invitation, please
             verify <strong>{user.email}</strong>.
           </p>
           {verifyNotice && (
-            <p role="status" style={{ fontSize: 13, opacity: 0.85 }}>
-              {verifyNotice}
-            </p>
+            <div className="sms-banner tone-info" role="status">
+              <div className="sms-banner-body">
+                <div className="sms-banner-text">{verifyNotice}</div>
+              </div>
+            </div>
           )}
           <div style={{ display: "grid", gap: 10, marginTop: 18 }}>
             <button
               type="button"
+              className="sms-btn-primary"
               onClick={() => void handleRefreshVerification()}
               disabled={verifyBusy}
             >
@@ -447,13 +481,19 @@ export default function AccessGate({
             </button>
             <button
               type="button"
+              className="sms-btn-secondary"
               onClick={() => void handleResend()}
               disabled={verifyBusy}
             >
               Resend verification email
             </button>
-            <button type="button" onClick={handleSignOut} disabled={verifyBusy}>
-              Sign out
+            <button
+              type="button"
+              className="sms-btn-secondary"
+              onClick={handleSignOut}
+              disabled={verifyBusy}
+            >
+              Sign out and switch account
             </button>
           </div>
         </div>
@@ -464,28 +504,31 @@ export default function AccessGate({
   if (state.status === "registration") {
     if (joinMode) {
       return (
-        <div className="auth-loading">
-          <div
-            style={{
-              width: "min(100% - 32px, 440px)",
-              padding: 26,
-              background: "var(--panel, #fff)",
-              border: "1px solid var(--border, #e8eef1)",
-              borderRadius: 18,
-              textAlign: "left",
-              boxSizing: "border-box",
-            }}
-          >
+        <div className="sms-gate-page">
+          <div className="sms-gate-card is-narrow" style={{ textAlign: "left" }}>
+            <div className="sms-gate-topbar">
+              <button
+                type="button"
+                className="sms-gate-back-btn"
+                onClick={() => {
+                  setJoinMode(false);
+                  setJoinError("");
+                }}
+                disabled={joining}
+              >
+                <span aria-hidden="true">←</span> Back to registration
+              </button>
+            </div>
             <h2>Join an existing store</h2>
-            <p style={{ opacity: 0.7, fontSize: 13 }}>
+            <p>
               Enter the Store ID and Invitation ID shared by your Store Owner.
             </p>
 
             <form
               onSubmit={handleJoinStore}
-              style={{ display: "grid", gap: 15, marginTop: 22 }}
+              style={{ display: "grid", gap: 15, marginTop: 18 }}
             >
-              <label style={{ display: "grid", gap: 7, fontSize: 13 }}>
+              <label className="sms-gate-label">
                 Store ID
                 <input
                   value={storeId}
@@ -493,17 +536,11 @@ export default function AccessGate({
                   placeholder="Enter Store ID"
                   required
                   disabled={joining}
-                  style={{
-                    padding: 12,
-                    border: "1px solid var(--border, #dfe7eb)",
-                    borderRadius: 9,
-                    background: "var(--input-bg, #fff)",
-                    color: "var(--text, #172b36)",
-                  }}
+                  className="sms-gate-input"
                 />
               </label>
 
-              <label style={{ display: "grid", gap: 7, fontSize: 13 }}>
+              <label className="sms-gate-label">
                 Invitation ID
                 <input
                   value={invitationId}
@@ -511,35 +548,25 @@ export default function AccessGate({
                   placeholder="Enter Invitation ID"
                   required
                   disabled={joining}
-                  style={{
-                    padding: 12,
-                    border: "1px solid var(--border, #dfe7eb)",
-                    borderRadius: 9,
-                    background: "var(--input-bg, #fff)",
-                    color: "var(--text, #172b36)",
-                  }}
+                  className="sms-gate-input"
                 />
               </label>
 
               {joinError && (
-                <p
-                  role="alert"
-                  style={{
-                    color: "#c0392b",
-                    fontSize: 12,
-                    overflowWrap: "anywhere",
-                  }}
-                >
-                  {joinError}
-                </p>
+                <div className="sms-banner tone-error" role="alert">
+                  <div className="sms-banner-body">
+                    <div className="sms-banner-text">{joinError}</div>
+                  </div>
+                </div>
               )}
 
-              <button type="submit" disabled={joining}>
+              <button type="submit" className="sms-btn-primary" disabled={joining}>
                 {joining ? "Joining store..." : "Accept invitation"}
               </button>
 
               <button
                 type="button"
+                className="sms-btn-secondary"
                 onClick={() => {
                   setJoinMode(false);
                   setJoinError("");
@@ -549,60 +576,96 @@ export default function AccessGate({
                 Back to registration
               </button>
             </form>
+
+            <div className="sms-gate-footer-actions">
+              <button
+                type="button"
+                className="sms-gate-back-link"
+                onClick={handleSignOut}
+                disabled={joining}
+              >
+                ← Back to sign in (switch account)
+              </button>
+            </div>
           </div>
         </div>
       );
     }
 
     return (
-      <div>
-        <StoreRegistrationForm
-          user={user}
-          onSubmitted={() => setState({ status: "pending" })}
-        />
-
-        <div
-          style={{
-            textAlign: "center",
-            padding: "12px 16px 24px",
-          }}
-        >
-          <p style={{ fontSize: 13, opacity: 0.7 }}>
-            Already invited by a Store Owner?
-          </p>
-          <button
-            type="button"
-            onClick={() => {
-              setJoinMode(true);
-              setJoinError("");
-            }}
-          >
-            Join an existing store
-          </button>
-        </div>
-      </div>
+      <StoreRegistrationForm
+        user={user}
+        onSubmitted={() => setState({ status: "pending" })}
+        onBack={handleSignOut}
+        onJoinExisting={() => {
+          setJoinMode(true);
+          setJoinError("");
+        }}
+      />
     );
   }
 
   if (state.status === "pending") {
     return (
-      <div className="auth-loading">
-        <div style={{ maxWidth: 440, textAlign: "center", padding: 24 }}>
+      <div className="sms-gate-page">
+        <div className="sms-gate-card is-narrow">
+          <div className="sms-gate-topbar">
+            <button
+              type="button"
+              className="sms-gate-back-btn"
+              onClick={handleSignOut}
+            >
+              <span aria-hidden="true">←</span> Back to sign in
+            </button>
+          </div>
           <h2>Account awaiting approval</h2>
           <p>
             Your account has been created, but store access has not
-            been approved yet.
+            been approved yet. Contact your Store Owner or platform administrator.
           </p>
-          <p style={{ opacity: 0.7 }}>
-            Contact your Store Owner or platform administrator.
+          <div style={{ display: "grid", gap: 10 }}>
+            <button
+              type="button"
+              className="sms-btn-primary"
+              onClick={() => setAttempt((value) => value + 1)}
+            >
+              Check again
+            </button>
+            <button
+              type="button"
+              className="sms-btn-secondary"
+              onClick={handleSignOut}
+            >
+              Sign out and switch account
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (state.status === "rejected") {
+    return (
+      <div className="sms-gate-page">
+        <div className="sms-gate-card is-narrow">
+          <div className="sms-gate-topbar">
+            <button
+              type="button"
+              className="sms-gate-back-btn"
+              onClick={handleSignOut}
+            >
+              <span aria-hidden="true">←</span> Back to sign in
+            </button>
+          </div>
+          <h2>Store application rejected</h2>
+          <p>
+            Your registration request was not approved. Please contact
+            platform support for clarification.
           </p>
-          <button onClick={() => setAttempt((value) => value + 1)}>
-            Check again
-          </button>
           <button
             type="button"
+            className="sms-btn-secondary"
             onClick={handleSignOut}
-            style={{ marginTop: 16 }}
           >
             Sign out and switch account
           </button>
@@ -611,33 +674,29 @@ export default function AccessGate({
     );
   }
 
-  if (state.status === "rejected") {
-    return (
-      <div className="auth-loading">
-        <div style={{ maxWidth: 440, textAlign: "center", padding: 24 }}>
-          <h2>Store application rejected</h2>
-          <p>
-            Your registration request was not approved. Please contact
-            platform support for clarification.
-          </p>
-          <button type="button" onClick={handleSignOut}>
-            Sign out
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   if (state.status === "suspended") {
     return (
-      <div className="auth-loading">
-        <div style={{ maxWidth: 440, textAlign: "center", padding: 24 }}>
+      <div className="sms-gate-page">
+        <div className="sms-gate-card is-narrow">
+          <div className="sms-gate-topbar">
+            <button
+              type="button"
+              className="sms-gate-back-btn"
+              onClick={handleSignOut}
+            >
+              <span aria-hidden="true">←</span> Back to sign in
+            </button>
+          </div>
           <h2>Account access suspended</h2>
           <p>
             Your account or store access is currently suspended.
             Please contact the administrator.
           </p>
-          <button type="button" onClick={handleSignOut}>
+          <button
+            type="button"
+            className="sms-btn-secondary"
+            onClick={handleSignOut}
+          >
             Sign out and switch account
           </button>
         </div>
@@ -647,20 +706,35 @@ export default function AccessGate({
 
   if (state.status === "error") {
     return (
-      <div className="auth-loading">
-        <div style={{ maxWidth: 440, textAlign: "center", padding: 24 }}>
+      <div className="sms-gate-page">
+        <div className="sms-gate-card is-narrow">
+          <div className="sms-gate-topbar">
+            <button
+              type="button"
+              className="sms-gate-back-btn"
+              onClick={handleSignOut}
+            >
+              <span aria-hidden="true">←</span> Back to sign in
+            </button>
+          </div>
           <h2>Access verification failed</h2>
           <p>{state.message}</p>
-          <button onClick={() => setAttempt((value) => value + 1)}>
-            Retry
-          </button>
-          <button
-            type="button"
-            onClick={handleSignOut}
-            style={{ marginLeft: 10 }}
-          >
-            Sign out
-          </button>
+          <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="sms-btn-primary"
+              onClick={() => setAttempt((value) => value + 1)}
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              className="sms-btn-secondary"
+              onClick={handleSignOut}
+            >
+              Sign out and switch account
+            </button>
+          </div>
         </div>
       </div>
     );

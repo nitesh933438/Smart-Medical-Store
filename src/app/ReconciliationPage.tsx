@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useAccessibleDialog } from "./useAccessibleDialog";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -113,6 +114,27 @@ export default function ReconciliationPage() {
   const [closeNotes, setCloseNotes] = useState("");
   const [showReopenModal, setShowReopenModal] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
+
+  const createModalRef = useAccessibleDialog<HTMLElement>({
+    open: showCreateModal,
+    disabled: busy,
+    onClose: () => setShowCreateModal(false),
+  });
+  const unmatchModalRef = useAccessibleDialog<HTMLElement>({
+    open: Boolean(unmatchLine),
+    disabled: busy,
+    onClose: () => setUnmatchLine(null),
+  });
+  const closeModalRef = useAccessibleDialog<HTMLElement>({
+    open: showCloseModal && Boolean(detail?.reconciliation),
+    disabled: busy,
+    onClose: () => setShowCloseModal(false),
+  });
+  const reopenModalRef = useAccessibleDialog<HTMLElement>({
+    open: showReopenModal,
+    disabled: busy,
+    onClose: () => setShowReopenModal(false),
+  });
 
   const cashBankAccounts = useMemo(
     () =>
@@ -761,9 +783,9 @@ export default function ReconciliationPage() {
       {/* Create Reconciliation Modal */}
       {showCreateModal && (
         <div className="rec-modal-backdrop">
-          <section className="rec-modal" role="dialog" aria-modal="true">
+          <section ref={createModalRef} className="rec-modal" role="dialog" aria-modal="true" aria-labelledby="rec-create-modal-title">
             <div className="rec-modal-head">
-              <h2>New Reconciliation Session</h2>
+              <h2 id="rec-create-modal-title">New Reconciliation Session</h2>
               <button type="button" onClick={() => setShowCreateModal(false)} aria-label="Close">
                 <X size={18} />
               </button>
@@ -867,9 +889,9 @@ export default function ReconciliationPage() {
       {/* Unmatch Modal */}
       {unmatchLine && (
         <div className="rec-modal-backdrop">
-          <section className="rec-modal" role="dialog" aria-modal="true">
+          <section ref={unmatchModalRef} className="rec-modal" role="dialog" aria-modal="true" aria-labelledby="rec-unmatch-modal-title">
             <div className="rec-modal-head">
-              <h2>Unmatch Statement Line</h2>
+              <h2 id="rec-unmatch-modal-title">Unmatch Statement Line</h2>
               <button type="button" onClick={() => setUnmatchLine(null)} aria-label="Close">
                 <X size={18} />
               </button>
@@ -907,9 +929,9 @@ export default function ReconciliationPage() {
       {/* Close Modal */}
       {showCloseModal && activeRecon && (
         <div className="rec-modal-backdrop">
-          <section className="rec-modal" role="dialog" aria-modal="true">
+          <section ref={closeModalRef} className="rec-modal" role="dialog" aria-modal="true" aria-labelledby="rec-close-modal-title">
             <div className="rec-modal-head">
-              <h2>Close Reconciliation Period</h2>
+              <h2 id="rec-close-modal-title">Close Reconciliation Period</h2>
               <button type="button" onClick={() => setShowCloseModal(false)} aria-label="Close">
                 <X size={18} />
               </button>
@@ -947,9 +969,9 @@ export default function ReconciliationPage() {
       {/* Reopen Modal */}
       {showReopenModal && (
         <div className="rec-modal-backdrop">
-          <section className="rec-modal" role="dialog" aria-modal="true">
+          <section ref={reopenModalRef} className="rec-modal" role="dialog" aria-modal="true" aria-labelledby="rec-reopen-modal-title">
             <div className="rec-modal-head">
-              <h2>Supervisor Reopen Reconciliation</h2>
+              <h2 id="rec-reopen-modal-title">Supervisor Reopen Reconciliation</h2>
               <button type="button" onClick={() => setShowReopenModal(false)} aria-label="Close">
                 <X size={18} />
               </button>

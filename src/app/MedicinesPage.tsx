@@ -1,5 +1,6 @@
 
 import { useEffect, useMemo, useState } from "react";
+import { useAccessibleDialog } from "./useAccessibleDialog";
 import {
   Activity,
   Edit3,
@@ -12,6 +13,7 @@ import {
 } from "lucide-react";
 
 import { useStoreAccess } from "./AccessGate";
+import { ConfirmDialog } from "./ConfirmDialog";
 import {
   canDeleteStoreRecord,
   canManagePage,
@@ -75,8 +77,16 @@ export default function MedicinesPage() {
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [pendingDeleteMedicine, setPendingDeleteMedicine] =
+    useState<MedicineRecord | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const formDialogRef = useAccessibleDialog<HTMLElement>({
+    open: showForm,
+    disabled: saving,
+    onClose: () => setShowForm(false),
+  });
   const [form, setForm] = useState<MedicineForm>(emptyForm);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -288,15 +298,16 @@ export default function MedicinesPage() {
     }
   }
 
-  async function handleDelete(medicine: MedicineRecord) {
-    if (!tenantId || !canDelete) return;
+  function handleDelete(medicine: MedicineRecord) {
+    if (!tenantId || !canDelete || deleting) return;
+    setPendingDeleteMedicine(medicine);
+  }
 
-    const confirmed = window.confirm(
-      `Delete ${medicine.name}? This action cannot be undone.`,
-    );
+  async function confirmDeleteMedicine() {
+    if (!tenantId || !canDelete || !pendingDeleteMedicine || deleting) return;
 
-    if (!confirmed) return;
-
+    const medicine = pendingDeleteMedicine;
+    setDeleting(true);
     setError("");
     setNotice("");
 
@@ -332,6 +343,9 @@ export default function MedicinesPage() {
       setError(
         err instanceof Error ? err.message : "Unable to delete medicine.",
       );
+    } finally {
+      setDeleting(false);
+      setPendingDeleteMedicine(null);
     }
   }
 
@@ -512,6 +526,7 @@ export default function MedicinesPage() {
       {showForm && (
         <div className="medicine-modal-backdrop">
           <section
+            ref={formDialogRef}
             className="medicine-modal"
             role="dialog"
             aria-modal="true"
@@ -791,6 +806,25 @@ export default function MedicinesPage() {
           </section>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteMedicine)}
+        title="Delete medicine"
+        message={
+          pendingDeleteMedicine
+            ? `Delete ${pendingDeleteMedicine.name}? This action cannot be undone.`
+            : ""
+        }
+        confirmLabel="Delete medicine"
+        tone="danger"
+        busy={deleting}
+        onCancel={() => {
+          if (!deleting) setPendingDeleteMedicine(null);
+        }}
+        onConfirm={() => {
+          void confirmDeleteMedicine();
+        }}
+      />
     </div>
   );
 }

@@ -36,49 +36,113 @@ export default class ErrorBoundary extends Component<Props, State> {
     }
 
     return (
-      <div className="auth-loading">
-        <div
-          style={{
-            maxWidth: 460,
-            padding: 28,
-            background: "#fff",
-            border: "1px solid #e3e9f1",
-            borderRadius: 16,
-            textAlign: "center",
-            boxShadow: "0 12px 40px rgba(18, 38, 65, 0.1)",
-          }}
-        >
-          <h2 style={{ margin: "0 0 10px", color: "#14233d" }}>
-            Something went wrong
-          </h2>
-          <p
-            style={{
-              margin: "0 0 18px",
-              fontSize: 13,
-              lineHeight: 1.6,
-              color: "#5b6b82",
-              overflowWrap: "anywhere",
-            }}
-          >
-            {this.state.message}
-          </p>
+      <div className="sms-gate-page" role="alert">
+        <div className="sms-gate-card is-narrow">
+          <h2>Something went wrong</h2>
+          <p>{this.state.message}</p>
           <button
             type="button"
+            className="sms-btn-primary"
             onClick={this.handleReload}
-            style={{
-              border: 0,
-              borderRadius: 10,
-              padding: "10px 20px",
-              background: "#0e8b80",
-              color: "#fff",
-              fontWeight: 700,
-              cursor: "pointer",
-            }}
           >
             Reload app
           </button>
         </div>
       </div>
+    );
+  }
+}
+
+interface ModuleErrorBoundaryProps {
+  resetKey: string;
+  title?: string;
+  description?: string;
+  retryLabel?: string;
+  reloadLabel?: string;
+  children: ReactNode;
+}
+
+interface ModuleErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+/**
+ * Isolates lazy-chunk load errors (e.g., offline uncached module or post-deploy
+ * chunk hash update) without crashing the application shell.
+ */
+export class ModuleErrorBoundary extends Component<
+  ModuleErrorBoundaryProps,
+  ModuleErrorBoundaryState
+> {
+  state: ModuleErrorBoundaryState = {
+    hasError: false,
+    message: "",
+  };
+
+  static getDerivedStateFromError(error: Error): ModuleErrorBoundaryState {
+    return {
+      hasError: true,
+      message: error?.message || "Module failed to load.",
+    };
+  }
+
+  componentDidUpdate(prevProps: ModuleErrorBoundaryProps) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false, message: "" });
+    }
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("Module load error:", error, info.componentStack);
+  }
+
+  private handleRetry = () => {
+    this.setState({ hasError: false, message: "" });
+  };
+
+  private handleReload = () => {
+    window.location.reload();
+  };
+
+  render() {
+    if (!this.state.hasError) {
+      return this.props.children;
+    }
+
+    return (
+      <section className="panel" role="alert">
+        <div className="panel-heading">
+          <div>
+            <h2>{this.props.title ?? "Could not load this module"}</h2>
+            <p>
+              {this.props.description ??
+                "The app may have been updated or this module is not cached offline yet. Reload once online to refresh."}
+            </p>
+          </div>
+        </div>
+        <div className="sms-banner tone-error">
+          <div className="sms-banner-body">
+            <div className="sms-banner-text">{this.state.message}</div>
+          </div>
+          <div className="sms-banner-actions">
+            <button
+              type="button"
+              className="sms-btn-secondary"
+              onClick={this.handleRetry}
+            >
+              {this.props.retryLabel ?? "Retry"}
+            </button>
+            <button
+              type="button"
+              className="sms-btn-primary"
+              onClick={this.handleReload}
+            >
+              {this.props.reloadLabel ?? "Reload app"}
+            </button>
+          </div>
+        </div>
+      </section>
     );
   }
 }

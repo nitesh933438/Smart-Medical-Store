@@ -1,37 +1,33 @@
 # Smart Medical Store
 
-A multi-tenant pharmacy-management application with a React interface, local IndexedDB storage, Firebase Authentication/Firestore account infrastructure, and a PWA shell.
+An offline-first, multi-tenant pharmacy management SaaS built with React 19, TypeScript, Vite 6, Dexie (IndexedDB `v15`), Firebase Authentication/Firestore, and a shell-only PWA service worker (`vite-plugin-pwa`).
 
 ## Included modules
 
-- Store registration and approval workflow
-- Email/password and Google sign-in, plus password reset
-- Store overview and dashboard
-- Medicines and inventory batches
-- Sales and purchases
-- Sales returns and purchase returns
-- Customer and supplier directories
-- Customer receipts, supplier payments, opening balances and payment ledger
-- Expenses, reports and audit logs
-- Staff invitations and role-based page permissions
-- Backup and restore (including return and payment-ledger records)
-- Light, dark and system theme modes
-- Responsive app shell and service-worker asset caching
+- Store registration, email verification, and Super Admin approval workflow
+- Email/password, Google sign-in, and password reset
+- Store overview dashboard with live connection/sync health
+- Medicines catalog and inventory batches (FEFO, expiry, quarantine/recall alerts)
+- Sales (POS + online-authorized Schedule H/H1/X/Rx dispensing with durable recovery) & Purchases
+- Sales returns, purchase returns, customer receipts, supplier payments, and payment ledger
+- Double-entry accounting (29-account Indian pharmacy COA, immutable posted journals, reversals)
+- 20 financial & operational reports + ledger integrity verifier
+- Cash & bank reconciliation with period closing locks and append-only audit trail
+- Compliance Center (drug licences, prescriptions, Rule 65 register, GST reports, notes, barcode lookup)
+- Staff invitations, role-based access control (`owner`, `manager`, `pharmacist`, `cashier`, `accountant`, `staff`, isolated `super_admin`), and audit logs
+- SHA-256 verified Backup & Restore v5 (27 Dexie stores + paginated cloud snapshot)
+- Phase 5: Unified Light/Dark/System themes, Hindi/English (`EN`/`हिं`) shell & compliance support, WCAG AA accessibility, lazy route splitting, and safe installable PWA shell
 
-## Requirements
+## Package manager & local setup (Bun)
 
-- Node.js 20.19+ or 22.12+
-- npm
-- VS Code (recommended)
+This repository uses **Bun** and `bun.lock` exclusively (do **not** commit `package-lock.json`).
 
-## Local setup (Windows PowerShell)
-
-```powershell
-npm install
-Copy-Item .env.example .env
+```bash
+bun install --frozen-lockfile
+cp .env.example .env.local
 ```
 
-Fill the Firebase web-app values in `.env`:
+Configure the Firebase web-app values in `.env.local` (never commit `.env` or `.env.local`):
 
 ```dotenv
 VITE_FIREBASE_API_KEY=
@@ -40,45 +36,46 @@ VITE_FIREBASE_PROJECT_ID=
 VITE_FIREBASE_APP_ID=
 ```
 
-Then run:
+Start the dev server:
 
-```powershell
-npm run dev
+```bash
+bun run dev
 ```
 
-Open the local URL printed by Vite.
+## Verification commands
 
-## Verification
-
-```powershell
-npm run typecheck
-npm run lint
-npm run test
-npm run build
+```bash
+bun run typecheck
+bun run lint
+bun run test
+bun run build
+bun audit
 ```
 
-## Local Firebase Emulator Suite (optional)
+### Local Firebase Emulator Suite (optional)
 
-`firebase.json` is configured with local emulators (Auth `9099`, Firestore `8080`, Hosting `5000`, Emulator UI `4000`) and does **not** touch production Firebase data. To run locally with Firebase CLI installed:
+`firebase.json` configures local emulators (Auth `9099`, Firestore `8080`, Hosting `5000`, Emulator UI `4000`) and does **not** touch production Firebase. All **16/16** Firestore Emulator rules tests pass on GitHub Actions with JDK 21 (`.github/workflows/security-tests.yml`).
 
-```powershell
-npx firebase emulators:start
+```bash
+npm run test:rules
 ```
 
-Set `VITE_USE_FIREBASE_EMULATORS=true` in your local `.env.local` (never commit `.env` or `.env.local`) while running `npm run dev`. See `docs/PHASE-0-CHANGES.md` for full Phase 0 details and Dexie migration notes.
+## Architecture & PWA safety
 
-## Important architecture and release limitations
+- **Offline-first IndexedDB + Background Cloud Sync:** Operational records are stored locally in Dexie `v15` and synchronized to Firestore via `syncEngine.ts` and `syncScheduler.ts` with idempotency, backoff, and role-scoped authorization (`canRoleSyncOperation`).
+- **Restricted Dispensing Safety:** Schedule `H`/`H1`/`X` and prescription-restricted dispensing requires an active online connection and commits atomically with `SmartMedicalRecoveryDB` recovery safeguards. It remains **fail-closed offline**.
+- **Shell-Only PWA Service Worker:** `vite-plugin-pwa` (Workbox) precaches only the app shell and static assets. Firebase Auth, Firestore, and all sensitive business/patient/financial API requests are explicitly configured as **`NetworkOnly`** and are **never** runtime-cached.
 
-- Pharmacy transactions are currently stored in the browser's IndexedDB database.
-- The app has an offline-capable shell and local offline data access on the same device after the app and data have been loaded.
-- **Automatic Firestore synchronization and cross-device transaction sync are not implemented/enabled.** The sync queue is currently a local contract, not a working sync worker. Do not assume that sales, purchases, stock, returns or payments entered on one device will appear on another device.
-- Firestore is currently used for authentication, store membership/approval and settings infrastructure. The local pharmacy transaction database is not automatically mirrored to Firestore.
-- Firebase rules and tenant provisioning must be reviewed and emulator-tested before any real deployment.
-- Free Firebase/hosting plans have quotas and limits. Do not promise unlimited free operation.
-- This source package is not a production deployment. Complete sync implementation, Firestore rules tests, backup/restore drill, browser/device testing and security review before using it for real pharmacy operations.
+## Preserved Phase 4 audit limitations & operational boundaries
+
+See `docs/PHASE-5-DESIGN-A11Y-PWA.md` and `docs/PHASE-4-COMPLIANCE-REPORT.md` for the full list of preserved Phase 4 limitations (`DL-1`–`DL-6`) and operational boundaries, including:
+- Offline `cashier` accounting JEs remain local until an `owner`, `manager`, or `accountant` signs in to sync or runs `backfillAccountingLedger`.
+- Inventory `1200` GL reconciles directly with tax-exclusive batch cost; tax-inclusive batch `purchasePaise` surfaces a drift warning in `verifyLedgerIntegrity`.
+- Financial reports and GST summaries support internal reconciliation and do not replace external CA audit or statutory GSTN filings.
+- Historical `FINAL-REVIEW.md` preserves the original Phase 0/1 review snapshot (its old "sync disabled" note is superseded by Phase 2–4).
+- No production deployment has been performed (`smart-medical-store-33f28` remains untouched).
 
 ## Data safety
 
-- Do not delete the browser's IndexedDB data unless a verified backup exists.
-- Export a store backup before replacing the application or testing restore.
-- Keep `.env` files private. Never include `.env.local` or populated `.env` files in shared ZIPs.
+- Do not clear browser IndexedDB data unless a SHA-256 verified backup exists.
+- Export a backup before changing devices or testing restore.

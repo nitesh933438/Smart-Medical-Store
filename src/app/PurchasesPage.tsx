@@ -1,5 +1,6 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useAccessibleDialog } from "./useAccessibleDialog";
 import {
   Plus,
   Search,
@@ -120,6 +121,17 @@ export default function PurchasesPage() {
   const [selectedPurchase, setSelectedPurchase] =
     useState<PurchaseRecord | null>(null);
   const [printPurchase, setPrintPurchase] = useState<PurchaseRecord | null>(null);
+  const purchaseFormDialogRef = useAccessibleDialog<HTMLDivElement>({
+    open: showForm,
+    disabled: saving,
+    onClose: () => {
+      if (!saving) setShowForm(false);
+    },
+  });
+  const purchaseDetailDialogRef = useAccessibleDialog<HTMLDivElement>({
+    open: Boolean(selectedPurchase),
+    onClose: () => setSelectedPurchase(null),
+  });
 
   const [supplierId, setSupplierId] = useState("");
   const [supplyType, setSupplyType] = useState<GstSupplyType>("intra_state");
@@ -574,14 +586,21 @@ export default function PurchasesPage() {
 
       {showForm && (
         <div className="purchase-modal-backdrop">
-          <div className="purchase-modal purchase-form-modal">
+          <div
+            ref={purchaseFormDialogRef}
+            className="purchase-modal purchase-form-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="purchase-form-modal-title"
+          >
             <div className="purchase-modal-heading">
               <div>
-                <h2>New Purchase Invoice</h2>
+                <h2 id="purchase-form-modal-title">New Purchase Invoice</h2>
                 <p>Enter supplier invoice and batch details.</p>
               </div>
               <button
                 className="purchase-icon-btn"
+                aria-label="Close new purchase invoice modal"
                 onClick={() => setShowForm(false)}
                 type="button"
               >
@@ -960,14 +979,22 @@ export default function PurchasesPage() {
 
       {selectedPurchase && (
         <div className="purchase-modal-backdrop">
-          <div className="purchase-modal">
+          <div
+            ref={purchaseDetailDialogRef}
+            className="purchase-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="purchase-detail-modal-title"
+          >
             <div className="purchase-modal-heading">
               <div>
-                <h2>Purchase Details</h2>
+                <h2 id="purchase-detail-modal-title">Purchase Details</h2>
                 <p>Invoice: {selectedPurchase.invoiceNumber}</p>
               </div>
               <button
                 className="purchase-icon-btn"
+                type="button"
+                aria-label="Close purchase details"
                 onClick={() => setSelectedPurchase(null)}
               >
                 <X size={19} />

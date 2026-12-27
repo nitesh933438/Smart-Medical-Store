@@ -7,6 +7,7 @@ import {
   getIndianFinancialYear,
 } from "../utils/gst";
 import { formatLocalDateKey } from "../utils/format";
+import { useAccessibleDialog } from "./useAccessibleDialog";
 import "./GstInvoiceModal.css";
 
 export interface GstStoreHeaderInfo {
@@ -368,8 +369,19 @@ export default function GstInvoiceModal({
   const totalSgst = lines.reduce((sum, l) => sum + l.sgstPaise, 0);
   const totalIgst = lines.reduce((sum, l) => sum + l.igstPaise, 0);
 
+  const dialogRef = useAccessibleDialog<HTMLDivElement>({
+    open: true,
+    onClose,
+  });
+
   return (
-    <div className="gst-modal-backdrop" role="dialog" aria-modal="true" aria-label={badge}>
+    <div
+      ref={dialogRef}
+      className="gst-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={badge}
+    >
       <div className="gst-modal">
         <div className="gst-modal-bar">
           <strong>{badge} · {docNo}</strong>

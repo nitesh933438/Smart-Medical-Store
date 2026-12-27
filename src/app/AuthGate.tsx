@@ -1,5 +1,8 @@
 
 import {
+  createContext,
+  useCallback,
+  useContext,
   useEffect,
   useState,
   type FormEvent,
@@ -22,27 +25,37 @@ import {
 import { auth, firebaseConfigured } from "../database/cloud/firebase";
 import { hasBlockingPendingRecoveryForSignOut } from "../database/local/restrictedRecoveryStore";
 import { getServiceAccess } from "../database/local/serviceAccess";
+import {
+  applyResolvedThemeToDocument,
+  getSystemPrefersDark,
+  readSavedThemePreference,
+  resolveTheme,
+  saveThemePreference,
+  THEME_CHANGE_EVENT,
+  type ThemePreference,
+} from "../utils/theme";
 import "./AuthGate.css";
 import AccessGate from "./AccessGate";
 
 type Mode = "login" | "signup" | "reset";
-type Theme = "light" | "dark" | "system";
+type Theme = ThemePreference;
+
+interface AuthActionsContextValue {
+  signOutSafely: () => Promise<void>;
+  userLabel: string;
+}
+
+const AuthActionsContext = createContext<AuthActionsContextValue | null>(null);
+
+export function useAuthActions(): AuthActionsContextValue | null {
+  return useContext(AuthActionsContext);
+}
 
 export default function AuthGate({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [checking, setChecking] = useState(true);
   const [mode, setMode] = useState<Mode>("login");
-  const [theme, setTheme] = useState<Theme>(() => {
-    try {
-      const saved = localStorage.getItem("sms-auth-theme");
-      if (saved === "light" || saved === "dark" || saved === "system") {
-        return saved;
-      }
-    } catch {
-      // Ignore storage access restrictions in sandboxed browsers/iframes.
-    }
-    return "system";
-  });
+  const [theme, setTheme] = useState<Theme>(readSavedThemePreference);
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -87,38 +100,78 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    try {
-      localStorage.setItem("sms-auth-theme", theme);
-    } catch {
-      // Ignore storage access restrictions.
-    }
+    saveThemePreference(theme);
+
+    const applyTheme = () => {
+      applyResolvedThemeToDocument(resolveTheme(theme, getSystemPrefersDark()));
+    };
+
+    applyTheme();
 
     if (typeof window === "undefined" || !window.matchMedia) {
-      document.documentElement.dataset.authTheme =
-        theme === "system" ? "light" : theme;
       return;
     }
 
     const media = window.matchMedia("(prefers-color-scheme: dark)");
-
-    const applyTheme = () => {
-      const actualTheme =
-        theme === "system"
-          ? media.matches ? "dark" : "light"
-          : theme;
-
-      document.documentElement.dataset.authTheme = actualTheme;
-    };
-
-    applyTheme();
     media.addEventListener("change", applyTheme);
 
-    return () => media.removeEventListener("change", applyTheme);
+    const handleExternalTheme = (event: Event) => {
+      const detail = (event as CustomEvent<ThemePreference>).detail;
+      if (detail === "light" || detail === "dark" || detail === "system") {
+        setTheme(detail);
+      }
+    };
+    window.addEventListener(THEME_CHANGE_EVENT, handleExternalTheme);
+
+    return () => {
+      media.removeEventListener("change", applyTheme);
+      window.removeEventListener(THEME_CHANGE_EVENT, handleExternalTheme);
+    };
   }, [theme]);
+
+  const handleSignOutClick = useCallback(async () => {
+    if (!auth) return;
+    let sessionOpts:
+      | {
+          tenantId?: string;
+          userId?: string;
+          role?: ReturnType<typeof getServiceAccess>["role"];
+        }
+      | undefined;
+    try {
+      const access = getServiceAccess();
+      sessionOpts = {
+        tenantId: access.tenantId,
+        userId: access.userId,
+        role: access.role,
+      };
+    } catch {
+      sessionOpts = undefined;
+    }
+
+    const check = await hasBlockingPendingRecoveryForSignOut(sessionOpts);
+    if (check.blocked && check.reason) {
+      setSignOutPrompt({ blocked: true, reason: check.reason });
+      return;
+    }
+    if (check.warningOnly && check.reason) {
+      setSignOutPrompt({ blocked: false, reason: check.reason });
+      return;
+    }
+
+    setSignOutPrompt(null);
+    await signOut(auth);
+  }, []);
 
   function notify(text: string, isError = false) {
     setMessage(text);
     setError(isError);
+  }
+
+  function switchMode(nextMode: Mode) {
+    setMode(nextMode);
+    setMessage("");
+    setError(false);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -231,95 +284,53 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     );
   }
 
-  async function handleSignOutClick() {
-    if (!auth) return;
-    let sessionOpts:
-      | { tenantId?: string; userId?: string; role?: ReturnType<typeof getServiceAccess>["role"] }
-      | undefined;
-    try {
-      const access = getServiceAccess();
-      sessionOpts = {
-        tenantId: access.tenantId,
-        userId: access.userId,
-        role: access.role,
-      };
-    } catch {
-      sessionOpts = undefined;
-    }
-
-    const check = await hasBlockingPendingRecoveryForSignOut(sessionOpts);
-    if (check.blocked && check.reason) {
-      setSignOutPrompt({ blocked: true, reason: check.reason });
-      return;
-    }
-    if (check.warningOnly && check.reason) {
-      setSignOutPrompt({ blocked: false, reason: check.reason });
-      return;
-    }
-
-    setSignOutPrompt(null);
-    await signOut(auth);
-  }
-
   if (user) {
+    const userLabel = user.displayName || user.email || "Account";
     return (
-      <AccessGate user={user}>
-        <div className="authenticated-app">
-          {children}
-          {signOutPrompt && (
-            <div
-              role="alert"
-              style={{
-                position: "fixed",
-                bottom: 58,
-                right: 16,
-                zIndex: 1200,
-                maxWidth: 420,
-                padding: "12px 14px",
-                borderRadius: 10,
-                background: "#fff1f2",
-                border: "1px solid #fda4af",
-                color: "#881337",
-                fontSize: 12,
-                boxShadow: "0 10px 28px rgba(0,0,0,0.18)",
-              }}
-            >
-              <strong>
-                {signOutPrompt.blocked
-                  ? "Sign-out blocked: Local sale recovery pending"
-                  : "Shared terminal recovery notice"}
-              </strong>
-              <p style={{ margin: "6px 0 8px" }}>{signOutPrompt.reason}</p>
-              <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-                <button
-                  type="button"
-                  onClick={() => setSignOutPrompt(null)}
-                >
-                  Stay Signed In
-                </button>
-                {!signOutPrompt.blocked && (
+      <AuthActionsContext.Provider
+        value={{ signOutSafely: handleSignOutClick, userLabel }}
+      >
+        <AccessGate user={user}>
+          <div className="authenticated-app">
+            {children}
+            {signOutPrompt && (
+              <div
+                className="sms-signout-prompt"
+                role="alert"
+                aria-live="assertive"
+              >
+                <strong>
+                  {signOutPrompt.blocked
+                    ? "Sign-out blocked: Local sale recovery pending"
+                    : "Shared terminal recovery notice"}
+                </strong>
+                <p>{signOutPrompt.reason}</p>
+                <div className="sms-signout-prompt-actions">
                   <button
                     type="button"
-                    onClick={() => {
-                      setSignOutPrompt(null);
-                      if (auth) void signOut(auth);
-                    }}
+                    className="sms-btn-secondary"
+                    onClick={() => setSignOutPrompt(null)}
                   >
-                    Sign Out Anyway
+                    Stay Signed In
                   </button>
-                )}
+                  {!signOutPrompt.blocked && (
+                    <button
+                      type="button"
+                      className="sms-btn-primary"
+                      onClick={() => {
+                        setSignOutPrompt(null);
+                        if (auth) void signOut(auth);
+                      }}
+                    >
+                      Sign Out Anyway
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
-          <button
-            type="button"
-            className="auth-logout"
-            onClick={() => void handleSignOutClick()}
-          >
-            Sign out · {user.displayName || user.email}
-          </button>
-        </div>
-      </AccessGate>
+            )}
+          </div>
+        </AccessGate>
+      </AuthActionsContext.Provider>
     );
   }
 
@@ -392,6 +403,17 @@ export default function AuthGate({ children }: { children: ReactNode }) {
           </div>
 
           <div className="auth-form-wrap">
+            {mode !== "login" && (
+              <button
+                type="button"
+                className="auth-top-back"
+                onClick={() => switchMode("login")}
+                disabled={busy}
+              >
+                <span aria-hidden="true">←</span> Back to sign in
+              </button>
+            )}
+
             <div className="auth-form-heading">
               <div className="auth-small-label">
                 {mode === "login" ? "WELCOME BACK" :
@@ -470,7 +492,8 @@ export default function AuthGate({ children }: { children: ReactNode }) {
                       <button
                         type="button"
                         className="auth-text-button"
-                        onClick={() => setMode("reset")}
+                        onClick={() => switchMode("reset")}
+                        disabled={busy}
                       >
                         Forgot password?
                       </button>
@@ -517,27 +540,36 @@ export default function AuthGate({ children }: { children: ReactNode }) {
             <div className="auth-switch">
               {mode === "login" ? (
                 <>Don't have an account?{" "}
-                  <button onClick={() => { setMode("signup"); setMessage(""); }}>
+                  <button
+                    type="button"
+                    onClick={() => switchMode("signup")}
+                    disabled={busy}
+                  >
                     Create account
                   </button>
                 </>
-              ) : (
+              ) : mode === "signup" ? (
                 <>Already have an account?{" "}
-                  <button onClick={() => { setMode("login"); setMessage(""); }}>
+                  <button
+                    type="button"
+                    onClick={() => switchMode("login")}
+                    disabled={busy}
+                  >
+                    Sign in
+                  </button>
+                </>
+              ) : (
+                <>Remembered your password?{" "}
+                  <button
+                    type="button"
+                    onClick={() => switchMode("login")}
+                    disabled={busy}
+                  >
                     Sign in
                   </button>
                 </>
               )}
             </div>
-
-            {mode === "reset" && (
-              <button
-                className="auth-back"
-                onClick={() => { setMode("login"); setMessage(""); }}
-              >
-                ← Back to sign in
-              </button>
-            )}
 
             <div className="auth-security">
               <span>♧</span>

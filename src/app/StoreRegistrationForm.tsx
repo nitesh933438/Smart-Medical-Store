@@ -1,12 +1,17 @@
-﻿import { useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import type { User } from "firebase/auth";
 import { registerStoreApplication } from "../database/cloud/storeRegistration";
+
 export default function StoreRegistrationForm({
   user,
   onSubmitted,
+  onBack,
+  onJoinExisting,
 }: {
   user: User;
   onSubmitted: () => void;
+  onBack?: () => void;
+  onJoinExisting?: () => void;
 }) {
   const [form, setForm] = useState({
     storeName: "",
@@ -20,9 +25,11 @@ export default function StoreRegistrationForm({
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
   function updateField(field: keyof typeof form, value: string) {
     setForm((current) => ({ ...current, [field]: value }));
   }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
@@ -34,103 +41,110 @@ export default function StoreRegistrationForm({
       setError(
         err instanceof Error
           ? err.message
-          : "Registration failed. Please try again."
+          : "Registration failed. Please try again.",
       );
     } finally {
       setLoading(false);
     }
   }
+
   const fields: {
     key: keyof typeof form;
     label: string;
     type?: string;
+    autoComplete?: string;
   }[] = [
-    { key: "storeName", label: "Medical store name" },
-    { key: "ownerName", label: "Owner full name" },
-    { key: "ownerEmail", label: "Owner email", type: "email" },
-    { key: "phone", label: "Mobile number", type: "tel" },
-    { key: "address", label: "Full store address" },
-    { key: "city", label: "City" },
-    { key: "state", label: "State" },
-    { key: "postalCode", label: "PIN code" },
+    { key: "storeName", label: "Medical store name", autoComplete: "organization" },
+    { key: "ownerName", label: "Owner full name", autoComplete: "name" },
+    { key: "ownerEmail", label: "Owner email", type: "email", autoComplete: "email" },
+    { key: "phone", label: "Mobile number", type: "tel", autoComplete: "tel" },
+    { key: "address", label: "Full store address", autoComplete: "street-address" },
+    { key: "city", label: "City", autoComplete: "address-level2" },
+    { key: "state", label: "State", autoComplete: "address-level1" },
+    { key: "postalCode", label: "PIN code", autoComplete: "postal-code" },
   ];
+
   return (
-    <div className="auth-loading" style={{ padding: 20 }}>
-      <form
-        onSubmit={handleSubmit}
-        style={{
-          width: "100%",
-          maxWidth: 560,
-          padding: 28,
-          borderRadius: 16,
-          background: "var(--surface, #fff)",
-          color: "var(--text, #10243b)",
-          boxShadow: "0 12px 40px rgba(16,36,59,.12)",
-        }}
-      >
-        <h2 style={{ marginTop: 0 }}>Register your medical store</h2>
-        <p style={{ opacity: 0.7, marginBottom: 22 }}>
-          Submit your store details for platform administrator approval.
-        </p>
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
-            gap: 14,
-          }}
-        >
-          {fields.map((field) => (
-            <label
-              key={field.key}
-              style={{ display: "grid", gap: 6, fontSize: 13 }}
+    <div className="sms-gate-page">
+      <form onSubmit={handleSubmit} className="sms-gate-card" aria-labelledby="store-reg-title">
+        {onBack && (
+          <div className="sms-gate-topbar">
+            <button
+              type="button"
+              className="sms-gate-back-btn"
+              onClick={onBack}
+              disabled={loading}
             >
+              <span aria-hidden="true">←</span> Back to sign in
+            </button>
+          </div>
+        )}
+
+        <h2 id="store-reg-title">Register your medical store</h2>
+        <p>Submit your store details for platform administrator approval.</p>
+
+        <div className="sms-gate-form-grid">
+          {fields.map((field) => (
+            <label key={field.key} className="sms-gate-label">
               {field.label}
               <input
                 type={field.type || "text"}
+                autoComplete={field.autoComplete}
                 value={form[field.key]}
-                onChange={(event) =>
-                  updateField(field.key, event.target.value)
-                }
+                onChange={(event) => updateField(field.key, event.target.value)}
                 required
                 readOnly={field.key === "ownerEmail"}
                 maxLength={field.key === "address" ? 250 : 100}
-                style={{
-                  width: "100%",
-                  boxSizing: "border-box",
-                  padding: "11px 12px",
-                  border: "1px solid #cbd5e1",
-                  borderRadius: 8,
-                  font: "inherit",
-                  background:
-                    field.key === "ownerEmail" ? "#eef2f7" : "white",
-                  color: "#10243b",
-                }}
+                className="sms-gate-input"
               />
             </label>
           ))}
         </div>
+
         {error && (
-          <p role="alert" style={{ color: "#c62828", marginTop: 16 }}>
-            {error}
-          </p>
+          <div className="sms-banner tone-error" role="alert" style={{ marginTop: 16 }}>
+            <div className="sms-banner-body">
+              <div className="sms-banner-text">{error}</div>
+            </div>
+          </div>
         )}
+
         <button
           type="submit"
           disabled={loading}
-          style={{
-            width: "100%",
-            marginTop: 22,
-            padding: 13,
-            border: 0,
-            borderRadius: 9,
-            background: "#087f8c",
-            color: "white",
-            fontWeight: 700,
-            cursor: loading ? "wait" : "pointer",
-          }}
+          className="sms-btn-primary"
+          style={{ width: "100%", marginTop: 20 }}
         >
           {loading ? "Submitting..." : "Submit store registration"}
         </button>
+
+        {(onJoinExisting || onBack) && (
+          <div className="sms-gate-footer-actions">
+            {onJoinExisting && (
+              <div className="sms-gate-join-row">
+                <span>Already invited by a Store Owner?</span>
+                <button
+                  type="button"
+                  className="sms-btn-secondary"
+                  onClick={onJoinExisting}
+                  disabled={loading}
+                >
+                  Join an existing store
+                </button>
+              </div>
+            )}
+            {onBack && (
+              <button
+                type="button"
+                className="sms-gate-back-link"
+                onClick={onBack}
+                disabled={loading}
+              >
+                Sign out and switch account
+              </button>
+            )}
+          </div>
+        )}
       </form>
     </div>
   );

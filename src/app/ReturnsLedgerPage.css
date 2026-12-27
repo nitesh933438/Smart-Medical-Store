@@ -234,15 +234,15 @@
 }
 
 .rl-alert-error {
-  color: #b42318;
-  border-color: #f5c6c2;
-  background: #fff4f2;
+  color: var(--danger);
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
 }
 
 .rl-alert-success {
-  color: #087443;
-  border-color: #b9e5d0;
-  background: #effbf4;
+  color: var(--success);
+  border-color: var(--success-border);
+  background: var(--success-soft);
 }
 
 .rl-history-heading {

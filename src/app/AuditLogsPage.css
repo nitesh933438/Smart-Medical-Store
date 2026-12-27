@@ -252,10 +252,10 @@
   gap: 9px;
   padding: 12px 14px;
   margin-bottom: 15px;
-  border: 1px solid #fecaca;
+  border: 1px solid var(--danger-border);
   border-radius: 10px;
-  background: #fef2f2;
-  color: #b91c1c;
+  background: var(--danger-soft);
+  color: var(--danger);
   font-size: 13px;
 }
 

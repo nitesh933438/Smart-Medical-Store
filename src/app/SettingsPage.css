@@ -174,15 +174,15 @@
 }
 
 .settings-notice {
-  color: #087b60;
-  background: #e8f8f1;
-  border: 1px solid #bcebd7;
+  color: var(--success);
+  background: var(--success-soft);
+  border: 1px solid var(--success-border);
 }
 
 .settings-error {
-  color: #b42318;
-  background: #fff0ee;
-  border: 1px solid #ffd0ca;
+  color: var(--danger);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
 }
 
 .settings-actions {

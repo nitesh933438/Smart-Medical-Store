@@ -123,18 +123,18 @@
 }
 
 .expense-summary-icon.teal {
-  color: #0e9f91;
-  background: #e4f7f4;
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .expense-summary-icon.purple {
-  color: #805ad5;
-  background: #f0eafd;
+  color: var(--purple);
+  background: var(--purple-soft);
 }
 
 .expense-summary-icon.blue {
-  color: #3182ce;
-  background: #e8f2ff;
+  color: var(--info);
+  background: var(--info-soft);
 }
 
 .expense-summary-card > span {
@@ -253,8 +253,8 @@
   display: inline-flex;
   padding: 5px 9px;
   border-radius: 20px;
-  background: #e9f7f5;
-  color: #087f74;
+  background: var(--accent-soft);
+  color: var(--accent);
   font-size: 10px;
   font-weight: 700;
 }
@@ -327,17 +327,17 @@
   display: grid;
   place-items: center;
   border-radius: 14px;
-  color: #0e9f91;
-  background: #e5f7f4;
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .expense-error {
   padding: 11px 13px;
   border-radius: 9px;
   margin: 12px 0;
-  color: #b42332;
-  background: #fff0f1;
-  border: 1px solid #ffd8dc;
+  color: var(--danger);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
   font-size: 12px;
 }
 

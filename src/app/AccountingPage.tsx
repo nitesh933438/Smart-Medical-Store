@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useAccessibleDialog } from "./useAccessibleDialog";
 import {
   AlertTriangle,
   BookOpenCheck,
@@ -153,6 +154,37 @@ export default function AccountingPage() {
   const [reverseDate, setReverseDate] = useState(formatLocalDateKey());
   const [reverseReason, setReverseReason] = useState("");
   const [deleteDraftTarget, setDeleteDraftTarget] = useState<JournalEntryRecord | null>(null);
+
+  const createAccDialogRef = useAccessibleDialog<HTMLElement>({
+    open: showCreateAcc,
+    disabled: busy,
+    onClose: () => setShowCreateAcc(false),
+  });
+  const editAccDialogRef = useAccessibleDialog<HTMLElement>({
+    open: Boolean(editingAcc),
+    disabled: busy,
+    onClose: () => setEditingAcc(null),
+  });
+  const openingBalanceDialogRef = useAccessibleDialog<HTMLElement>({
+    open: Boolean(openingTarget),
+    disabled: busy,
+    onClose: () => setOpeningTarget(null),
+  });
+  const journalDialogRef = useAccessibleDialog<HTMLElement>({
+    open: showJournalModal,
+    disabled: busy,
+    onClose: () => setShowJournalModal(false),
+  });
+  const reverseDialogRef = useAccessibleDialog<HTMLElement>({
+    open: Boolean(reverseTarget),
+    disabled: busy,
+    onClose: () => setReverseTarget(null),
+  });
+  const deleteDraftDialogRef = useAccessibleDialog<HTMLElement>({
+    open: Boolean(deleteDraftTarget),
+    disabled: busy,
+    onClose: () => setDeleteDraftTarget(null),
+  });
 
   const loadData = useCallback(async () => {
     if (!tenantId) {
@@ -1028,9 +1060,9 @@ export default function AccountingPage() {
       {/* Create Custom Account Modal */}
       {showCreateAcc && (
         <div className="acc-modal-backdrop">
-          <section className="acc-modal" role="dialog" aria-modal="true">
+          <section ref={createAccDialogRef} className="acc-modal" role="dialog" aria-modal="true" aria-labelledby="acc-create-account-title">
             <div className="acc-modal-head">
-              <h2>Add Custom Account</h2>
+              <h2 id="acc-create-account-title">Add Custom Account</h2>
               <button type="button" onClick={() => setShowCreateAcc(false)} aria-label="Close">
                 <X size={18} />
               </button>
@@ -1132,9 +1164,9 @@ export default function AccountingPage() {
       {/* Rename Account Modal */}
       {editingAcc && (
         <div className="acc-modal-backdrop">
-          <section className="acc-modal" role="dialog" aria-modal="true">
+          <section ref={editAccDialogRef} className="acc-modal" role="dialog" aria-modal="true" aria-labelledby="acc-edit-account-title">
             <div className="acc-modal-head">
-              <h2>Edit Account {editingAcc.code}</h2>
+              <h2 id="acc-edit-account-title">Edit Account {editingAcc.code}</h2>
               <button type="button" onClick={() => setEditingAcc(null)} aria-label="Close">
                 <X size={18} />
               </button>
@@ -1175,9 +1207,9 @@ export default function AccountingPage() {
       {/* Adjust Opening Balance Modal */}
       {openingTarget && (
         <div className="acc-modal-backdrop">
-          <section className="acc-modal" role="dialog" aria-modal="true">
+          <section ref={openingBalanceDialogRef} className="acc-modal" role="dialog" aria-modal="true" aria-labelledby="acc-opening-balance-title">
             <div className="acc-modal-head">
-              <h2>Adjust Opening Balance · {openingTarget.code}</h2>
+              <h2 id="acc-opening-balance-title">Adjust Opening Balance · {openingTarget.code}</h2>
               <button type="button" onClick={() => setOpeningTarget(null)} aria-label="Close">
                 <X size={18} />
               </button>
@@ -1229,9 +1261,9 @@ export default function AccountingPage() {
       {/* Manual Journal Voucher Modal */}
       {showJournalModal && (
         <div className="acc-modal-backdrop">
-          <section className="acc-modal wide" role="dialog" aria-modal="true">
+          <section ref={journalDialogRef} className="acc-modal wide" role="dialog" aria-modal="true" aria-labelledby="acc-journal-modal-title">
             <div className="acc-modal-head">
-              <h2>
+              <h2 id="acc-journal-modal-title">
                 {editingDraft
                   ? `Edit Draft ${editingDraft.entryNumber}`
                   : "New Manual Journal Voucher"}
@@ -1415,9 +1447,9 @@ export default function AccountingPage() {
       {/* Reverse Posted Voucher Modal */}
       {reverseTarget && (
         <div className="acc-modal-backdrop">
-          <section className="acc-modal" role="dialog" aria-modal="true">
+          <section ref={reverseDialogRef} className="acc-modal" role="dialog" aria-modal="true" aria-labelledby="acc-reverse-modal-title">
             <div className="acc-modal-head">
-              <h2>Reverse Posted Voucher {reverseTarget.entryNumber}</h2>
+              <h2 id="acc-reverse-modal-title">Reverse Posted Voucher {reverseTarget.entryNumber}</h2>
               <button type="button" onClick={() => setReverseTarget(null)} aria-label="Close">
                 <X size={18} />
               </button>
@@ -1465,9 +1497,9 @@ export default function AccountingPage() {
       {/* Delete Draft Confirm Modal */}
       {deleteDraftTarget && (
         <div className="acc-modal-backdrop">
-          <section className="acc-modal" role="dialog" aria-modal="true">
+          <section ref={deleteDraftDialogRef} className="acc-modal" role="dialog" aria-modal="true" aria-labelledby="acc-delete-draft-title">
             <div className="acc-modal-head">
-              <h2>Delete Draft {deleteDraftTarget.entryNumber}?</h2>
+              <h2 id="acc-delete-draft-title">Delete Draft {deleteDraftTarget.entryNumber}?</h2>
               <button type="button" onClick={() => setDeleteDraftTarget(null)} aria-label="Close">
                 <X size={18} />
               </button>

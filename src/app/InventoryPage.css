@@ -102,23 +102,23 @@
 }
 
 .inventory-stat-icon.blue {
-  color: #3978d8;
-  background: #eaf2ff;
+  color: var(--info);
+  background: var(--info-soft);
 }
 
 .inventory-stat-icon.teal {
-  color: #0e9f91;
-  background: #e4f8f4;
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .inventory-stat-icon.amber {
-  color: #bd8420;
-  background: #fff5df;
+  color: var(--warning);
+  background: var(--warning-soft);
 }
 
 .inventory-stat-icon.red {
-  color: #d64c58;
-  background: #ffebed;
+  color: var(--danger);
+  background: var(--danger-soft);
 }
 
 .inventory-stats article > span {
@@ -225,23 +225,23 @@
 }
 
 .inventory-badge.active {
-  color: #16836f;
-  background: #e4f7f1;
+  color: var(--success);
+  background: var(--success-soft);
 }
 
 .inventory-badge.soon {
-  color: #a56b0b;
-  background: #fff2d7;
+  color: var(--warning);
+  background: var(--warning-soft);
 }
 
 .inventory-badge.expired {
-  color: #c33f4c;
-  background: #ffeaec;
+  color: var(--danger);
+  background: var(--danger-soft);
 }
 
 .inventory-badge.empty {
-  color: #69778a;
-  background: #edf0f4;
+  color: var(--muted);
+  background: var(--soft);
 }
 
 .inventory-row-actions {
@@ -381,13 +381,13 @@
 }
 
 .inventory-alert.error {
-  color: #bd3948;
-  background: #ffedef;
+  color: var(--danger);
+  background: var(--danger-soft);
 }
 
 .inventory-alert.success {
-  color: #16836f;
-  background: #e6f8f2;
+  color: var(--success);
+  background: var(--success-soft);
   justify-content: space-between;
 }
 
@@ -496,8 +496,8 @@
 .inventory-form-error {
   padding: 10px;
   border-radius: 8px;
-  color: #bd3948;
-  background: #ffedef;
+  color: var(--danger);
+  background: var(--danger-soft);
   font-size: 11px;
 }
 
