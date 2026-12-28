@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "packageManager": "bun",
+  "reviewedAt": "2026-12-27",
+  "productionAuditMustBeClean": true,
+  "blockSeverities": ["high", "critical"],
+  "approvedDevExceptions": [
+    {
+      "id": 1250742,
+      "ghsa": "GHSA-3g3m-2fjr-6pw4",
+      "package": "glob",
+      "severity": "moderate",
+      "scope": "dev_build_only",
+      "dependencyChain": "vite-plugin-pwa -> workbox-build -> glob",
+      "vulnerableVersions": ">=9.0.0 <13.0.7",
+      "expiresAt": "2027-03-27",
+      "rationale": "Build-time Workbox globbing only; zero runtime shipping in dist/. Forcing glob@13 introduces breaking major changes across workbox-build."
+    },
+    {
+      "id": 1244623,
+      "ghsa": "GHSA-g3hv-75wg-m249",
+      "package": "minimatch",
+      "severity": "moderate",
+      "scope": "dev_build_only",
+      "dependencyChain": "eslint / typescript-eslint / vite-plugin-pwa -> workbox-build -> glob -> minimatch",
+      "vulnerableVersions": ">=7.0.0 <11.0.1",
+      "expiresAt": "2027-03-27",
+      "rationale": "Lint/build-time pattern matching against trusted repository globs only; zero untrusted user input or runtime shipping in dist/."
+    },
+    {
+      "id": 1251034,
+      "ghsa": "GHSA-c859-jr93-m5j4",
+      "package": "minimatch",
+      "severity": "moderate",
+      "scope": "dev_build_only",
+      "dependencyChain": "eslint / typescript-eslint / vite-plugin-pwa -> workbox-build -> glob -> minimatch",
+      "vulnerableVersions": ">=7.4.0 <=11.0.7",
+      "expiresAt": "2027-03-27",
+      "rationale": "Lint/build-time minimatch.escape() advisory (CVSS 5.4); not exposed to untrusted input and excluded from production bundle."
+    }
+  ]
+}

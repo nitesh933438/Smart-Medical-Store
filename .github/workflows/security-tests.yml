@@ -52,8 +52,8 @@ jobs:
             exit 1
           fi
 
-      - name: Run dependency security audit (Bun)
-        run: bun audit
+      - name: Run dependency security audit policy gate (Bun)
+        run: bun run audit:check
 
       - name: Run TypeScript typecheck
         run: bun run typecheck

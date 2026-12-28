@@ -72,11 +72,13 @@ import {
 } from "../utils/gst";
 import { formatLocalDateKey } from "../utils/format";
 import {
-  readComplianceLang,
   saveComplianceLang,
   tCompliance,
   type ComplianceLang,
 } from "../utils/i18n";
+import { COMPLIANCE_DICT } from "../utils/i18nCompliance";
+import { useModuleT } from "../utils/useAppLang";
+import { logAndLocalizeError } from "../utils/errorLocalization";
 import type { MedicineRecord, PurchaseRecord, SaleRecord } from "../types/domain";
 import type {
   BarcodeLookupResult,
@@ -168,11 +170,95 @@ export default function CompliancePage({
   const userId = access.userId ?? "";
   const role = access.role;
 
-  const [lang, setLang] = useState<ComplianceLang>(readComplianceLang);
+  const { lang, tx } = useModuleT(COMPLIANCE_DICT);
   const [activeTab, setActiveTab] = useState<ComplianceTab>("licences");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  const formatLicenceCategory = useCallback(
+    (category: DrugLicenceCategory): string => {
+      switch (category) {
+        case "form_20":
+          return tx("catForm20");
+        case "form_21":
+          return tx("catForm21");
+        case "form_20B":
+          return tx("catForm20B");
+        case "form_21B":
+          return tx("catForm21B");
+        case "form_20F":
+          return tx("catForm20F");
+        case "form_20G":
+          return tx("catForm20G");
+        default:
+          return tx("catOther");
+      }
+    },
+    [tx],
+  );
+
+  const formatComplianceStatus = useCallback(
+    (status: string): string => {
+      switch (status) {
+        case "active":
+          return tx("statusActive");
+        case "renewal_pending":
+          return tx("statusRenewalPending");
+        case "suspended":
+          return tx("statusSuspended");
+        case "surrendered":
+          return tx("statusSurrendered");
+        case "expired":
+          return tx("statusExpired");
+        case "expiring_soon":
+          return tx("statusExpiringSoon");
+        case "unverified":
+          return tx("statusUnverified");
+        case "manually_verified":
+          return tx("statusManuallyVerified");
+        case "rejected":
+          return tx("statusRejected");
+        case "recalled":
+          return tx("statusRecalled");
+        case "quarantined":
+          return tx("statusQuarantined");
+        case "warning_90d":
+          return tx("statusWarning90d");
+        case "critical_30d":
+          return tx("statusCritical30d");
+        case "ok":
+          return tx("statusOk");
+        default:
+          return status.replace("_", " ");
+      }
+    },
+    [tx],
+  );
+
+  const formatScheduleLabel = useCallback(
+    (schedule: string, fallback: string): string => {
+      switch (schedule) {
+        case "OTC":
+          return tx("schLabelOtc");
+        case "G":
+          return tx("schLabelG");
+        case "C":
+          return tx("schLabelC");
+        case "C1":
+          return tx("schLabelC1");
+        case "H":
+          return tx("schLabelH");
+        case "H1":
+          return tx("schLabelH1");
+        case "X":
+          return tx("schLabelX");
+        default:
+          return fallback;
+      }
+    },
+    [tx],
+  );
 
   // Shared records
   const [licences, setLicences] = useState<DrugLicenceRecord[]>([]);
@@ -187,7 +273,7 @@ export default function CompliancePage({
   const [gstReport, setGstReport] = useState<GstSummaryReport | null>(null);
   const [expiryAlerts, setExpiryAlerts] = useState<ExpiryAlertItem[]>([]);
   const [storeHeader, setStoreHeader] = useState<GstStoreHeaderInfo>({
-    storeName: access.tenantName || "Smart Medical Store",
+    storeName: access.tenantName || tx("fallbackStoreName"),
   });
   const [previewDoc, setPreviewDoc] = useState<GstDocumentPayload | null>(null);
 
@@ -314,11 +400,11 @@ export default function CompliancePage({
         drugLicenceNumbers: activeLicNos,
       }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load compliance records.");
+      setError(logAndLocalizeError("CompliancePage.load", err, lang, tx("errLoadRecords")));
     } finally {
       setLoading(false);
     }
-  }, [access.tenantName, canSeeRegister, fromDate, fyFilter, registerFilter, tenantId, toDate]);
+  }, [access.tenantName, canSeeRegister, fromDate, fyFilter, registerFilter, tenantId, toDate, tx]);
 
   useEffect(() => {
     void refreshData();
@@ -377,10 +463,10 @@ export default function CompliancePage({
         const result = await lookupByBarcode(tenantId, trimmed);
         setBarcodeResult(result);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Barcode lookup failed.");
+        setError(logAndLocalizeError("CompliancePage.barcode", err, lang, tx("errBarcodeLookup")));
       }
     },
-    [tenantId],
+    [tenantId, tx],
   );
 
   // USB HID barcode scanner burst listener active when on Barcode tab
@@ -403,7 +489,6 @@ export default function CompliancePage({
   }, [activeTab, runBarcodeLookup]);
 
   function handleLangSwitch(next: ComplianceLang) {
-    setLang(next);
     saveComplianceLang(next);
   }
 
@@ -447,10 +532,10 @@ export default function CompliancePage({
       setLicPharmacistName("");
       setLicPharmacistReg("");
       setLicPharmacistQual("");
-      setNotice("Drug licence saved (pharmacist status: unverified until manually reviewed).");
+      setNotice(tx("noticeLicenceSaved"));
       await refreshData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not add drug licence.");
+      setError(logAndLocalizeError("CompliancePage.addLicence", err, lang, tx("errAddLicence")));
     }
   }
 
@@ -462,10 +547,14 @@ export default function CompliancePage({
     setNotice("");
     try {
       await updateDrugLicence(tenantId, licenceId, { status, updatedBy: userId });
-      setNotice(`Licence status updated to ${status.replace("_", " ")}.`);
+      setNotice(
+        tx("noticeLicenceStatusUpdated", {
+          status: formatComplianceStatus(status),
+        }),
+      );
       await refreshData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not update licence status.");
+      setError(logAndLocalizeError("CompliancePage.updateLicenceStatus", err, lang, tx("errUpdateLicenceStatus")));
     }
   }
 
@@ -486,11 +575,13 @@ export default function CompliancePage({
       setVerifyTargetId(null);
       setVerifyNote("");
       setNotice(
-        `Manual pharmacist verification recorded (${verificationStatus.replace("_", " ")}). Note: external State Pharmacy Council verification is manual.`,
+        tx("noticePharmacistVerified", {
+          status: formatComplianceStatus(verificationStatus),
+        }),
       );
       await refreshData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not verify pharmacist credentials.");
+      setError(logAndLocalizeError("CompliancePage.verifyPharmacist", err, lang, tx("errVerifyPharmacist")));
     }
   }
 
@@ -505,7 +596,7 @@ export default function CompliancePage({
           const med = medicines.find((m) => m.id === item.medicineId);
           return {
             medicineId: item.medicineId,
-            medicineName: med?.name ?? "Medicine",
+            medicineName: med?.name ?? tx("fallbackMedicineName"),
             prescribedQuantity: item.prescribedQuantity,
           };
         });
@@ -532,10 +623,10 @@ export default function CompliancePage({
       setRxDuplicate(false);
       setRxDocRef("");
       setRxDraftItems([{ medicineId: "", prescribedQuantity: 1 }]);
-      setNotice("Prescription recorded as an immutable Rule 65 entry.");
+      setNotice(tx("noticeRxSaved"));
       await refreshData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not record prescription.");
+      setError(logAndLocalizeError("CompliancePage.addRx", err, lang, tx("errAddRx")));
     }
   }
 
@@ -546,14 +637,14 @@ export default function CompliancePage({
     try {
       const taxablePaise = parseRupeesToPaise(noteTaxableRupees || "");
       if (taxablePaise === null || taxablePaise <= 0) {
-        throw new Error("Enter a valid positive taxable amount in rupees (up to 2 decimals).");
+        throw new Error(tx("errInvalidTaxable"));
       }
       const sourceRecord =
         noteType === "credit_note"
           ? sales.find((s) => s.id === noteInvoiceId)
           : purchases.find((p) => p.id === noteInvoiceId);
       if (!sourceRecord) {
-        throw new Error("Select the original invoice to link this GST note.");
+        throw new Error(tx("errSelectOriginalInvoice"));
       }
       const supplyType = sourceRecord.supplyType ?? "intra_state";
       const totalTax = Math.round((taxablePaise * noteRateBps) / 10000);
@@ -587,25 +678,23 @@ export default function CompliancePage({
         sgstPaise,
         igstPaise,
         returnId: noteReturnId.trim() || undefined,
-        reason: noteReason || "Return / rate adjustment",
+        reason: noteReason || tx("defaultNoteReason"),
         createdBy: userId,
       });
       setNoteReason("");
       setNoteReturnId("");
       setNoteTaxableRupees("");
-      setNotice(`${created.noteNumber} created.`);
+      setNotice(tx("noticeNoteCreated", { noteNumber: created.noteNumber }));
       await refreshData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not issue GST note.");
+      setError(logAndLocalizeError("CompliancePage.createNote", err, lang, tx("errCreateNote")));
     }
   }
 
   async function handleStartCameraScan() {
     setCameraMessage("");
     if (!isCameraBarcodeSupported()) {
-      setCameraMessage(
-        "Camera barcode scanning is not supported in this browser. Use a USB scanner or manual search below.",
-      );
+      setCameraMessage(tx("camUnsupported"));
       return;
     }
     try {
@@ -626,7 +715,7 @@ export default function CompliancePage({
       ).BarcodeDetector;
       if (!DetectorCtor) {
         stopCamera();
-        setCameraMessage("BarcodeDetector API unavailable. Use manual lookup or USB scanner.");
+        setCameraMessage(tx("camNoDetector"));
         return;
       }
       const detector = new DetectorCtor({
@@ -651,7 +740,7 @@ export default function CompliancePage({
       }, 450);
     } catch {
       stopCamera();
-      setCameraMessage("Camera permission denied or unavailable.");
+      setCameraMessage(tx("camDenied"));
     }
   }
 
@@ -661,10 +750,10 @@ export default function CompliancePage({
   ) {
     const defaultReason =
       status === "recalled"
-        ? "Manufacturer/regulator recall"
+        ? tx("batchReasonRecalled")
         : status === "quarantined"
-          ? "Held for quality inspection"
-          : "Cleared for dispensing";
+          ? tx("batchReasonQuarantined")
+          : tx("batchReasonActive");
     setError("");
     setNotice("");
     try {
@@ -675,10 +764,12 @@ export default function CompliancePage({
         defaultReason,
         userId,
       );
-      setNotice(`Batch marked as ${status}.`);
+      setNotice(
+        tx("noticeBatchStatus", { status: formatComplianceStatus(status) }),
+      );
       await refreshData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not update batch status.");
+      setError(logAndLocalizeError("CompliancePage.batchStatus", err, lang, tx("errBatchStatus")));
     }
   }
 
@@ -717,13 +808,13 @@ export default function CompliancePage({
     <section className="cp-page">
       <div className="cp-header">
         <div>
-          <div className="rl-eyebrow">INDIAN PHARMACY COMPLIANCE</div>
+          <div className="rl-eyebrow">{tx("eyebrow")}</div>
           <h1>{tCompliance("complianceTitle", lang)}</h1>
           <p>{tCompliance("complianceSubtitle", lang)}</p>
         </div>
 
         <div className="cp-header-actions">
-          <div className="cp-lang-switch" role="group" aria-label="Language toggle">
+          <div className="cp-lang-switch" role="group" aria-label={tx("ariaLangToggle")}>
             <button
               type="button"
               className={lang === "en" ? "active" : ""}
@@ -746,7 +837,7 @@ export default function CompliancePage({
             disabled={loading}
           >
             <RefreshCw size={15} />
-            Refresh
+            {tx("refresh")}
           </button>
         </div>
       </div>
@@ -764,14 +855,16 @@ export default function CompliancePage({
           <span className="rl-stat-icon rl-stat-green">
             <FileCheck2 size={18} />
           </span>
-          <span className="rl-stat-label">Drug Licences ({licenceAlertsCount} alerts)</span>
+          <span className="rl-stat-label">
+            {tx("statDrugLicences", { count: licenceAlertsCount })}
+          </span>
           <strong>{licences.length}</strong>
         </div>
         <div className="rl-stat-card">
           <span className="rl-stat-icon rl-stat-blue">
             <ClipboardList size={18} />
           </span>
-          <span className="rl-stat-label">Prescriptions (Rule 65)</span>
+          <span className="rl-stat-label">{tx("statPrescriptions")}</span>
           <strong>{prescriptions.length}</strong>
         </div>
         <div className="rl-stat-card">
@@ -780,7 +873,7 @@ export default function CompliancePage({
           </span>
           <span className="rl-stat-label">
             {(gstReport?.netPayableTaxPaise ?? 0) < 0
-              ? "ITC Carry-Forward (Est.)"
+              ? tx("statItcCarryForward")
               : `${tCompliance("netGst", lang)} (${fyFilter})`}
           </span>
           <strong>
@@ -799,7 +892,7 @@ export default function CompliancePage({
       <div
         className="cp-tabs"
         role="tablist"
-        aria-label="Compliance sections"
+        aria-label={tx("ariaComplianceSections")}
         onKeyDown={handleTabKeyDown}
       >
         <button
@@ -885,7 +978,7 @@ export default function CompliancePage({
                 </div>
                 <div>
                   <h2>{tCompliance("addLicence", lang)}</h2>
-                  <p>Form 20 / 21 / 20B / 21B / 20F / 20G & Rule 63 retention fee</p>
+                  <p>{tx("licenceFormSub")}</p>
                 </div>
               </div>
               <form className="rl-form" onSubmit={handleAddLicence}>
@@ -895,7 +988,7 @@ export default function CompliancePage({
                     required
                     value={licNumber}
                     onChange={(e) => setLicNumber(e.target.value)}
-                    placeholder="e.g. BR-PAT-20-12345"
+                    placeholder={tx("placeholderLicNo")}
                   />
                 </label>
                 <label className="rl-field">
@@ -904,9 +997,9 @@ export default function CompliancePage({
                     value={licCategory}
                     onChange={(e) => setLicCategory(e.target.value as DrugLicenceCategory)}
                   >
-                    {Object.entries(DRUG_LICENCE_CATEGORY_LABELS).map(([k, v]) => (
+                    {Object.keys(DRUG_LICENCE_CATEGORY_LABELS).map((k) => (
                       <option key={k} value={k}>
-                        {v}
+                        {formatLicenceCategory(k as DrugLicenceCategory)}
                       </option>
                     ))}
                   </select>
@@ -918,22 +1011,22 @@ export default function CompliancePage({
                       required
                       value={licAuthority}
                       onChange={(e) => setLicAuthority(e.target.value)}
-                      placeholder="State Drugs Control"
+                      placeholder={tx("placeholderAuthority")}
                     />
                   </label>
                   <label className="rl-field">
-                    <span>State</span>
+                    <span>{tx("labelState")}</span>
                     <input
                       required
                       value={licState}
                       onChange={(e) => setLicState(e.target.value)}
-                      placeholder="e.g. Maharashtra"
+                      placeholder={tx("placeholderState")}
                     />
                   </label>
                 </div>
                 <div className="rl-two-columns">
                   <label className="rl-field">
-                    <span>Issue Date</span>
+                    <span>{tx("labelIssueDate")}</span>
                     <input
                       type="date"
                       required
@@ -960,24 +1053,24 @@ export default function CompliancePage({
                     />
                   </label>
                   <label className="rl-field">
-                    <span>Document Reference</span>
+                    <span>{tx("labelDocRef")}</span>
                     <input
                       value={licDocRef}
                       onChange={(e) => setLicDocRef(e.target.value)}
-                      placeholder="File / Ref ID"
+                      placeholder={tx("placeholderDocRef")}
                     />
                   </label>
                 </div>
                 <div className="rl-two-columns">
                   <label className="rl-field">
-                    <span>Registered Pharmacist</span>
+                    <span>{tx("labelRegPharmacist")}</span>
                     <input
                       value={licPharmacistName}
                       onChange={(e) => setLicPharmacistName(e.target.value)}
                     />
                   </label>
                   <label className="rl-field">
-                    <span>Pharmacist Reg. No.</span>
+                    <span>{tx("labelPharmacistRegNo")}</span>
                     <input
                       value={licPharmacistReg}
                       onChange={(e) => setLicPharmacistReg(e.target.value)}
@@ -985,15 +1078,15 @@ export default function CompliancePage({
                   </label>
                 </div>
                 <label className="rl-field">
-                  <span>Pharmacist Qualification</span>
+                  <span>{tx("labelPharmacistQual")}</span>
                   <input
                     value={licPharmacistQual}
                     onChange={(e) => setLicPharmacistQual(e.target.value)}
-                    placeholder="e.g. D.Pharm / B.Pharm"
+                    placeholder={tx("placeholderPharmacistQual")}
                   />
                 </label>
                 <button type="submit" className="rl-button rl-button-primary rl-full-button">
-                  Save Drug Licence
+                  {tx("btnSaveLicence")}
                 </button>
               </form>
             </article>
@@ -1005,8 +1098,8 @@ export default function CompliancePage({
                 <FileCheck2 size={18} />
               </div>
               <div>
-                <h2>Registered Drug Licences</h2>
-                <p>Expiry &amp; 5-year retention alerts trigger 60 days in advance. Pharmacist verification is recorded manually (not an automated council API check).</p>
+                <h2>{tx("registeredLicencesTitle")}</h2>
+                <p>{tx("registeredLicencesSub")}</p>
               </div>
             </div>
             {licences.length === 0 ? (
@@ -1016,13 +1109,13 @@ export default function CompliancePage({
                 <table className="rl-table">
                   <thead>
                     <tr>
-                      <th>Licence No.</th>
-                      <th>Category</th>
-                      <th>Authority / State</th>
-                      <th>Validity / Retention</th>
-                      <th>Pharmacist Verification</th>
-                      <th>Status</th>
-                      {canEditLicences && <th>Actions</th>}
+                      <th>{tx("thLicenceNo")}</th>
+                      <th>{tx("thCategory")}</th>
+                      <th>{tx("thAuthorityState")}</th>
+                      <th>{tx("thValidityRetention")}</th>
+                      <th>{tx("thPharmacistVerif")}</th>
+                      <th>{tx("thStatus")}</th>
+                      {canEditLicences && <th>{tx("thActions")}</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -1035,7 +1128,7 @@ export default function CompliancePage({
                             <strong>{lic.licenceNumber}</strong>
                             {lic.documentRef && <div><small>{lic.documentRef}</small></div>}
                           </td>
-                          <td>{DRUG_LICENCE_CATEGORY_LABELS[lic.category]}</td>
+                          <td>{formatLicenceCategory(lic.category)}</td>
                           <td>
                             {lic.issuingAuthority}
                             <div><small>{lic.state}</small></div>
@@ -1043,7 +1136,7 @@ export default function CompliancePage({
                           <td>
                             {lic.validUntil || "—"}
                             {lic.retentionFeeDueDate && (
-                              <div><small>Ret: {lic.retentionFeeDueDate}</small></div>
+                              <div><small>{tx("retentionPrefix", { date: lic.retentionFeeDueDate })}</small></div>
                             )}
                           </td>
                           <td>
@@ -1057,7 +1150,7 @@ export default function CompliancePage({
                                     : "cp-badge cp-badge-warn"
                               }
                             >
-                              {vStatus.replace("_", " ")}
+                              {formatComplianceStatus(vStatus)}
                             </span>
                             {lic.pharmacistQualification && (
                               <div><small>{lic.pharmacistQualification}</small></div>
@@ -1065,13 +1158,13 @@ export default function CompliancePage({
                           </td>
                           <td>
                             <span className={statusBadgeClass(effective)}>
-                              {effective.replace("_", " ")}
+                              {formatComplianceStatus(effective)}
                             </span>
                           </td>
                           {canEditLicences && (
                             <td>
                               <select
-                                aria-label={`Update status for ${lic.licenceNumber}`}
+                                aria-label={tx("ariaUpdateLicenceStatus", { licenceNumber: lic.licenceNumber })}
                                 value={lic.status}
                                 onChange={(e) =>
                                   void handleLicenceStatusChange(
@@ -1080,10 +1173,10 @@ export default function CompliancePage({
                                   )
                                 }
                               >
-                                <option value="active">active</option>
-                                <option value="renewal_pending">renewal pending</option>
-                                <option value="suspended">suspended</option>
-                                <option value="surrendered">surrendered</option>
+                                <option value="active">{tx("statusActive")}</option>
+                                <option value="renewal_pending">{tx("statusRenewalPending")}</option>
+                                <option value="suspended">{tx("statusSuspended")}</option>
+                                <option value="surrendered">{tx("statusSurrendered")}</option>
                               </select>
                               {lic.pharmacistRegNo && (
                                 <div style={{ marginTop: 6 }}>
@@ -1092,7 +1185,7 @@ export default function CompliancePage({
                                       <input
                                         value={verifyNote}
                                         onChange={(e) => setVerifyNote(e.target.value)}
-                                        placeholder="Council check / cert note"
+                                        placeholder={tx("placeholderVerifyNote")}
                                       />
                                       <div style={{ display: "flex", gap: 4 }}>
                                         <button
@@ -1102,7 +1195,7 @@ export default function CompliancePage({
                                             void handleVerifyPharmacist(lic.id, "manually_verified")
                                           }
                                         >
-                                          Verify
+                                          {tx("btnVerify")}
                                         </button>
                                         <button
                                           type="button"
@@ -1111,7 +1204,7 @@ export default function CompliancePage({
                                             void handleVerifyPharmacist(lic.id, "rejected")
                                           }
                                         >
-                                          Reject
+                                          {tx("btnReject")}
                                         </button>
                                         <button
                                           type="button"
@@ -1121,7 +1214,7 @@ export default function CompliancePage({
                                             setVerifyNote("");
                                           }}
                                         >
-                                          Cancel
+                                          {tx("btnCancel")}
                                         </button>
                                       </div>
                                     </div>
@@ -1134,7 +1227,7 @@ export default function CompliancePage({
                                         setVerifyNote(lic.pharmacistVerificationNote || "");
                                       }}
                                     >
-                                      Manual Verify
+                                      {tx("btnManualVerify")}
                                     </button>
                                   )}
                                 </div>
@@ -1163,7 +1256,7 @@ export default function CompliancePage({
                 </div>
                 <div>
                   <h2>{tCompliance("addPrescription", lang)}</h2>
-                  <p>Minimum Rule 65 fields only — no Aadhaar or diagnosis history</p>
+                  <p>{tx("rxFormSub")}</p>
                 </div>
               </div>
               <form className="rl-form" onSubmit={handleAddPrescription}>
@@ -1174,11 +1267,11 @@ export default function CompliancePage({
                       required
                       value={rxRefNo}
                       onChange={(e) => setRxRefNo(e.target.value)}
-                      placeholder="RX-2026-001"
+                      placeholder={tx("placeholderRxRef")}
                     />
                   </label>
                   <label className="rl-field">
-                    <span>Date</span>
+                    <span>{tx("labelDate")}</span>
                     <input
                       type="date"
                       required
@@ -1194,20 +1287,20 @@ export default function CompliancePage({
                       required
                       value={rxDoctor}
                       onChange={(e) => setRxDoctor(e.target.value)}
-                      placeholder="Dr. A. Sharma"
+                      placeholder={tx("placeholderDoctor")}
                     />
                   </label>
                   <label className="rl-field">
-                    <span>Doctor Reg. No.</span>
+                    <span>{tx("labelDoctorRegNo")}</span>
                     <input
                       value={rxDoctorReg}
                       onChange={(e) => setRxDoctorReg(e.target.value)}
-                      placeholder="MCI / SMC No."
+                      placeholder={tx("placeholderDoctorRegNo")}
                     />
                   </label>
                 </div>
                 <label className="rl-field">
-                  <span>Doctor Clinic Address</span>
+                  <span>{tx("labelDoctorAddr")}</span>
                   <input
                     value={rxDoctorAddr}
                     onChange={(e) => setRxDoctorAddr(e.target.value)}
@@ -1223,16 +1316,16 @@ export default function CompliancePage({
                     />
                   </label>
                   <label className="rl-field">
-                    <span>Document Ref</span>
+                    <span>{tx("labelDocRefShort")}</span>
                     <input
                       value={rxDocRef}
                       onChange={(e) => setRxDocRef(e.target.value)}
-                      placeholder="Scan / File ref"
+                      placeholder={tx("placeholderScanRef")}
                     />
                   </label>
                 </div>
                 <label className="rl-field">
-                  <span>Patient Address (for Sch. H/H1/X register)</span>
+                  <span>{tx("labelPatientAddr")}</span>
                   <input
                     value={rxPatientAddr}
                     onChange={(e) => setRxPatientAddr(e.target.value)}
@@ -1240,7 +1333,7 @@ export default function CompliancePage({
                 </label>
 
                 <div className="rl-field">
-                  <span>Prescribed Medicines</span>
+                  <span>{tx("labelPrescribedMeds")}</span>
                   <div className="cp-rx-items">
                     {rxDraftItems.map((row, idx) => (
                       <div key={idx} className="cp-rx-row">
@@ -1253,7 +1346,7 @@ export default function CompliancePage({
                             setRxDraftItems(next);
                           }}
                         >
-                          <option value="">Select medicine…</option>
+                          <option value="">{tx("optSelectMedicine")}</option>
                           {medicines.map((m) => (
                             <option key={m.id} value={m.id}>
                               {m.name} [{m.schedule ?? "OTC"}]
@@ -1277,7 +1370,7 @@ export default function CompliancePage({
                         <button
                           type="button"
                           className="rl-button rl-button-secondary cp-btn-sm"
-                          aria-label="Remove item"
+                          aria-label={tx("ariaRemoveItem")}
                           disabled={rxDraftItems.length === 1}
                           onClick={() =>
                             setRxDraftItems(rxDraftItems.filter((_, i) => i !== idx))
@@ -1297,7 +1390,7 @@ export default function CompliancePage({
                         ])
                       }
                     >
-                      + Add another medicine
+                      {tx("btnAddAnotherMed")}
                     </button>
                   </div>
                 </div>
@@ -1308,11 +1401,11 @@ export default function CompliancePage({
                     checked={rxDuplicate}
                     onChange={(e) => setRxDuplicate(e.target.checked)}
                   />
-                  Duplicate prescription copy retained (mandatory for Schedule X, 2 yrs)
+                  {tx("chkDuplicateRetained")}
                 </label>
 
                 <button type="submit" className="rl-button rl-button-primary rl-full-button">
-                  Save Prescription
+                  {tx("btnSaveRx")}
                 </button>
               </form>
             </article>
@@ -1321,15 +1414,15 @@ export default function CompliancePage({
           <article className="rl-card">
             <div className="rl-card-heading rl-history-heading">
               <div>
-                <h2>Recorded Prescriptions</h2>
-                <p>Append-only records linked during restricted medicine dispensing</p>
+                <h2>{tx("recordedRxTitle")}</h2>
+                <p>{tx("recordedRxSub")}</p>
               </div>
               <label className="rl-search">
                 <Search size={14} />
                 <input
                   value={rxSearch}
                   onChange={(e) => setRxSearch(e.target.value)}
-                  placeholder="Search Rx / doctor / patient"
+                  placeholder={tx("placeholderRxSearch")}
                 />
               </label>
             </div>
@@ -1340,12 +1433,12 @@ export default function CompliancePage({
                 <table className="rl-table">
                   <thead>
                     <tr>
-                      <th>Ref No.</th>
-                      <th>Date</th>
-                      <th>Doctor</th>
-                      <th>Patient</th>
-                      <th>Medicines</th>
-                      <th>Dup. Copy</th>
+                      <th>{tx("thRefNo")}</th>
+                      <th>{tx("thDate")}</th>
+                      <th>{tx("thDoctor")}</th>
+                      <th>{tx("thPatient")}</th>
+                      <th>{tx("thMedicines")}</th>
+                      <th>{tx("thDupCopy")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1360,7 +1453,7 @@ export default function CompliancePage({
                         </td>
                         <td>
                           <span className={rx.isDuplicateRetained ? "cp-badge cp-badge-ok" : "cp-badge cp-badge-info"}>
-                            {rx.isDuplicateRetained ? "Retained" : "Single"}
+                            {rx.isDuplicateRetained ? tx("badgeRetained") : tx("badgeSingle")}
                           </span>
                         </td>
                       </tr>
@@ -1378,23 +1471,23 @@ export default function CompliancePage({
         <article className="rl-card">
           <div className="cp-toolbar">
             <div>
-              <h2 style={{ margin: 0, fontSize: 16 }}>Schedule H / H1 / X Dispensing Register</h2>
+              <h2 style={{ margin: 0, fontSize: 16 }}>{tx("registerTitle")}</h2>
               <small style={{ color: "var(--text-secondary)" }}>
-                Rule 65(3)(h): Schedule H1 retained 3 yrs · Schedule H &amp; X retained 2 yrs
+                {tx("registerSub")}
               </small>
             </div>
             <div className="cp-filter-group">
               <select
-                aria-label="Filter schedule"
+                aria-label={tx("ariaFilterSchedule")}
                 value={registerFilter}
                 onChange={(e) =>
                   setRegisterFilter(e.target.value as "ALL" | "H" | "H1" | "X")
                 }
               >
-                <option value="ALL">All Schedules</option>
-                <option value="H">Schedule H</option>
-                <option value="H1">Schedule H1 (3 yr)</option>
-                <option value="X">Schedule X (2 yr)</option>
+                <option value="ALL">{tx("optAllSchedules")}</option>
+                <option value="H">{tx("optSchH")}</option>
+                <option value="H1">{tx("optSchH1")}</option>
+                <option value="X">{tx("optSchX")}</option>
               </select>
               {canSeeRegister && (
                 <button
@@ -1417,7 +1510,7 @@ export default function CompliancePage({
           </div>
 
           {!canSeeRegister ? (
-            <div className="rl-empty">Restricted register access requires Owner, Manager, Pharmacist, or Accountant role.</div>
+            <div className="rl-empty">{tx("registerRoleRequired")}</div>
           ) : registerEntries.length === 0 ? (
             <div className="rl-empty">{tCompliance("noRecords", lang)}</div>
           ) : (
@@ -1425,15 +1518,15 @@ export default function CompliancePage({
               <table className="rl-table">
                 <thead>
                   <tr>
-                    <th>Serial</th>
-                    <th>Sch.</th>
-                    <th>Date / Inv.</th>
-                    <th>Prescriber</th>
-                    <th>Patient</th>
-                    <th>Medicine / Batch</th>
-                    <th>Qty</th>
-                    <th>Rx Ref</th>
-                    <th>Retain Until</th>
+                    <th>{tx("thSerial")}</th>
+                    <th>{tx("thSch")}</th>
+                    <th>{tx("thDateInv")}</th>
+                    <th>{tx("thPrescriber")}</th>
+                    <th>{tx("thPatient")}</th>
+                    <th>{tx("thMedBatch")}</th>
+                    <th>{tx("thQty")}</th>
+                    <th>{tx("thRxRef")}</th>
+                    <th>{tx("thRetainUntil")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1475,31 +1568,31 @@ export default function CompliancePage({
               <div>
                 <h2 style={{ margin: 0, fontSize: 16 }}>{tCompliance("gstSummary", lang)}</h2>
                 <small style={{ color: "var(--text-secondary)" }}>
-                  Indian Financial Year (Apr–Mar) · Configurable multi-rate GST (GST 2.0 effective 22 Sep 2025)
+                  {tx("gstReportSub")}
                 </small>
               </div>
               <div className="cp-filter-group">
                 <select
-                  aria-label="Financial Year"
+                  aria-label={tx("ariaFinancialYear")}
                   value={fyFilter}
                   onChange={(e) => setFyFilter(e.target.value)}
                 >
-                  <option value="">All FYs</option>
+                  <option value="">{tx("optAllFys")}</option>
                   {fyOptions.map((fy) => (
                     <option key={fy} value={fy}>
-                      FY {fy}
+                      {tx("optFyLabel", { fy })}
                     </option>
                   ))}
                 </select>
                 <input
                   type="date"
-                  aria-label="From date"
+                  aria-label={tx("ariaFromDate")}
                   value={fromDate}
                   onChange={(e) => setFromDate(e.target.value)}
                 />
                 <input
                   type="date"
-                  aria-label="To date"
+                  aria-label={tx("ariaToDate")}
                   value={toDate}
                   onChange={(e) => setToDate(e.target.value)}
                 />
@@ -1510,54 +1603,58 @@ export default function CompliancePage({
               <>
                 <div className="rl-stat-grid">
                   <div className="rl-stat-card">
-                    <span className="rl-stat-label">{tCompliance("outputGst", lang)} ({gstReport.salesCount} inv)</span>
+                    <span className="rl-stat-label">
+                      {tCompliance("outputGst", lang)} {tx("invCountLabel", { count: gstReport.salesCount })}
+                    </span>
                     <strong>{formatPaiseAsInr(gstReport.outputTaxPaise)}</strong>
-                    <small>Taxable: {formatPaiseAsInr(gstReport.outputTaxablePaise)}</small>
+                    <small>{tx("taxableLabel", { amount: formatPaiseAsInr(gstReport.outputTaxablePaise) })}</small>
                   </div>
                   <div className="rl-stat-card">
-                    <span className="rl-stat-label">{tCompliance("inputGst", lang)} ({gstReport.purchasesCount} inv)</span>
+                    <span className="rl-stat-label">
+                      {tCompliance("inputGst", lang)} {tx("invCountLabel", { count: gstReport.purchasesCount })}
+                    </span>
                     <strong>{formatPaiseAsInr(gstReport.inputTaxPaise)}</strong>
-                    <small>Taxable: {formatPaiseAsInr(gstReport.inputTaxablePaise)}</small>
+                    <small>{tx("taxableLabel", { amount: formatPaiseAsInr(gstReport.inputTaxablePaise) })}</small>
                   </div>
                   <div className="rl-stat-card">
-                    <span className="rl-stat-label">CN / DN Tax Adjustments</span>
+                    <span className="rl-stat-label">{tx("statCnDnAdjustments")}</span>
                     <strong>
                       {formatPaiseAsInr(gstReport.debitNoteTaxPaise - gstReport.creditNoteTaxPaise)}
                     </strong>
                     <small>
-                      CN: {gstReport.creditNotesCount} · DN: {gstReport.debitNotesCount}
+                      {tx("statCnDnCounts", { cn: gstReport.creditNotesCount, dn: gstReport.debitNotesCount })}
                     </small>
                   </div>
                   <div className="rl-stat-card">
                     <span className="rl-stat-label">
                       {gstReport.netPayableTaxPaise < 0
-                        ? "ITC Carry-Forward (Est.)"
+                        ? tx("statItcCarryForward")
                         : tCompliance("netGst", lang)}
                     </span>
                     <strong>{formatPaiseAsInr(Math.abs(gstReport.netPayableTaxPaise))}</strong>
                     <small>
                       C: {formatPaiseAsInr(gstReport.netPayableCgstPaise)} · S:{" "}
                       {formatPaiseAsInr(gstReport.netPayableSgstPaise)} · I:{" "}
-                      {formatPaiseAsInr(gstReport.netPayableIgstPaise)} · Verify Sec. 17(5) ITC eligibility before filing
+                      {formatPaiseAsInr(gstReport.netPayableIgstPaise)} · {tx("itcEligibilityNote")}
                     </small>
                   </div>
                 </div>
 
-                <h3>Sales Breakdown by GST Rate</h3>
+                <h3>{tx("salesByGstRateTitle")}</h3>
                 {gstReport.bySalesRate.length === 0 ? (
-                  <p>No sales in selected period.</p>
+                  <p>{tx("noSalesPeriod")}</p>
                 ) : (
                   <div className="rl-table-wrap">
                     <table className="rl-table">
                       <thead>
                         <tr>
-                          <th>Rate Slab</th>
-                          <th>Taxable Value</th>
+                          <th>{tx("thRateSlab")}</th>
+                          <th>{tx("thTaxableValue")}</th>
                           <th>CGST</th>
                           <th>SGST</th>
                           <th>IGST</th>
-                          <th>Total Tax</th>
-                          <th>Gross Value</th>
+                          <th>{tx("thTotalTax")}</th>
+                          <th>{tx("thGrossValue")}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1577,9 +1674,9 @@ export default function CompliancePage({
                   </div>
                 )}
 
-                <h3 className="cp-section-gap">HSN Summary (Sales)</h3>
+                <h3 className="cp-section-gap">{tx("hsnSummaryTitle")}</h3>
                 {gstReport.bySalesHsn.length === 0 ? (
-                  <p>No HSN rows in selected period.</p>
+                  <p>{tx("noHsnRows")}</p>
                 ) : (
                   <div className="rl-table-wrap">
                     <table className="rl-table">
@@ -1587,12 +1684,12 @@ export default function CompliancePage({
                         <tr>
                           <th>HSN</th>
                           <th>GST %</th>
-                          <th>Qty</th>
-                          <th>Taxable</th>
+                          <th>{tx("thQty")}</th>
+                          <th>{tx("thTaxable")}</th>
                           <th>CGST</th>
                           <th>SGST</th>
                           <th>IGST</th>
-                          <th>Total</th>
+                          <th>{tx("thTotal")}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1619,8 +1716,8 @@ export default function CompliancePage({
           <article className="rl-card cp-section-gap">
             <div className="rl-card-heading">
               <div>
-                <h2>Recent GST Invoices (Printable)</h2>
-                <p>Preview, print, or download immutable sales invoices with GST breakdown</p>
+                <h2>{tx("recentGstInvoicesTitle")}</h2>
+                <p>{tx("recentGstInvoicesSub")}</p>
               </div>
             </div>
             {sales.length === 0 ? (
@@ -1630,12 +1727,12 @@ export default function CompliancePage({
                 <table className="rl-table">
                   <thead>
                     <tr>
-                      <th>Invoice No.</th>
-                      <th>Date</th>
-                      <th>Customer</th>
-                      <th>Tax</th>
-                      <th>Total</th>
-                      <th>Invoice</th>
+                      <th>{tx("thInvoiceNo")}</th>
+                      <th>{tx("thDate")}</th>
+                      <th>{tx("thCustomer")}</th>
+                      <th>{tx("thTax")}</th>
+                      <th>{tx("thTotal")}</th>
+                      <th>{tx("thInvoice")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1653,7 +1750,7 @@ export default function CompliancePage({
                             onClick={() => setPreviewDoc({ kind: "sale", record: sale })}
                           >
                             <Printer size={13} />
-                            View / Print
+                            {tx("btnViewPrint")}
                           </button>
                         </td>
                       </tr>
@@ -1676,13 +1773,13 @@ export default function CompliancePage({
                   <FileText size={18} />
                 </div>
                 <div>
-                  <h2>Issue Credit / Debit Note</h2>
-                  <p>Adjust immutable GST invoices without editing historical records</p>
+                  <h2>{tx("issueNoteTitle")}</h2>
+                  <p>{tx("issueNoteSub")}</p>
                 </div>
               </div>
               <form className="rl-form" onSubmit={handleCreateNote}>
                 <label className="rl-field">
-                  <span>Note Type</span>
+                  <span>{tx("labelNoteType")}</span>
                   <select
                     value={noteType}
                     onChange={(e) => {
@@ -1690,18 +1787,18 @@ export default function CompliancePage({
                       setNoteInvoiceId("");
                     }}
                   >
-                    <option value="credit_note">Credit Note (against Sale)</option>
-                    <option value="debit_note">Debit Note (against Purchase)</option>
+                    <option value="credit_note">{tx("optCreditNote")}</option>
+                    <option value="debit_note">{tx("optDebitNote")}</option>
                   </select>
                 </label>
                 <label className="rl-field">
-                  <span>Original Invoice</span>
+                  <span>{tx("labelOriginalInvoice")}</span>
                   <select
                     required
                     value={noteInvoiceId}
                     onChange={(e) => setNoteInvoiceId(e.target.value)}
                   >
-                    <option value="">Select invoice…</option>
+                    <option value="">{tx("optSelectInvoice")}</option>
                     {(noteType === "credit_note" ? sales : purchases).map((inv) => (
                       <option key={inv.id} value={inv.id}>
                         {inv.invoiceNumber} —{" "}
@@ -1715,7 +1812,7 @@ export default function CompliancePage({
                 </label>
                 <div className="rl-two-columns">
                   <label className="rl-field">
-                    <span>Taxable Value (₹)</span>
+                    <span>{tx("labelTaxableValueRupees")}</span>
                     <input
                       type="number"
                       step="0.01"
@@ -1726,7 +1823,7 @@ export default function CompliancePage({
                     />
                   </label>
                   <label className="rl-field">
-                    <span>GST Rate</span>
+                    <span>{tx("labelGstRate")}</span>
                     <select
                       value={noteRateBps}
                       onChange={(e) => setNoteRateBps(Number(e.target.value))}
@@ -1741,27 +1838,27 @@ export default function CompliancePage({
                 </div>
                 {noteReturnId && (
                   <p className="cp-inline-hint">
-                    Linked return ID: <code>{noteReturnId}</code>{" "}
+                    {tx("linkedReturnLabel")} <code>{noteReturnId}</code>{" "}
                     <button
                       type="button"
                       className="rl-button rl-button-secondary cp-btn-sm"
                       onClick={() => setNoteReturnId("")}
                     >
-                      Clear link
+                      {tx("btnClearLink")}
                     </button>
                   </p>
                 )}
                 <label className="rl-field">
-                  <span>Reason</span>
+                  <span>{tx("labelReason")}</span>
                   <input
                     required
                     value={noteReason}
                     onChange={(e) => setNoteReason(e.target.value)}
-                    placeholder="Sales return / rate difference / damaged goods"
+                    placeholder={tx("placeholderNoteReason")}
                   />
                 </label>
                 <button type="submit" className="rl-button rl-button-primary rl-full-button">
-                  Issue GST Note
+                  {tx("btnIssueNote")}
                 </button>
               </form>
             </article>
@@ -1770,8 +1867,8 @@ export default function CompliancePage({
           <article className="rl-card">
             <div className="rl-card-heading">
               <div>
-                <h2>Issued Credit &amp; Debit Notes</h2>
-                <p>Rule 46(b) serial numbering (&le;16 chars per Financial Year)</p>
+                <h2>{tx("issuedNotesTitle")}</h2>
+                <p>{tx("issuedNotesSub")}</p>
               </div>
             </div>
             {gstNotes.length === 0 ? (
@@ -1781,14 +1878,14 @@ export default function CompliancePage({
                 <table className="rl-table">
                   <thead>
                     <tr>
-                      <th>Note No.</th>
-                      <th>Type</th>
-                      <th>Date</th>
-                      <th>Party</th>
-                      <th>Orig. Inv</th>
-                      <th>Tax</th>
-                      <th>Total</th>
-                      <th>Print</th>
+                      <th>{tx("thNoteNo")}</th>
+                      <th>{tx("thType")}</th>
+                      <th>{tx("thDate")}</th>
+                      <th>{tx("thParty")}</th>
+                      <th>{tx("thOrigInv")}</th>
+                      <th>{tx("thTax")}</th>
+                      <th>{tx("thTotal")}</th>
+                      <th>{tx("thPrint")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1809,6 +1906,7 @@ export default function CompliancePage({
                           <button
                             type="button"
                             className="rl-button rl-button-secondary cp-btn-sm"
+                            aria-label={tCompliance("print", lang)}
                             onClick={() => setPreviewDoc({ kind: "note", record: note })}
                           >
                             <Printer size={13} />
@@ -1834,7 +1932,7 @@ export default function CompliancePage({
               </div>
               <div>
                 <h2>{tCompliance("barcodeLookup", lang)}</h2>
-                <p>USB HID scanner ready · Camera scan (where supported) · Manual fallback</p>
+                <p>{tx("barcodeSub")}</p>
               </div>
             </div>
 
@@ -1846,17 +1944,17 @@ export default function CompliancePage({
               }}
             >
               <label className="rl-field">
-                <span>Barcode / Batch Barcode / SKU</span>
+                <span>{tx("labelBarcodeInput")}</span>
                 <input
                   value={barcodeQuery}
                   onChange={(e) => setBarcodeQuery(e.target.value)}
-                  placeholder="Scan or type barcode…"
+                  placeholder={tx("placeholderBarcode")}
                 />
               </label>
               <div className="cp-inline-actions">
                 <button type="submit" className="rl-button rl-button-primary">
                   <Search size={14} />
-                  Lookup Offline
+                  {tx("btnLookupOffline")}
                 </button>
                 {!cameraActive ? (
                   <button
@@ -1865,7 +1963,7 @@ export default function CompliancePage({
                     onClick={() => void handleStartCameraScan()}
                   >
                     <Camera size={14} />
-                    Scan with Camera
+                    {tx("btnScanCamera")}
                   </button>
                 ) : (
                   <button
@@ -1873,7 +1971,7 @@ export default function CompliancePage({
                     className="rl-button rl-button-secondary"
                     onClick={stopCamera}
                   >
-                    Stop Camera
+                    {tx("btnStopCamera")}
                   </button>
                 )}
               </div>
@@ -1888,24 +1986,24 @@ export default function CompliancePage({
 
             {barcodeSearched && !barcodeResult && (
               <div className="rl-alert rl-alert-error" style={{ marginTop: 14 }}>
-                No medicine or batch matched &ldquo;{barcodeQuery}&rdquo; offline.
+                {tx("barcodeNotFound", { query: barcodeQuery })}
               </div>
             )}
 
             {barcodeResult && (
               <div className="rl-info-panel" style={{ marginTop: 14 }}>
-                <span>Medicine</span>
+                <span>{tx("labelMedicine")}</span>
                 <strong>{barcodeResult.medicineName}</strong>
-                <span>Matched By</span>
+                <span>{tx("labelMatchedBy")}</span>
                 <strong>{barcodeResult.matchedBy.replace("_", " ")}</strong>
-                <span>Schedule</span>
+                <span>{tx("labelSchedule")}</span>
                 <strong>{barcodeResult.schedule ?? "OTC"}</strong>
-                <span>HSN / GST</span>
+                <span>{tx("labelHsnGst")}</span>
                 <strong>
                   {barcodeResult.hsnCode || "—"} / {formatGstRatePercent(barcodeResult.gstRateBps)}
                 </strong>
-                <span>Unexpired FEFO Stock</span>
-                <strong>{barcodeResult.availableUnexpiredQty} units</strong>
+                <span>{tx("labelFefoStock")}</span>
+                <strong>{tx("unitsLabel", { qty: barcodeResult.availableUnexpiredQty })}</strong>
               </div>
             )}
           </article>
@@ -1916,17 +2014,17 @@ export default function CompliancePage({
                 <Printer size={18} />
               </div>
               <div>
-                <h2>Internal EAN-13 Label Generator</h2>
-                <p>GS1 in-store prefix 200 · Pure offline SVG barcode</p>
+                <h2>{tx("eanGeneratorTitle")}</h2>
+                <p>{tx("eanGeneratorSub")}</p>
               </div>
             </div>
             <label className="rl-field">
-              <span>Select Medicine</span>
+              <span>{tx("labelSelectMedicine")}</span>
               <select
                 value={selectedMedForBarcode}
                 onChange={(e) => setSelectedMedForBarcode(e.target.value)}
               >
-                <option value="">Choose medicine…</option>
+                <option value="">{tx("optChooseMedicine")}</option>
                 {medicines.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.name} {m.barcode ? `(${m.barcode})` : ""}
@@ -1942,7 +2040,7 @@ export default function CompliancePage({
                   height="76"
                   viewBox="0 0 95 40"
                   role="img"
-                  aria-label={`EAN-13 barcode ${barcodePreviewCode}`}
+                  aria-label={tx("ariaEanBarcode", { code: barcodePreviewCode })}
                 >
                   {barcodeRects.map((rect) => (
                     <rect
@@ -1962,7 +2060,7 @@ export default function CompliancePage({
                   onClick={() => window.print()}
                 >
                   <Printer size={13} />
-                  Print Label
+                  {tx("btnPrintLabel")}
                 </button>
               </div>
             )}
@@ -1978,24 +2076,24 @@ export default function CompliancePage({
               <AlertTriangle size={18} />
             </div>
             <div>
-              <h2>FEFO, Expiry &amp; Batch Recall Control</h2>
-              <p>Expired, recalled, and quarantined batches are automatically blocked from dispensing</p>
+              <h2>{tx("alertsTitle")}</h2>
+              <p>{tx("alertsSub")}</p>
             </div>
           </div>
           {expiryAlerts.length === 0 ? (
-            <div className="rl-empty">No recalled, expired, or near-expiry batches within 90 days.</div>
+            <div className="rl-empty">{tx("noAlertsEmpty")}</div>
           ) : (
             <div className="rl-table-wrap">
               <table className="rl-table">
                 <thead>
                   <tr>
-                    <th>Medicine</th>
-                    <th>Batch</th>
-                    <th>Expiry</th>
-                    <th>Qty</th>
-                    <th>Alert</th>
-                    <th>Status</th>
-                    {canChangeBatchStatus && <th>Actions</th>}
+                    <th>{tx("labelMedicine")}</th>
+                    <th>{tx("thBatch")}</th>
+                    <th>{tx("thExpiry")}</th>
+                    <th>{tx("thQty")}</th>
+                    <th>{tx("thAlert")}</th>
+                    <th>{tx("thStatus")}</th>
+                    {canChangeBatchStatus && <th>{tx("thActions")}</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -2005,17 +2103,17 @@ export default function CompliancePage({
                       <td>{item.batchNumber}</td>
                       <td>
                         {String(item.expiryMonth).padStart(2, "0")}/{item.expiryYear}
-                        <div><small>{item.daysToExpiry} days</small></div>
+                        <div><small>{tx("daysLabel", { days: item.daysToExpiry })}</small></div>
                       </td>
                       <td>{item.quantity}</td>
                       <td>
                         <span className={statusBadgeClass(item.severity)}>
-                          {item.severity.replace("_", " ")}
+                          {formatComplianceStatus(item.severity)}
                         </span>
                       </td>
                       <td>
                         <span className={statusBadgeClass(item.status)}>
-                          {item.status}
+                          {formatComplianceStatus(item.status)}
                         </span>
                       </td>
                       {canChangeBatchStatus && (
@@ -2027,7 +2125,7 @@ export default function CompliancePage({
                                 className="rl-button rl-button-secondary cp-btn-sm"
                                 onClick={() => void handleBatchStatusUpdate(item.batchId, "recalled")}
                               >
-                                Recall
+                                {tx("btnRecall")}
                               </button>
                             )}
                             {item.status !== "quarantined" && (
@@ -2038,7 +2136,7 @@ export default function CompliancePage({
                                   void handleBatchStatusUpdate(item.batchId, "quarantined")
                                 }
                               >
-                                Quarantine
+                                {tx("btnQuarantine")}
                               </button>
                             )}
                             {item.status !== "active" && (
@@ -2047,7 +2145,7 @@ export default function CompliancePage({
                                 className="rl-button rl-button-primary cp-btn-sm"
                                 onClick={() => void handleBatchStatusUpdate(item.batchId, "active")}
                               >
-                                Reactivate
+                                {tx("btnReactivate")}
                               </button>
                             )}
                           </div>
@@ -2061,26 +2159,32 @@ export default function CompliancePage({
           )}
 
           <div className="cp-section-gap">
-            <h3>Drug Schedule Reference (Drugs &amp; Cosmetics Rules, 1945)</h3>
+            <h3>{tx("scheduleRefTitle")}</h3>
             <div className="rl-table-wrap">
               <table className="rl-table">
                 <thead>
                   <tr>
-                    <th>Schedule</th>
-                    <th>Rx Req.</th>
-                    <th>Register</th>
-                    <th>Retention</th>
-                    <th>Dispensing Role</th>
+                    <th>{tx("labelSchedule")}</th>
+                    <th>{tx("thRxReq")}</th>
+                    <th>{tx("thRegister")}</th>
+                    <th>{tx("thRetention")}</th>
+                    <th>{tx("thDispensingRole")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {Object.values(SCHEDULE_METADATA).map((meta) => (
                     <tr key={meta.schedule}>
-                      <td><strong>{meta.schedule}</strong> — {meta.label}</td>
-                      <td>{meta.requiresPrescription ? "Yes" : "No"}</td>
-                      <td>{meta.requiresSeparateRegister ? "Yes" : "No"}</td>
-                      <td>{meta.retentionYears > 0 ? `${meta.retentionYears} yrs` : "—"}</td>
-                      <td>{meta.pharmacistOrOwnerOnly ? "Owner / Manager / Pharmacist" : "Standard"}</td>
+                      <td>
+                        <strong>{meta.schedule}</strong> — {formatScheduleLabel(meta.schedule, meta.label)}
+                      </td>
+                      <td>{meta.requiresPrescription ? tx("yes") : tx("no")}</td>
+                      <td>{meta.requiresSeparateRegister ? tx("yes") : tx("no")}</td>
+                      <td>{meta.retentionYears > 0 ? tx("yearsShort", { years: meta.retentionYears }) : "—"}</td>
+                      <td>
+                        {meta.pharmacistOrOwnerOnly
+                          ? tx("roleOwnerManagerPharm")
+                          : tx("roleStandard")}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

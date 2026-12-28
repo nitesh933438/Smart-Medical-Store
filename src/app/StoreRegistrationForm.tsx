@@ -1,6 +1,9 @@
 import { useState, type FormEvent } from "react";
 import type { User } from "firebase/auth";
 import { registerStoreApplication } from "../database/cloud/storeRegistration";
+import { STORE_REG_DICT } from "../utils/i18nCore";
+import { useModuleT } from "../utils/useAppLang";
+import { logAndLocalizeError } from "../utils/errorLocalization";
 
 export default function StoreRegistrationForm({
   user,
@@ -13,6 +16,7 @@ export default function StoreRegistrationForm({
   onBack?: () => void;
   onJoinExisting?: () => void;
 }) {
+  const { lang, tx } = useModuleT(STORE_REG_DICT);
   const [form, setForm] = useState({
     storeName: "",
     ownerName: user.displayName || "",
@@ -39,9 +43,12 @@ export default function StoreRegistrationForm({
       onSubmitted();
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Registration failed. Please try again.",
+        logAndLocalizeError(
+          "StoreRegistrationForm.submit",
+          err,
+          lang,
+          tx("errFailed"),
+        ),
       );
     } finally {
       setLoading(false);
@@ -54,14 +61,14 @@ export default function StoreRegistrationForm({
     type?: string;
     autoComplete?: string;
   }[] = [
-    { key: "storeName", label: "Medical store name", autoComplete: "organization" },
-    { key: "ownerName", label: "Owner full name", autoComplete: "name" },
-    { key: "ownerEmail", label: "Owner email", type: "email", autoComplete: "email" },
-    { key: "phone", label: "Mobile number", type: "tel", autoComplete: "tel" },
-    { key: "address", label: "Full store address", autoComplete: "street-address" },
-    { key: "city", label: "City", autoComplete: "address-level2" },
-    { key: "state", label: "State", autoComplete: "address-level1" },
-    { key: "postalCode", label: "PIN code", autoComplete: "postal-code" },
+    { key: "storeName", label: tx("storeName"), autoComplete: "organization" },
+    { key: "ownerName", label: tx("ownerName"), autoComplete: "name" },
+    { key: "ownerEmail", label: tx("ownerEmail"), type: "email", autoComplete: "email" },
+    { key: "phone", label: tx("phone"), type: "tel", autoComplete: "tel" },
+    { key: "address", label: tx("address"), autoComplete: "street-address" },
+    { key: "city", label: tx("city"), autoComplete: "address-level2" },
+    { key: "state", label: tx("state"), autoComplete: "address-level1" },
+    { key: "postalCode", label: tx("postalCode"), autoComplete: "postal-code" },
   ];
 
   return (
@@ -75,13 +82,13 @@ export default function StoreRegistrationForm({
               onClick={onBack}
               disabled={loading}
             >
-              <span aria-hidden="true">←</span> Back to sign in
+              <span aria-hidden="true">←</span> {tx("backToSignIn")}
             </button>
           </div>
         )}
 
-        <h2 id="store-reg-title">Register your medical store</h2>
-        <p>Submit your store details for platform administrator approval.</p>
+        <h2 id="store-reg-title">{tx("title")}</h2>
+        <p>{tx("subtitle")}</p>
 
         <div className="sms-gate-form-grid">
           {fields.map((field) => (
@@ -115,21 +122,21 @@ export default function StoreRegistrationForm({
           className="sms-btn-primary"
           style={{ width: "100%", marginTop: 20 }}
         >
-          {loading ? "Submitting..." : "Submit store registration"}
+          {loading ? tx("submitting") : tx("submit")}
         </button>
 
         {(onJoinExisting || onBack) && (
           <div className="sms-gate-footer-actions">
             {onJoinExisting && (
               <div className="sms-gate-join-row">
-                <span>Already invited by a Store Owner?</span>
+                <span>{tx("alreadyInvited")}</span>
                 <button
                   type="button"
                   className="sms-btn-secondary"
                   onClick={onJoinExisting}
                   disabled={loading}
                 >
-                  Join an existing store
+                  {tx("joinExisting")}
                 </button>
               </div>
             )}
@@ -140,7 +147,7 @@ export default function StoreRegistrationForm({
                 onClick={onBack}
                 disabled={loading}
               >
-                Sign out and switch account
+                {tx("signOutSwitch")}
               </button>
             )}
           </div>

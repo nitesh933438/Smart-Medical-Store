@@ -1,6 +1,6 @@
 # Smart Medical Store
 
-An offline-first, multi-tenant pharmacy management SaaS built with React 19, TypeScript, Vite 6, Dexie (IndexedDB `v15`), Firebase Authentication/Firestore, and a shell-only PWA service worker (`vite-plugin-pwa`).
+An offline-first, multi-tenant pharmacy management SaaS built with React 19, TypeScript, Vite 6, Dexie (IndexedDB `v16`), Firebase Authentication/Firestore, and a shell-only PWA service worker (`vite-plugin-pwa`).
 
 ## Included modules
 
@@ -17,6 +17,7 @@ An offline-first, multi-tenant pharmacy management SaaS built with React 19, Typ
 - Staff invitations, role-based access control (`owner`, `manager`, `pharmacist`, `cashier`, `accountant`, `staff`, isolated `super_admin`), and audit logs
 - SHA-256 verified Backup & Restore v5 (27 Dexie stores + paginated cloud snapshot)
 - Phase 5: Unified Light/Dark/System themes, Hindi/English (`EN`/`हिं`) shell & compliance support, WCAG AA accessibility, lazy route splitting, and safe installable PWA shell
+- Phase 6–12 Remediation: Role-scoped inbound multi-device cloud sync (`inboundSync.ts`) with conflict review UI, shared-device idle auto-lock & pre-switch pending-work checker, machine-readable RBAC matrix, expanded EN/HI dictionaries, and policy-enforced `bun run audit:check` gate
 
 ## Package manager & local setup (Bun)
 
@@ -49,12 +50,12 @@ bun run typecheck
 bun run lint
 bun run test
 bun run build
-bun audit
+bun run audit:check
 ```
 
 ### Local Firebase Emulator Suite (optional)
 
-`firebase.json` configures local emulators (Auth `9099`, Firestore `8080`, Hosting `5000`, Emulator UI `4000`) and does **not** touch production Firebase. A previous GitHub Actions run reported **16/16** Firestore Emulator rules tests passing with JDK 21. However, the current workflow has a blocking `bun audit` step that exits `1` with the three advisories documented in the Phase 5 report, so a fresh workflow run may stop before reaching the emulator step. Resolve the advisory policy and rerun the full workflow before treating CI as green.
+`firebase.json` configures local emulators (Auth `9099`, Firestore `8080`, Hosting `5000`, Emulator UI `4000`) and does **not** touch production Firebase. A previous GitHub Actions run reported **16/16** Firestore Emulator rules tests passing with JDK 21. `.github/workflows/security-tests.yml` now uses `bun run audit:check` (zero production advisories allowed; blocks high/critical, unapproved, and expired exceptions) so CI reaches typecheck, lint, unit tests, build, and emulator rules tests. Rerun the workflow on GitHub Actions to confirm a fresh emulator pass.
 
 ```bash
 bun run test:rules
@@ -66,7 +67,8 @@ The Firebase CLI default project is configured as the demo emulator project. Pro
 
 ## Architecture & PWA safety
 
-- **Offline-first IndexedDB + outbound Cloud Sync:** Operational records are stored locally in Dexie `v15` and queued for idempotent local-to-cloud writes via `syncEngine.ts` and `syncScheduler.ts` with backoff and role-scoped authorization (`canRoleSyncOperation`). **Cloud-to-local pull/live reconciliation across devices is not implemented yet**; do not assume changes made on one device automatically appear in another device.
+- **Offline-first IndexedDB + Bidirectional Cloud Sync:** Operational records are stored locally in Dexie `v16` (`syncCheckpoints`, `syncConflicts` added in v16). Outbound writes use `syncEngine.ts` with idempotency, backoff, and `canRoleSyncOperation`. Inbound multi-device pulls use `inboundSync.ts` with bounded pagination, role/tenant scoping (matching `firestore.rules` including cashier customer-only ledger queries), echo prevention (never re-enqueuing pulled records), immutable create-once checks, and explicit conflict review instead of silent last-write-wins on stock quantities, journals, reconciliations, or locally pending edits.
+- **Shared-Device Security:** Configurable idle auto-lock (`SessionLockScreen`) hides store screens after inactivity and requires re-authentication without deleting unsynced IndexedDB work or restricted recovery records. `AuthGate` / `AccessGate` / `Dashboard` key cleanly by user, tenant, and role, stopping the sync scheduler on lock/sign-out. Settings provides a live pending-work check before switching devices or clearing storage.
 - **Restricted Dispensing Safety:** Schedule `H`/`H1`/`X` and prescription-restricted dispensing requires an active online connection and commits atomically with `SmartMedicalRecoveryDB` recovery safeguards. It remains **fail-closed offline**.
 - **Shell-Only PWA Service Worker:** `vite-plugin-pwa` (Workbox) precaches only the app shell and static assets. Firebase Auth, Firestore, and all sensitive business/patient/financial API requests are explicitly configured as **`NetworkOnly`** and are **never** runtime-cached.
 
@@ -81,13 +83,14 @@ See `docs/PHASE-5-DESIGN-A11Y-PWA.md` and `docs/PHASE-4-COMPLIANCE-REPORT.md` fo
 
 ## Current release limitations
 
-- Hindi/English support is partial: shell and Compliance are translated, but not every module label, validation message, dialog, report or Super Admin string has complete Hindi coverage.
-- Shared-device logout, tenant switching and persistent local-data retention need a dedicated security/UX policy and runtime verification. Do not clear IndexedDB blindly because unsynced transactions and restricted-dispensing recovery data may be present.
-- The current source audit has not completed real browser/device QA or end-to-end testing of every button/form. See `docs/COMPREHENSIVE-SYSTEM-AUDIT.md` and `docs/RELEASE-REMEDIATION-PLAN.md`.
+- Hindi/English coverage is substantially expanded across shell, auth/access gates, sync/conflict panel, settings, confirm dialog, session lock, and Compliance; remaining module-internal form/report validation copy still contains some English-only strings.
+- Live Firestore Emulator rules tests (`16/16` historical) must be rerun on GitHub Actions (local container lacks JDK 21 and Firebase CLI auth).
+- Real browser/device manual QA (360px–1920px, screen readers, Android Chrome / iOS Safari PWA install, multi-tab & real two-device sync) has not been executed yet.
 
 ## Audit and release plan
 
-- `docs/COMPREHENSIVE-SYSTEM-AUDIT.md` — source-level module, role, device, sync, localization, data-safety and CI audit.
+- `docs/PHASE-6-12-RELEASE-AUDIT.md` — Phase 6–12 implementation record, verification matrix, advisory policy, and honest release status.
+- `docs/COMPREHENSIVE-SYSTEM-AUDIT.md` — prior source-level module, role, device, sync, localization, data-safety and CI audit.
 - `docs/RELEASE-REMEDIATION-PLAN.md` — prioritized acceptance criteria for remaining release work.
 
 ## Data safety

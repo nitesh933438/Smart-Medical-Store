@@ -9,6 +9,7 @@ import {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -32,7 +33,10 @@ import { addPrescription } from "../src/database/local/prescriptionService";
 import { clearServiceAccess, setServiceAccess } from "../src/database/local/serviceAccess";
 import { buildGstNoteNumberKey } from "../src/utils/gst";
 
-const PROJECT_ID = "smart-medical-store-rules-test";
+const PROJECT_ID =
+  process.env.GCLOUD_PROJECT ||
+  process.env.FIREBASE_PROJECT_ID ||
+  "demo-smart-medical-store";
 const TENANT_A = "tenant-a";
 const TENANT_B = "tenant-b";
 const NOW = 1_750_000_000_000;
@@ -4571,6 +4575,496 @@ describe("Firestore security rules", () => {
       setDoc(doc(pharmacist, "tenants", TENANT_A, "purchases", "pur-pm-invalid"), {
         ...makePurchaseDoc("pur-pm-invalid", TENANT_A, USERS.pharmacistA.uid),
         paymentMethod: "crypto",
+      }),
+    );
+  });
+
+  it("DEF-01: enforces optional validated GSTIN on settings/general create and update", async () => {
+    const owner = dbFor(USERS.ownerA);
+    const manager = dbFor(USERS.managerA);
+    const tenantNew = "tenant-gstin-test";
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const adminDb = ctx.firestore();
+      await setDoc(doc(adminDb, "tenants", tenantNew), {
+        id: tenantNew,
+        name: "GSTIN Test Store",
+        ownerId: USERS.ownerA.uid,
+        status: "active",
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+      await setDoc(doc(adminDb, "tenants", tenantNew, "members", USERS.ownerA.uid), {
+        userId: USERS.ownerA.uid,
+        tenantId: tenantNew,
+        role: "owner",
+        status: "active",
+        createdAt: NOW,
+      });
+      await setDoc(doc(adminDb, "tenants", tenantNew, "members", USERS.managerA.uid), {
+        userId: USERS.managerA.uid,
+        tenantId: tenantNew,
+        role: "manager",
+        status: "active",
+        createdAt: NOW,
+      });
+    });
+
+    const baseSettings = {
+      storeName: "GSTIN Test Store",
+      ownerName: "Owner A",
+      phone: "9876543210",
+      email: "owner.a@example.com",
+      address: "Main Road",
+      city: "Patna",
+      state: "Bihar",
+      postalCode: "800001",
+      theme: "system",
+      updatedAt: serverTimestamp(),
+      updatedBy: USERS.ownerA.uid,
+    };
+
+    // Create with invalid GSTIN rejected
+    await assertFails(
+      setDoc(doc(owner, "tenants", tenantNew, "settings", "general"), {
+        ...baseSettings,
+        gstin: "BAD-GSTIN",
+      }),
+    );
+
+    // Create with unexpected extra field rejected
+    await assertFails(
+      setDoc(doc(owner, "tenants", tenantNew, "settings", "general"), {
+        ...baseSettings,
+        extraUnapprovedField: "nope",
+      }),
+    );
+
+    // Create with omitted GSTIN succeeds
+    await assertSucceeds(
+      setDoc(doc(owner, "tenants", tenantNew, "settings", "general"), baseSettings),
+    );
+
+    // Update with valid GSTIN succeeds for owner, fails for manager
+    await assertFails(
+      updateDoc(doc(manager, "tenants", tenantNew, "settings", "general"), {
+        gstin: "27ABCDE1234F1Z5",
+        updatedAt: serverTimestamp(),
+        updatedBy: USERS.managerA.uid,
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(owner, "tenants", tenantNew, "settings", "general"), {
+        gstin: "27ABCDE1234F1Z5",
+        updatedAt: serverTimestamp(),
+        updatedBy: USERS.ownerA.uid,
+      }),
+    );
+
+    // Update with invalid GSTIN rejected
+    await assertFails(
+      updateDoc(doc(owner, "tenants", tenantNew, "settings", "general"), {
+        gstin: "12345",
+        updatedAt: serverTimestamp(),
+        updatedBy: USERS.ownerA.uid,
+      }),
+    );
+
+    // Update clearing GSTIN via empty string and deleteField() both succeed
+    await assertSucceeds(
+      updateDoc(doc(owner, "tenants", tenantNew, "settings", "general"), {
+        gstin: "",
+        updatedAt: serverTimestamp(),
+        updatedBy: USERS.ownerA.uid,
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(owner, "tenants", tenantNew, "settings", "general"), {
+        gstin: "10ABCDE1234F1Z2",
+        updatedAt: serverTimestamp(),
+        updatedBy: USERS.ownerA.uid,
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(doc(owner, "tenants", tenantNew, "settings", "general"), {
+        gstin: deleteField(),
+        updatedAt: serverTimestamp(),
+        updatedBy: USERS.ownerA.uid,
+      }),
+    );
+
+    // Create with explicit empty string GSTIN succeeds on a separate tenant
+    const tenantEmpty = "tenant-gstin-empty";
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const adminDb = ctx.firestore();
+      await setDoc(doc(adminDb, "tenants", tenantEmpty), {
+        id: tenantEmpty,
+        name: "Empty GSTIN Store",
+        ownerId: USERS.ownerA.uid,
+        status: "active",
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+      await setDoc(doc(adminDb, "tenants", tenantEmpty, "members", USERS.ownerA.uid), {
+        userId: USERS.ownerA.uid,
+        tenantId: tenantEmpty,
+        role: "owner",
+        status: "active",
+        createdAt: NOW,
+      });
+    });
+    await assertSucceeds(
+      setDoc(doc(owner, "tenants", tenantEmpty, "settings", "general"), {
+        ...baseSettings,
+        gstin: "",
+      }),
+    );
+  });
+
+  it("DEF-04: validates bounded CGST Sec. 170 rounded cash sale settlement and rejects manipulation or non-cash overpayment", async () => {
+    const cashier = dbFor(USERS.cashierA);
+
+    // Exact total cash sale succeeds
+    await assertSucceeds(
+      setDoc(
+        doc(cashier, "tenants", TENANT_A, "sales", "sale-sec170-exact"),
+        makeSaleDoc("sale-sec170-exact", TENANT_A, USERS.cashierA.uid, {
+          subtotalPaise: 1050,
+          discountPaise: 0,
+          taxPaise: 0,
+          totalPaise: 1050,
+          roundOffPaise: 50,
+          paidPaise: 1050,
+          duePaise: 0,
+          paymentMethod: "cash",
+        }),
+      ),
+    );
+
+    // Permitted rounded-up cash sale (1050 -> 1100, roundOffPaise = 50) succeeds
+    await assertSucceeds(
+      setDoc(
+        doc(cashier, "tenants", TENANT_A, "sales", "sale-sec170-up-50"),
+        makeSaleDoc("sale-sec170-up-50", TENANT_A, USERS.cashierA.uid, {
+          subtotalPaise: 1050,
+          discountPaise: 0,
+          taxPaise: 0,
+          totalPaise: 1050,
+          roundOffPaise: 50,
+          paidPaise: 1100,
+          duePaise: 0,
+          paymentMethod: "cash",
+        }),
+      ),
+    );
+
+    // Boundary rounded-up cash sale (1099 -> 1100, roundOffPaise = 1) succeeds
+    await assertSucceeds(
+      setDoc(
+        doc(cashier, "tenants", TENANT_A, "sales", "sale-sec170-up-1"),
+        makeSaleDoc("sale-sec170-up-1", TENANT_A, USERS.cashierA.uid, {
+          subtotalPaise: 1099,
+          discountPaise: 0,
+          taxPaise: 0,
+          totalPaise: 1099,
+          roundOffPaise: 1,
+          paidPaise: 1100,
+          duePaise: 0,
+          paymentMethod: "cash",
+        }),
+      ),
+    );
+
+    // Excessive cash overpayment (1101 > 1100) rejected
+    await assertFails(
+      setDoc(
+        doc(cashier, "tenants", TENANT_A, "sales", "sale-sec170-excess"),
+        makeSaleDoc("sale-sec170-excess", TENANT_A, USERS.cashierA.uid, {
+          subtotalPaise: 1050,
+          discountPaise: 0,
+          taxPaise: 0,
+          totalPaise: 1050,
+          roundOffPaise: 50,
+          paidPaise: 1101,
+          duePaise: 0,
+          paymentMethod: "cash",
+        }),
+      ),
+    );
+
+    // Manipulated roundOffPaise (100 instead of 50) rejected
+    await assertFails(
+      setDoc(
+        doc(cashier, "tenants", TENANT_A, "sales", "sale-sec170-inflated"),
+        makeSaleDoc("sale-sec170-inflated", TENANT_A, USERS.cashierA.uid, {
+          subtotalPaise: 1050,
+          discountPaise: 0,
+          taxPaise: 0,
+          totalPaise: 1050,
+          roundOffPaise: 100,
+          paidPaise: 1150,
+          duePaise: 0,
+          paymentMethod: "cash",
+        }),
+      ),
+    );
+
+    // Overpayment combined with non-zero duePaise rejected
+    await assertFails(
+      setDoc(
+        doc(cashier, "tenants", TENANT_A, "sales", "sale-sec170-due-nonzero"),
+        makeSaleDoc("sale-sec170-due-nonzero", TENANT_A, USERS.cashierA.uid, {
+          subtotalPaise: 1050,
+          discountPaise: 0,
+          taxPaise: 0,
+          totalPaise: 1050,
+          roundOffPaise: 50,
+          paidPaise: 1100,
+          duePaise: 10,
+          paymentMethod: "cash",
+        }),
+      ),
+    );
+
+    // Remainder < 50 cannot round up
+    await assertFails(
+      setDoc(
+        doc(cashier, "tenants", TENANT_A, "sales", "sale-sec170-under50"),
+        makeSaleDoc("sale-sec170-under50", TENANT_A, USERS.cashierA.uid, {
+          subtotalPaise: 1049,
+          discountPaise: 0,
+          taxPaise: 0,
+          totalPaise: 1049,
+          roundOffPaise: 51,
+          paidPaise: 1100,
+          duePaise: 0,
+          paymentMethod: "cash",
+        }),
+      ),
+    );
+
+    // Non-cash (UPI) rounded-up overpayment rejected; exact UPI succeeds
+    await assertFails(
+      setDoc(
+        doc(cashier, "tenants", TENANT_A, "sales", "sale-sec170-upi-over"),
+        makeSaleDoc("sale-sec170-upi-over", TENANT_A, USERS.cashierA.uid, {
+          subtotalPaise: 1050,
+          discountPaise: 0,
+          taxPaise: 0,
+          totalPaise: 1050,
+          roundOffPaise: 50,
+          paidPaise: 1100,
+          duePaise: 0,
+          paymentMethod: "upi",
+        }),
+      ),
+    );
+    await assertSucceeds(
+      setDoc(
+        doc(cashier, "tenants", TENANT_A, "sales", "sale-sec170-upi-exact"),
+        makeSaleDoc("sale-sec170-upi-exact", TENANT_A, USERS.cashierA.uid, {
+          subtotalPaise: 1050,
+          discountPaise: 0,
+          taxPaise: 0,
+          totalPaise: 1050,
+          roundOffPaise: 50,
+          paidPaise: 1050,
+          duePaise: 0,
+          paymentMethod: "upi",
+        }),
+      ),
+    );
+  });
+
+  it("DEF-03: denies pharmacist read and create on paymentLedger and paymentAllocations while preserving owner, manager, and accountant access", async () => {
+    const owner = dbFor(USERS.ownerA);
+    const manager = dbFor(USERS.managerA);
+    const pharmacist = dbFor(USERS.pharmacistA);
+    const accountant = dbFor(USERS.accountantA);
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const adminDb = ctx.firestore();
+      await setDoc(doc(adminDb, "tenants", TENANT_A, "paymentAllocations", "pa-seed-cust"), {
+        id: "pa-seed-cust",
+        tenantId: TENANT_A,
+        operationId: "op-pa-seed-cust",
+        ledgerEntryId: "led-cust",
+        partyType: "customer",
+        partyId: "cust-1",
+        targetType: "sale",
+        targetId: "sale-1",
+        amountPaise: 400,
+        direction: "apply",
+        createdAt: NOW,
+        createdBy: USERS.ownerA.uid,
+      });
+      await setDoc(doc(adminDb, "tenants", TENANT_A, "paymentAllocations", "pa-seed-sup"), {
+        id: "pa-seed-sup",
+        tenantId: TENANT_A,
+        operationId: "op-pa-seed-sup",
+        ledgerEntryId: "led-sup",
+        partyType: "supplier",
+        partyId: "sup-1",
+        targetType: "purchase",
+        targetId: "pur-1",
+        amountPaise: 500,
+        direction: "apply",
+        createdAt: NOW,
+        createdBy: USERS.accountantA.uid,
+      });
+    });
+
+    // Pharmacist: paymentLedger read denied (single doc & collection list)
+    await assertFails(getDoc(doc(pharmacist, "tenants", TENANT_A, "paymentLedger", "led-cust")));
+    await assertFails(getDoc(pharmacist, "tenants", TENANT_A, "paymentLedger", "led-sup"));
+    await assertFails(getDocs(collection(pharmacist, "tenants", TENANT_A, "paymentLedger")));
+
+    // Pharmacist: paymentLedger create denied (both customer & supplier)
+    await assertFails(
+      setDoc(
+        doc(pharmacist, "tenants", TENANT_A, "paymentLedger", "led-ph-cust"),
+        makeLedgerDoc("led-ph-cust", TENANT_A, USERS.pharmacistA.uid),
+      ),
+    );
+    await assertFails(
+      setDoc(
+        doc(pharmacist, "tenants", TENANT_A, "paymentLedger", "led-ph-sup"),
+        makeLedgerDoc("led-ph-sup", TENANT_A, USERS.pharmacistA.uid, {
+          partyType: "supplier",
+          partyId: "sup-1",
+          partyName: "Apex Pharma",
+          entryType: "supplier_payment",
+        }),
+      ),
+    );
+
+    // Pharmacist: paymentAllocations read denied (single doc & collection list)
+    await assertFails(
+      getDoc(doc(pharmacist, "tenants", TENANT_A, "paymentAllocations", "pa-seed-cust")),
+    );
+    await assertFails(
+      getDoc(doc(pharmacist, "tenants", TENANT_A, "paymentAllocations", "pa-seed-sup")),
+    );
+    await assertFails(getDocs(collection(pharmacist, "tenants", TENANT_A, "paymentAllocations")));
+
+    // Pharmacist: paymentAllocations create denied (both customer & supplier)
+    await assertFails(
+      setDoc(doc(pharmacist, "tenants", TENANT_A, "paymentAllocations", "pa-ph-cust"), {
+        id: "pa-ph-cust",
+        tenantId: TENANT_A,
+        operationId: "op-pa-ph-cust",
+        ledgerEntryId: "led-cust",
+        partyType: "customer",
+        partyId: "cust-1",
+        targetType: "sale",
+        targetId: "sale-1",
+        amountPaise: 250,
+        direction: "apply",
+        createdAt: NOW,
+        createdBy: USERS.pharmacistA.uid,
+      }),
+    );
+    await assertFails(
+      setDoc(doc(pharmacist, "tenants", TENANT_A, "paymentAllocations", "pa-ph-sup"), {
+        id: "pa-ph-sup",
+        tenantId: TENANT_A,
+        operationId: "op-pa-ph-sup",
+        ledgerEntryId: "led-sup",
+        partyType: "supplier",
+        partyId: "sup-1",
+        targetType: "purchase",
+        targetId: "pur-1",
+        amountPaise: 250,
+        direction: "apply",
+        createdAt: NOW,
+        createdBy: USERS.pharmacistA.uid,
+      }),
+    );
+
+    // Owner, manager, and accountant retain full read & create access
+    await assertSucceeds(getDoc(doc(owner, "tenants", TENANT_A, "paymentLedger", "led-sup")));
+    await assertSucceeds(getDoc(doc(manager, "tenants", TENANT_A, "paymentLedger", "led-cust")));
+    await assertSucceeds(getDoc(doc(accountant, "tenants", TENANT_A, "paymentLedger", "led-cust")));
+    await assertSucceeds(
+      getDoc(doc(owner, "tenants", TENANT_A, "paymentAllocations", "pa-seed-sup")),
+    );
+    await assertSucceeds(
+      getDoc(doc(manager, "tenants", TENANT_A, "paymentAllocations", "pa-seed-cust")),
+    );
+    await assertSucceeds(
+      getDoc(doc(accountant, "tenants", TENANT_A, "paymentAllocations", "pa-seed-sup")),
+    );
+
+    await assertSucceeds(
+      setDoc(
+        doc(owner, "tenants", TENANT_A, "paymentLedger", "led-own-cust"),
+        makeLedgerDoc("led-own-cust", TENANT_A, USERS.ownerA.uid),
+      ),
+    );
+    await assertSucceeds(
+      setDoc(
+        doc(manager, "tenants", TENANT_A, "paymentLedger", "led-mgr-sup"),
+        makeLedgerDoc("led-mgr-sup", TENANT_A, USERS.managerA.uid, {
+          partyType: "supplier",
+          partyId: "sup-1",
+          partyName: "Apex Pharma",
+          entryType: "supplier_payment",
+        }),
+      ),
+    );
+    await assertSucceeds(
+      setDoc(
+        doc(accountant, "tenants", TENANT_A, "paymentLedger", "led-acct-cust"),
+        makeLedgerDoc("led-acct-cust", TENANT_A, USERS.accountantA.uid),
+      ),
+    );
+
+    await assertSucceeds(
+      setDoc(doc(owner, "tenants", TENANT_A, "paymentAllocations", "pa-own-sup"), {
+        id: "pa-own-sup",
+        tenantId: TENANT_A,
+        operationId: "op-pa-own-sup",
+        ledgerEntryId: "led-sup",
+        partyType: "supplier",
+        partyId: "sup-1",
+        targetType: "purchase",
+        targetId: "pur-1",
+        amountPaise: 300,
+        direction: "apply",
+        createdAt: NOW,
+        createdBy: USERS.ownerA.uid,
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(manager, "tenants", TENANT_A, "paymentAllocations", "pa-mgr-cust"), {
+        id: "pa-mgr-cust",
+        tenantId: TENANT_A,
+        operationId: "op-pa-mgr-cust",
+        ledgerEntryId: "led-cust",
+        partyType: "customer",
+        partyId: "cust-1",
+        targetType: "sale",
+        targetId: "sale-1",
+        amountPaise: 300,
+        direction: "apply",
+        createdAt: NOW,
+        createdBy: USERS.managerA.uid,
+      }),
+    );
+    await assertSucceeds(
+      setDoc(doc(accountant, "tenants", TENANT_A, "paymentAllocations", "pa-acct-sup"), {
+        id: "pa-acct-sup",
+        tenantId: TENANT_A,
+        operationId: "op-pa-acct-sup",
+        ledgerEntryId: "led-sup",
+        partyType: "supplier",
+        partyId: "sup-1",
+        targetType: "purchase",
+        targetId: "pur-1",
+        amountPaise: 300,
+        direction: "apply",
+        createdAt: NOW,
+        createdBy: USERS.accountantA.uid,
       }),
     );
   });

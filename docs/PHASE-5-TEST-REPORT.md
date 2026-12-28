@@ -117,3 +117,7 @@ All six Phase 4 limitations remain preserved verbatim in `docs/PHASE-5-DESIGN-A1
 - **`DL-4`** — No production deployment performed (`smart-medical-store-33f28` untouched).
 - **`DL-5`** — Historical `FINAL-REVIEW.md` Phase 0/1 sync disclaimer (superseded by Phase 2–4).
 - **`DL-6`** — Local AI Studio container lacks Java; a prior GitHub Actions JDK 21 run reported 16/16 Firestore Emulator rules tests PASS. Current workflow must be rerun after the blocking `bun audit` issue is addressed.
+
+---
+
+> **Phase 6–12 follow-up (2026-12-27):** Inbound multi-device cloud sync (Dexie `v16`), shared-device idle lock, expanded EN/HI parity, machine-readable RBAC matrix, and policy-enforced `bun run audit:check` CI gate are documented separately in **`docs/PHASE-6-12-RELEASE-AUDIT.md`** (historical Phase 5 metrics above remain preserved unchanged).

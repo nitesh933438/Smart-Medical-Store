@@ -18,14 +18,39 @@ applyResolvedThemeToDocument(
 );
 applyLangToDocument(readAppLang());
 
-// Register shell-only PWA service worker (autoUpdate; never caches Firebase/Firestore).
+// Register shell-only PWA service worker in production builds (autoUpdate; never caches Firebase/Firestore).
+// In dev mode, unregister any previously installed dev SW so it cannot serve raw index.html
+// missing Vite's @vitejs/plugin-react preamble.
 if (typeof window !== "undefined" && "serviceWorker" in navigator) {
-  registerSW({
-    immediate: true,
-    onRegisterError(error) {
-      console.warn("Service worker registration skipped:", error);
-    },
-  });
+  if (import.meta.env.PROD) {
+    registerSW({
+      immediate: true,
+      onRegisterError(error) {
+        console.warn("Service worker registration skipped:", error);
+      },
+    });
+  } else {
+    void navigator.serviceWorker
+      .getRegistrations()
+      .then((registrations) => {
+        for (const registration of registrations) {
+          void registration.unregister();
+        }
+      })
+      .catch(() => undefined);
+    if ("caches" in window) {
+      void window.caches
+        .keys()
+        .then((keys) => {
+          for (const key of keys) {
+            if (key.startsWith("workbox-precache")) {
+              void window.caches.delete(key);
+            }
+          }
+        })
+        .catch(() => undefined);
+    }
+  }
 }
 
 ReactDOM.createRoot(document.getElementById("root")!).render(

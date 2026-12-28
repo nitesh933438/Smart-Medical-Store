@@ -37,10 +37,13 @@ import type {
   MedicineRecord,
   StockMovementRecord,
 } from "../types/domain";
+import { useModuleT } from "../utils/useAppLang";
+import { logAndLocalizeError } from "../utils/errorLocalization";
+import { INVENTORY_DICT } from "../utils/i18nOps";
 import "./InventoryPage.css";
 
-const money = (paise: number) =>
-  new Intl.NumberFormat("en-IN", {
+const money = (paise: number, lang: "en" | "hi" = "en") =>
+  new Intl.NumberFormat(lang === "hi" ? "hi-IN" : "en-IN", {
     style: "currency",
     currency: "INR",
     maximumFractionDigits: 2,
@@ -65,6 +68,7 @@ const initialAdjustment = {
 };
 
 export default function InventoryPage() {
+  const { lang, tx } = useModuleT(INVENTORY_DICT);
   const { access } = useStoreAccess();
   const tenantId = access.tenantId;
   const userId = access.userId;
@@ -146,7 +150,7 @@ export default function InventoryPage() {
       setSummary(summaryData);
       setValuation(valuationData);
     } catch {
-      setError("Unable to load inventory data.");
+      setError(tx("errLoad"));
     } finally {
       setLoading(false);
     }
@@ -245,7 +249,7 @@ export default function InventoryPage() {
       setMovements(data);
       setShowHistory(true);
     } catch {
-      setError("Unable to load stock movement history.");
+      setError(tx("errLoadHistory"));
     }
   }
 
@@ -253,7 +257,7 @@ export default function InventoryPage() {
     event.preventDefault();
 
     if (!tenantId || !canManage || !form.medicineId) {
-      setError("Please select a medicine.");
+      setError(tx("errSelectMedicine"));
       return;
     }
 
@@ -269,7 +273,7 @@ export default function InventoryPage() {
       purchasePrice < 0 ||
       quantity < 0
     ) {
-      setError("Please enter valid price and stock values.");
+      setError(tx("errValidValues"));
       return;
     }
 
@@ -324,11 +328,9 @@ export default function InventoryPage() {
             },
           );
 
-          setNotice("Batch updated and activity recorded.");
+          setNotice(tx("noticeUpdated"));
         } catch {
-          setNotice(
-            "Batch updated, but audit logging failed. Please review later.",
-          );
+          setNotice(tx("noticeUpdatedNoAudit"));
         }
       } else {
         const created = await addBatch(input, userId);
@@ -347,11 +349,9 @@ export default function InventoryPage() {
             },
           );
 
-          setNotice("New batch added and activity recorded.");
+          setNotice(tx("noticeAdded"));
         } catch {
-          setNotice(
-            "Batch added, but audit logging failed. Please review later.",
-          );
+          setNotice(tx("noticeAddedNoAudit"));
         }
       }
 
@@ -361,7 +361,7 @@ export default function InventoryPage() {
       await loadData();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Unable to save batch.",
+        logAndLocalizeError("InventoryPage.saveBatch", err, lang, tx("errSaveBatch")),
       );
     } finally {
       setSaving(false);
@@ -376,12 +376,12 @@ export default function InventoryPage() {
     const quantityChange = Number(adjustment.quantityChange);
 
     if (!Number.isInteger(quantityChange) || quantityChange === 0) {
-      setError("Enter a valid positive or negative quantity.");
+      setError(tx("errValidQtyChange"));
       return;
     }
 
     if (!adjustment.note.trim()) {
-      setError("Please enter the reason for this adjustment.");
+      setError(tx("errAdjustReason"));
       return;
     }
 
@@ -412,11 +412,9 @@ export default function InventoryPage() {
           },
         );
 
-        setNotice("Stock adjusted and audit activity recorded.");
+        setNotice(tx("noticeAdjusted"));
       } catch {
-        setNotice(
-          "Stock adjusted, but audit logging failed. Please review later.",
-        );
+        setNotice(tx("noticeAdjustedNoAudit"));
       }
 
       setAdjusting(null);
@@ -424,7 +422,7 @@ export default function InventoryPage() {
       await loadData();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Unable to adjust stock.",
+        logAndLocalizeError("InventoryPage.adjustStock", err, lang, tx("errAdjustStock")),
       );
     } finally {
       setSaving(false);
@@ -460,18 +458,16 @@ export default function InventoryPage() {
           },
         );
 
-        setNotice("Batch deleted and activity recorded.");
+        setNotice(tx("noticeDeleted"));
       } catch {
-        setNotice(
-          "Batch deleted, but audit logging failed. Please review later.",
-        );
+        setNotice(tx("noticeDeletedNoAudit"));
       }
 
       setConfirmDeleteBatch(null);
       await loadData();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Unable to delete batch.",
+        logAndLocalizeError("InventoryPage.deleteBatch", err, lang, tx("errDeleteBatch")),
       );
     } finally {
       setSaving(false);
@@ -502,9 +498,9 @@ export default function InventoryPage() {
     <div className="inventory-page">
       <section className="inventory-heading">
         <div>
-          <span className="inventory-eyebrow">STOCK MANAGEMENT</span>
-          <h1>Inventory & Batches</h1>
-          <p>Manage medicine batches, expiry dates and available stock.</p>
+          <span className="inventory-eyebrow">{tx("eyebrow")}</span>
+          <h1>{tx("title")}</h1>
+          <p>{tx("subtitle")}</p>
         </div>
 
         <div className="inventory-heading-actions">
@@ -514,7 +510,7 @@ export default function InventoryPage() {
             onClick={() => void loadData()}
           >
             <RefreshCw size={16} />
-            Refresh
+            {tx("refresh")}
           </button>
 
           {canManage && (
@@ -525,7 +521,7 @@ export default function InventoryPage() {
               disabled={medicines.length === 0}
             >
               <Plus size={17} />
-              Add batch
+              {tx("addBatch")}
             </button>
           )}
         </div>
@@ -535,7 +531,7 @@ export default function InventoryPage() {
         <div className="inventory-alert error">
           <AlertTriangle size={17} />
           {error}
-          <button type="button" onClick={() => setError("")}>
+          <button type="button" onClick={() => setError("")} aria-label={tx("close")}>
             <X size={15} />
           </button>
         </div>
@@ -544,7 +540,7 @@ export default function InventoryPage() {
       {notice && (
         <div className="inventory-alert success">
           {notice}
-          <button type="button" onClick={() => setNotice("")}>
+          <button type="button" onClick={() => setNotice("")} aria-label={tx("close")}>
             <X size={15} />
           </button>
         </div>
@@ -553,38 +549,38 @@ export default function InventoryPage() {
       <section className="inventory-stats">
         <article>
           <div className="inventory-stat-icon blue"><Package /></div>
-          <span>Total batches</span>
+          <span>{tx("totalBatches")}</span>
           <strong>{summary.totalBatches}</strong>
-          <small>Registered batches</small>
+          <small>{tx("registeredBatches")}</small>
         </article>
 
         <article>
           <div className="inventory-stat-icon teal"><Package /></div>
-          <span>Available units</span>
+          <span>{tx("availableUnits")}</span>
           <strong>{summary.totalUnits}</strong>
-          <small>Units across active stock</small>
+          <small>{tx("unitsAcrossActive")}</small>
         </article>
 
         <article>
           <div className="inventory-stat-icon amber"><CalendarClock /></div>
-          <span>Expiring soon</span>
+          <span>{tx("expiringSoon")}</span>
           <strong>{summary.expiringSoon}</strong>
-          <small>Within next 3 months</small>
+          <small>{tx("within3Months")}</small>
         </article>
 
         <article>
           <div className="inventory-stat-icon red"><AlertTriangle /></div>
-          <span>Expired batches</span>
+          <span>{tx("expiredBatches")}</span>
           <strong>{summary.expiredBatches}</strong>
-          <small>Require attention</small>
+          <small>{tx("requireAttention")}</small>
         </article>
       </section>
 
       <section className="inventory-panel">
         <div className="inventory-panel-heading">
           <div>
-            <h2>Batch register</h2>
-            <p>Medicine-wise batch and stock information</p>
+            <h2>{tx("batchRegister")}</h2>
+            <p>{tx("batchRegisterSub")}</p>
           </div>
 
           <div className="inventory-search">
@@ -592,21 +588,21 @@ export default function InventoryPage() {
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search medicine or batch..."
+              placeholder={tx("searchPlaceholder")}
             />
           </div>
         </div>
 
         {loading ? (
-          <div className="inventory-empty">Loading inventory...</div>
+          <div className="inventory-empty">{tx("loading")}</div>
         ) : filteredBatches.length === 0 ? (
           <div className="inventory-empty">
             <Package size={27} />
-            <b>No batches found</b>
+            <b>{tx("noBatches")}</b>
             <p>
               {medicines.length === 0
-                ? "Add medicines first, then register their batches."
-                : "Add a batch or change your search."}
+                ? tx("addMedicinesFirst")
+                : tx("changeSearch")}
             </p>
           </div>
         ) : (
@@ -614,14 +610,14 @@ export default function InventoryPage() {
             <table className="inventory-table">
               <thead>
                 <tr>
-                  <th>Medicine</th>
-                  <th>Batch number</th>
-                  <th>Expiry</th>
-                  <th>Purchase price</th>
-                  <th>MRP</th>
-                  <th>Stock</th>
-                  <th>Status</th>
-                  {canManage && <th>Actions</th>}
+                  <th>{tx("colMedicine")}</th>
+                  <th>{tx("colBatchNo")}</th>
+                  <th>{tx("colExpiry")}</th>
+                  <th>{tx("colPurchasePrice")}</th>
+                  <th>{tx("colMrp")}</th>
+                  <th>{tx("colStock")}</th>
+                  <th>{tx("colStatus")}</th>
+                  {canManage && <th>{tx("colActions")}</th>}
                 </tr>
               </thead>
 
@@ -633,12 +629,12 @@ export default function InventoryPage() {
                   return (
                     <tr key={batch.id}>
                       <td>
-                        <b>{medicineMap.get(batch.medicineId) || "Unknown medicine"}</b>
+                        <b>{medicineMap.get(batch.medicineId) || tx("unknownMedicine")}</b>
                       </td>
                       <td>{batch.batchNumber}</td>
                       <td>{expiryLabel(batch.expiryMonth, batch.expiryYear)}</td>
-                      <td>{money(batch.purchasePaise)}</td>
-                      <td>{money(batch.mrpPaise)}</td>
+                      <td>{money(batch.purchasePaise, lang)}</td>
+                      <td>{money(batch.mrpPaise, lang)}</td>
                       <td><b>{batch.quantity}</b></td>
                       <td>
                         <span
@@ -647,12 +643,12 @@ export default function InventoryPage() {
                           }`}
                         >
                           {expired
-                            ? "Expired"
+                            ? tx("statusExpired")
                             : soon
-                              ? "Expiring soon"
+                              ? tx("statusSoon")
                               : batch.quantity === 0
-                                ? "Out of stock"
-                                : "Available"}
+                                ? tx("statusOut")
+                                : tx("statusAvailable")}
                         </span>
                       </td>
 
@@ -663,14 +659,14 @@ export default function InventoryPage() {
                               type="button"
                               onClick={() => openEditForm(batch)}
                             >
-                              Edit
+                              {tx("edit")}
                             </button>
 
                             <button
                               type="button"
                               onClick={() => openAdjustment(batch)}
-                              title="Adjust stock"
-                              aria-label={`Adjust stock for ${batch.batchNumber}`}
+                              title={tx("adjustStock")}
+                              aria-label={tx("adjustStockFor", { batch: batch.batchNumber })}
                             >
                               <SlidersHorizontal size={15} />
                             </button>
@@ -678,8 +674,8 @@ export default function InventoryPage() {
                             <button
                               type="button"
                               onClick={() => void openHistory(batch)}
-                              title="Stock history"
-                              aria-label={`Stock history for ${batch.batchNumber}`}
+                              title={tx("stockHistory")}
+                              aria-label={tx("stockHistoryFor", { batch: batch.batchNumber })}
                             >
                               <History size={15} />
                             </button>
@@ -689,7 +685,7 @@ export default function InventoryPage() {
                                 type="button"
                                 className="delete"
                                 onClick={() => void handleDelete(batch)}
-                                aria-label={`Delete batch ${batch.batchNumber}`}
+                                aria-label={tx("deleteBatchAria", { batch: batch.batchNumber })}
                               >
                                 <Trash2 size={15} />
                               </button>
@@ -711,18 +707,19 @@ export default function InventoryPage() {
           <div>
             <span>
               {valuation
-                ? "Active sellable stock purchase valuation"
-                : "Estimated stock purchase value"}
+                ? tx("valActiveTitle")
+                : tx("valEstTitle")}
             </span>
             <small>
               {valuation
-                ? "Excludes expired, recalled, and quarantined batches."
-                : "Calculated from available quantity × purchase price."}
+                ? tx("valActiveSub")
+                : tx("valEstSub")}
             </small>
           </div>
           <strong>
             {money(
               valuation ? valuation.sellableCostPaise : summary.stockValuePaise,
+              lang,
             )}
           </strong>
         </div>
@@ -730,34 +727,34 @@ export default function InventoryPage() {
         {valuation && (
           <div className="inventory-valuation-grid">
             <div>
-              <span>Sellable MRP Value</span>
-              <strong>{money(valuation.sellableMrpPaise)}</strong>
+              <span>{tx("sellableMrpValue")}</span>
+              <strong>{money(valuation.sellableMrpPaise, lang)}</strong>
               <small>
-                Unrealized margin: {money(valuation.unrealizedMarginPaise)}
+                {tx("unrealizedMargin", { amount: money(valuation.unrealizedMarginPaise, lang) })}
               </small>
             </div>
             <div>
-              <span>Expired Stock (Excluded)</span>
-              <strong>{money(valuation.expiredCostPaise)}</strong>
-              <small>{valuation.expiredUnits} expired unit(s)</small>
+              <span>{tx("expiredStockExcluded")}</span>
+              <strong>{money(valuation.expiredCostPaise, lang)}</strong>
+              <small>{tx("expiredUnits", { count: valuation.expiredUnits })}</small>
             </div>
             <div>
-              <span>Recalled / Quarantined (Excluded)</span>
-              <strong>{money(valuation.recalledOrQuarantinedCostPaise)}</strong>
+              <span>{tx("recalledQuarantined")}</span>
+              <strong>{money(valuation.recalledOrQuarantinedCostPaise, lang)}</strong>
               <small>
-                {valuation.recalledOrQuarantinedUnits} blocked unit(s)
+                {tx("blockedUnits", { count: valuation.recalledOrQuarantinedUnits })}
               </small>
             </div>
             <div>
-              <span>Movement Integrity</span>
+              <span>{tx("movementIntegrity")}</span>
               <strong>
                 {valuation.mismatchedStockBatches === 0 &&
                 valuation.negativeStockBatches === 0
-                  ? "Balanced"
-                  : `${valuation.mismatchedStockBatches} variance`}
+                  ? tx("balanced")
+                  : tx("variance", { count: valuation.mismatchedStockBatches })}
               </strong>
               <small>
-                Gross cost: {money(valuation.totalGrossCostPaise)}
+                {tx("grossCost", { amount: money(valuation.totalGrossCostPaise, lang) })}
               </small>
             </div>
           </div>
@@ -776,16 +773,16 @@ export default function InventoryPage() {
             <div className="inventory-modal-heading">
               <div>
                 <h2 id="inventory-form-title">
-                  {editing ? "Edit batch" : "Add new batch"}
+                  {editing ? tx("editBatch") : tx("addNewBatch")}
                 </h2>
-                <p>Enter batch details and stock information.</p>
+                <p>{tx("modalSubtitle")}</p>
               </div>
 
               <button
                 type="button"
                 className="inventory-close-btn"
                 onClick={() => setShowForm(false)}
-                aria-label="Close"
+                aria-label={tx("close")}
               >
                 <X />
               </button>
@@ -793,7 +790,7 @@ export default function InventoryPage() {
 
             <form onSubmit={handleSubmit}>
               <label>
-                Medicine *
+                {tx("labelMedicine")}
                 <select
                   required
                   value={form.medicineId}
@@ -802,7 +799,7 @@ export default function InventoryPage() {
                     setForm({ ...form, medicineId: event.target.value })
                   }
                 >
-                  <option value="">Select medicine</option>
+                  <option value="">{tx("selectMedicine")}</option>
                   {medicines.map((medicine) => (
                     <option key={medicine.id} value={medicine.id}>
                       {medicine.name}
@@ -812,20 +809,20 @@ export default function InventoryPage() {
               </label>
 
               <label>
-                Batch number *
+                {tx("labelBatchNo")}
                 <input
                   required
                   value={form.batchNumber}
                   onChange={(event) =>
                     setForm({ ...form, batchNumber: event.target.value })
                   }
-                  placeholder="Example: BTH-2026-001"
+                  placeholder={tx("phBatchNo")}
                 />
               </label>
 
               <div className="inventory-form-grid">
                 <label>
-                  Expiry month *
+                  {tx("labelExpiryMonth")}
                   <select
                     required
                     value={form.expiryMonth}
@@ -836,7 +833,7 @@ export default function InventoryPage() {
                     {Array.from({ length: 12 }, (_, index) => index + 1).map(
                       (month) => (
                         <option key={month} value={month}>
-                          {new Date(2000, month - 1).toLocaleString("en-IN", {
+                          {new Date(2000, month - 1).toLocaleString(lang === "hi" ? "hi-IN" : "en-IN", {
                             month: "long",
                           })}
                         </option>
@@ -846,7 +843,7 @@ export default function InventoryPage() {
                 </label>
 
                 <label>
-                  Expiry year *
+                  {tx("labelExpiryYear")}
                   <input
                     required
                     type="number"
@@ -859,7 +856,7 @@ export default function InventoryPage() {
                 </label>
 
                 <label>
-                  Purchase price (₹) *
+                  {tx("labelPurchasePrice")}
                   <input
                     required
                     type="number"
@@ -873,7 +870,7 @@ export default function InventoryPage() {
                 </label>
 
                 <label>
-                  MRP (₹) *
+                  {tx("labelMrp")}
                   <input
                     required
                     type="number"
@@ -887,7 +884,7 @@ export default function InventoryPage() {
                 </label>
 
                 <label>
-                  {editing ? "Current stock" : "Opening stock"} *
+                  {editing ? tx("labelCurrentStock") : tx("labelOpeningStock")} *
                   <input
                     required
                     type="number"
@@ -902,9 +899,7 @@ export default function InventoryPage() {
               </div>
 
               {editing && (
-                <small>
-                  If quantity changes, the difference will be recorded in stock history.
-                </small>
+                <small>{tx("editStockHint")}</small>
               )}
 
               {error && (
@@ -917,7 +912,7 @@ export default function InventoryPage() {
                   className="inventory-secondary-btn"
                   onClick={() => setShowForm(false)}
                 >
-                  Cancel
+                  {tx("cancel")}
                 </button>
 
                 <button
@@ -926,10 +921,10 @@ export default function InventoryPage() {
                   disabled={saving}
                 >
                   {saving
-                    ? "Saving..."
+                    ? tx("saving")
                     : editing
-                      ? "Save changes"
-                      : "Add batch"}
+                      ? tx("saveChanges")
+                      : tx("addBatch")}
                 </button>
               </div>
             </form>
@@ -948,9 +943,9 @@ export default function InventoryPage() {
           >
             <div className="inventory-modal-heading">
               <div>
-                <h2 id="stock-adjustment-title">Adjust stock</h2>
+                <h2 id="stock-adjustment-title">{tx("adjustStock")}</h2>
                 <p>
-                  {adjusting.batchNumber} · Current stock: {adjusting.quantity}
+                  {tx("adjustMeta", { batch: adjusting.batchNumber, qty: adjusting.quantity })}
                 </p>
               </div>
 
@@ -958,7 +953,7 @@ export default function InventoryPage() {
                 type="button"
                 className="inventory-close-btn"
                 onClick={() => setAdjusting(null)}
-                aria-label="Close"
+                aria-label={tx("close")}
               >
                 <X />
               </button>
@@ -966,7 +961,7 @@ export default function InventoryPage() {
 
             <form onSubmit={handleAdjustment}>
               <label>
-                Quantity change *
+                {tx("labelQtyChange")}
                 <input
                   required
                   type="number"
@@ -978,14 +973,14 @@ export default function InventoryPage() {
                       quantityChange: event.target.value,
                     })
                   }
-                  placeholder="Example: 10 or -2"
+                  placeholder={tx("phQtyChange")}
                 />
               </label>
 
-              <small>Positive number adds stock; negative number removes stock.</small>
+              <small>{tx("qtyChangeHint")}</small>
 
               <label>
-                Reason for adjustment *
+                {tx("labelAdjustReason")}
                 <textarea
                   required
                   rows={3}
@@ -996,7 +991,7 @@ export default function InventoryPage() {
                       note: event.target.value,
                     })
                   }
-                  placeholder="Example: Physical stock correction"
+                  placeholder={tx("phAdjustReason")}
                 />
               </label>
 
@@ -1010,7 +1005,7 @@ export default function InventoryPage() {
                   className="inventory-secondary-btn"
                   onClick={() => setAdjusting(null)}
                 >
-                  Cancel
+                  {tx("cancel")}
                 </button>
 
                 <button
@@ -1018,7 +1013,7 @@ export default function InventoryPage() {
                   className="primary-btn"
                   disabled={saving}
                 >
-                  {saving ? "Saving..." : "Save adjustment"}
+                  {saving ? tx("saving") : tx("saveAdjustment")}
                 </button>
               </div>
             </form>
@@ -1037,9 +1032,9 @@ export default function InventoryPage() {
           >
             <div className="inventory-modal-heading">
               <div>
-                <h2 id="stock-history-title">Stock movement history</h2>
+                <h2 id="stock-history-title">{tx("historyTitle")}</h2>
                 <p>
-                  {historyBatch.batchNumber} · {medicineMap.get(historyBatch.medicineId) || "Medicine"}
+                  {historyBatch.batchNumber} · {medicineMap.get(historyBatch.medicineId) || tx("medicineFallback")}
                 </p>
               </div>
 
@@ -1047,16 +1042,14 @@ export default function InventoryPage() {
                 type="button"
                 className="inventory-close-btn"
                 onClick={() => setShowHistory(false)}
-                aria-label="Close"
+                aria-label={tx("close")}
               >
                 <X />
               </button>
             </div>
 
             {movements.length === 0 ? (
-              <div className="inventory-empty">
-                No stock movement records found.
-              </div>
+              <div className="inventory-empty">{tx("noMovements")}</div>
             ) : (
               <div className="inventory-history-list">
                 {movements.map((movement) => (
@@ -1064,14 +1057,14 @@ export default function InventoryPage() {
                     <div>
                       <b>
                         {movement.quantityChange > 0 ? "+" : ""}
-                        {movement.quantityChange} units
+                        {movement.quantityChange} {tx("unitsSuffix")}
                       </b>
-                      <p>{movement.note || "Stock movement"}</p>
-                      <small>User: {movement.createdBy}</small>
+                      <p>{movement.note || tx("stockMovementFallback")}</p>
+                      <small>{tx("userPrefix", { user: movement.createdBy })}</small>
                     </div>
 
                     <time>
-                      {new Date(movement.createdAt).toLocaleString("en-IN")}
+                      {new Date(movement.createdAt).toLocaleString(lang === "hi" ? "hi-IN" : "en-IN")}
                     </time>
                   </article>
                 ))}
@@ -1092,17 +1085,17 @@ export default function InventoryPage() {
           >
             <div className="inventory-modal-heading">
               <div>
-                <h2 id="delete-batch-title">Delete batch?</h2>
+                <h2 id="delete-batch-title">{tx("deleteTitle")}</h2>
                 <p>
-                  This will remove batch <b>{confirmDeleteBatch.batchNumber}</b>{" "}
-                  ({confirmDeleteBatch.quantity} unit(s)) from local inventory.
+                  {tx("deleteDescStart")} <b>{confirmDeleteBatch.batchNumber}</b>{" "}
+                  {tx("deleteDescEnd", { qty: confirmDeleteBatch.quantity })}
                 </p>
               </div>
               <button
                 type="button"
                 className="inventory-close-btn"
                 onClick={() => setConfirmDeleteBatch(null)}
-                aria-label="Close"
+                aria-label={tx("close")}
               >
                 <X />
               </button>
@@ -1115,7 +1108,7 @@ export default function InventoryPage() {
                 onClick={() => setConfirmDeleteBatch(null)}
                 disabled={saving}
               >
-                Cancel
+                {tx("cancel")}
               </button>
               <button
                 type="button"
@@ -1123,7 +1116,7 @@ export default function InventoryPage() {
                 onClick={() => void confirmDeleteSelectedBatch()}
                 disabled={saving}
               >
-                {saving ? "Deleting..." : "Delete batch"}
+                {saving ? tx("deleting") : tx("deleteBatchBtn")}
               </button>
             </div>
           </section>

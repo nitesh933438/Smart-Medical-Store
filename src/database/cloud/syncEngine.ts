@@ -202,12 +202,7 @@ export function canRoleSyncOperation(
       );
     case "paymentLedger":
     case "paymentAllocations": {
-      if (
-        role === "owner" ||
-        role === "manager" ||
-        role === "pharmacist" ||
-        role === "accountant"
-      ) {
+      if (role === "owner" || role === "manager" || role === "accountant") {
         return true;
       }
       if (role === "cashier") {
@@ -265,6 +260,70 @@ function isNonRetryableError(err: unknown): boolean {
     code === "failed-precondition" ||
     code === "unauthenticated"
   );
+}
+
+function isPermissionDeniedCode(code?: string): boolean {
+  if (!code) return false;
+  const normalized = code.trim().toLowerCase();
+  return (
+    normalized === "permission-denied" ||
+    normalized === "firestore/permission-denied"
+  );
+}
+
+/**
+ * Safely requeues previously stranded `paymentLedger` / `paymentAllocations`
+ * operations that failed with `permission-denied` (e.g. from earlier role
+ * mismatches or mid-flight role changes) when an authorized role runs sync.
+ *
+ * Safeguards:
+ * - Never deletes or discards queued records.
+ * - Never touches conflict records (`conflictReason` present).
+ * - Only requeues operations the active role is explicitly authorized to sync.
+ * - Preserves `operationId`, `recordId`, `payload`, and `contentHash`.
+ * - Runs at most once automatically per stranded operation to prevent retry loops.
+ */
+export async function requeueStrandedFinancialOperations(
+  tenantId: string,
+  role: StoreRole | null | undefined,
+  now = Date.now(),
+): Promise<number> {
+  if (!tenantId?.trim() || !role || role === "super_admin") return 0;
+
+  const failedOps = await localDb.syncQueue
+    .where("[tenantId+status]")
+    .equals([tenantId, "failed"])
+    .toArray();
+
+  const recoverable = failedOps.filter((op) => {
+    if (op.conflictReason) return false;
+    if (op.permissionRecoveryAttempted) return false;
+    if (!isPermissionDeniedCode(op.lastErrorCode)) return false;
+    const collection = ENTITY_COLLECTION_MAP[op.entity] ?? op.entity;
+    if (collection !== "paymentLedger" && collection !== "paymentAllocations") {
+      return false;
+    }
+    return canRoleSyncOperation(role, collection, op);
+  });
+
+  if (recoverable.length === 0) return 0;
+
+  await localDb.transaction("rw", localDb.syncQueue, async () => {
+    for (const op of recoverable) {
+      await localDb.syncQueue.put({
+        ...op,
+        status: "pending",
+        attempts: 0,
+        nextRetryAt: now,
+        updatedAt: now,
+        lastError: undefined,
+        lastErrorCode: undefined,
+        permissionRecoveryAttempted: true,
+      });
+    }
+  });
+
+  return recoverable.length;
 }
 
 function getErrorInfo(err: unknown): { message: string; code?: string } {
@@ -580,6 +639,14 @@ export async function syncPendingOperations(
         ? 0
         : await recoverStuckSyncOperations(cleanTenantId, startNow);
 
+    if (effectiveRole && options.recoverStuck !== false) {
+      await requeueStrandedFinancialOperations(
+        cleanTenantId,
+        effectiveRole,
+        startNow,
+      );
+    }
+
     const pendingAll = await localDb.syncQueue
       .where("[tenantId+status]")
       .equals([cleanTenantId, "pending"])
@@ -704,7 +771,11 @@ export async function syncPendingOperations(
       }
       if (!options.skipSessionCheck) {
         try {
-          assertTenantAccess(cleanTenantId, "Overview", "view");
+          const access = assertTenantAccess(cleanTenantId, "Overview", "view");
+          if (effectiveRole && access.role !== effectiveRole) {
+            result.stoppedEarly = true;
+            break;
+          }
         } catch {
           result.stoppedEarly = true;
           break;

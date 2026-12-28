@@ -13,6 +13,8 @@ import {
   RECONCILIATIONS_INDEXES_V15,
   RECONCILIATION_HISTORY_INDEXES_V15,
   RESTRICTED_REGISTER_INDEXES_V14,
+  SYNC_CHECKPOINTS_INDEXES_V16,
+  SYNC_CONFLICTS_INDEXES_V16,
   SYNC_QUEUE_INDEXES_V13,
   SmartMedicalDB,
 } from "../src/database/local/db";
@@ -77,14 +79,14 @@ afterEach(async () => {
   }
 });
 
-describe("Dexie schema migrations (v10 / v11 / v12 / v13 / v14 -> v15; direct v1 -> v15 not covered)", () => {
-  it("opens a fresh v15 DB with v11 returns tables, v12/v14 batch indexes, paymentAllocations, v13 syncQueue indexes, Phase 3 compliance stores, and Phase 4 accounting stores", async () => {
+describe("Dexie schema migrations (v10 / v11 / v12 / v13 / v14 / v15 -> v16; direct v1 -> v16 not covered)", () => {
+  it("opens a fresh v16 DB with v11 returns tables, v12/v14 batch indexes, paymentAllocations, v13 syncQueue indexes, Phase 3 compliance stores, Phase 4 accounting stores, and v16 inbound sync stores", async () => {
     const name = uniqueDbName("sms-fresh");
     const db = new SmartMedicalDB(name);
     registerV11Returns(db);
     await db.open();
 
-    expect(db.verno).toBe(15);
+    expect(db.verno).toBe(16);
     expect(db.tables.map((t) => t.name)).toEqual(
       expect.arrayContaining([
         "batches",
@@ -104,6 +106,8 @@ describe("Dexie schema migrations (v10 / v11 / v12 / v13 / v14 -> v15; direct v1
         "reconciliations",
         "bankStatementLines",
         "reconciliationHistory",
+        "syncCheckpoints",
+        "syncConflicts",
       ]),
     );
 
@@ -153,7 +157,7 @@ describe("Dexie schema migrations (v10 / v11 / v12 / v13 / v14 -> v15; direct v1
     registerV11Returns(upgraded);
     await upgraded.open();
 
-    expect(upgraded.verno).toBe(15);
+    expect(upgraded.verno).toBe(16);
 
     const found = await upgraded.batches
       .where("[tenantId+medicineId+expiryYear+expiryMonth]")
@@ -228,7 +232,7 @@ describe("Dexie schema migrations (v10 / v11 / v12 / v13 / v14 -> v15; direct v1
     registerV11Returns(upgraded);
     await upgraded.open();
 
-    expect(upgraded.verno).toBe(15);
+    expect(upgraded.verno).toBe(16);
 
     const foundBatch = await upgraded.batches
       .where("[tenantId+medicineId+expiryYear+expiryMonth]")
@@ -272,7 +276,7 @@ describe("Dexie schema migrations (v10 / v11 / v12 / v13 / v14 -> v15; direct v1
     registerV11Returns(upgraded);
     await upgraded.open();
 
-    expect(upgraded.verno).toBe(15);
+    expect(upgraded.verno).toBe(16);
     const migratedOp = await upgraded.syncQueue.get("legacy-op-1");
     expect(migratedOp?.operationId).toBe("legacy:legacy-op-1");
     expect(migratedOp?.updatedAt).toBe(1700000123000);
@@ -315,7 +319,7 @@ describe("Dexie schema migrations (v10 / v11 / v12 / v13 / v14 -> v15; direct v1
     registerV11Returns(upgraded);
     await upgraded.open();
 
-    expect(upgraded.verno).toBe(15);
+    expect(upgraded.verno).toBe(16);
     const kept = await upgraded.batches.get("batch-v13-keep");
     expect(kept?.batchNumber).toBe("V13-B1");
     expect(kept?.quantity).toBe(12);
@@ -407,7 +411,7 @@ describe("Dexie schema migrations (v10 / v11 / v12 / v13 / v14 -> v15; direct v1
     registerV11Returns(upgraded);
     await upgraded.open();
 
-    expect(upgraded.verno).toBe(15);
+    expect(upgraded.verno).toBe(16);
     expect((await upgraded.gstNotes.get("gst-v14-keep"))?.noteNumber).toBe(
       "CN/2627/00001",
     );
@@ -436,6 +440,64 @@ describe("Dexie schema migrations (v10 / v11 / v12 / v13 / v14 -> v15; direct v1
     expect(RECONCILIATIONS_INDEXES_V15).toContain("[tenantId+status]");
     expect(BANK_STATEMENT_LINES_INDEXES_V15).toContain("[tenantId+reconciliationId]");
     expect(RECONCILIATION_HISTORY_INDEXES_V15).toContain("[tenantId+createdAt]");
+
+    upgraded.close();
+  });
+
+  it("upgrades an existing v15 database to v16 preserving accounting records and adding inbound sync stores", async () => {
+    const name = uniqueDbName("sms-v15-upgrade");
+
+    const v15 = new Dexie(name);
+    v15.version(10).stores(V10_STORES);
+    v15.version(11).stores(V11_RETURNS_STORES);
+    v15.version(12).stores({ batches: BATCHES_INDEXES_V12 });
+    v15.version(13).stores({
+      paymentAllocations: PAYMENT_ALLOCATIONS_INDEXES_V13,
+      syncQueue: SYNC_QUEUE_INDEXES_V13,
+    });
+    v15.version(14).stores({
+      batches: BATCHES_INDEXES_V14,
+      drugLicences: DRUG_LICENCES_INDEXES_V14,
+      prescriptions: PRESCRIPTIONS_INDEXES_V14,
+      restrictedRegister: RESTRICTED_REGISTER_INDEXES_V14,
+      gstNotes: GST_NOTES_INDEXES_V14,
+    });
+    v15.version(15).stores({
+      accounts: ACCOUNTS_INDEXES_V15,
+      journalEntries: JOURNAL_ENTRIES_INDEXES_V15,
+      reconciliations: RECONCILIATIONS_INDEXES_V15,
+      bankStatementLines: BANK_STATEMENT_LINES_INDEXES_V15,
+      reconciliationHistory: RECONCILIATION_HISTORY_INDEXES_V15,
+    });
+    await v15.open();
+
+    await v15.table("accounts").add({
+      id: "acc-v15-keep",
+      tenantId: "tenant-v15",
+      code: "1000",
+      name: "Cash in Hand",
+      type: "asset",
+      subType: "cash",
+      status: "active",
+      createdAt: 1700000000000,
+      updatedAt: 1700000000000,
+    });
+    v15.close();
+
+    const upgraded = new SmartMedicalDB(name);
+    registerV11Returns(upgraded);
+    await upgraded.open();
+
+    expect(upgraded.verno).toBe(16);
+    expect((await upgraded.accounts.get("acc-v15-keep"))?.name).toBe("Cash in Hand");
+    expect(upgraded.syncCheckpoints.schema.indexes.map((i) => i.name)).toContain(
+      "[tenantId+collection]",
+    );
+    expect(upgraded.syncConflicts.schema.indexes.map((i) => i.name)).toContain(
+      "[tenantId+status]",
+    );
+    expect(SYNC_CHECKPOINTS_INDEXES_V16).toContain("lastPulledAt");
+    expect(SYNC_CONFLICTS_INDEXES_V16).toContain("[tenantId+collection+recordId]");
 
     upgraded.close();
   });

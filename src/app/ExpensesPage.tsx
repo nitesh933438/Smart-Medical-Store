@@ -34,18 +34,41 @@ import type {
 } from "../types/domain";
 
 import { formatLocalDateKey } from "../utils/format";
+import type { AppLang } from "../utils/i18n";
+import { EXPENSES_DICT } from "../utils/i18nMaster";
+import { translateDict, useModuleT } from "../utils/useAppLang";
+import { logAndLocalizeError } from "../utils/errorLocalization";
 
 import "./ExpensesPage.css";
 
-const categories: { value: ExpenseCategory; label: string }[] = [
-  { value: "rent", label: "Shop rent" },
-  { value: "salary", label: "Staff salary" },
-  { value: "electricity", label: "Electricity" },
-  { value: "transport", label: "Transport" },
-  { value: "maintenance", label: "Maintenance" },
-  { value: "office_supplies", label: "Office supplies" },
-  { value: "other", label: "Other" },
+const categoryKeyMap: Record<ExpenseCategory, keyof typeof EXPENSES_DICT> = {
+  rent: "catRent",
+  salary: "catSalary",
+  electricity: "catElectricity",
+  transport: "catTransport",
+  maintenance: "catMaintenance",
+  office_supplies: "catOfficeSupplies",
+  other: "catOther",
+};
+
+const categoryValues: ExpenseCategory[] = [
+  "rent",
+  "salary",
+  "electricity",
+  "transport",
+  "maintenance",
+  "office_supplies",
+  "other",
 ];
+
+const paymentMethodKeyMap: Record<PaymentMethod, keyof typeof EXPENSES_DICT> = {
+  cash: "payCash",
+  upi: "payUpi",
+  card: "payCard",
+  bank_transfer: "payBank",
+  credit: "payCredit",
+  other: "payOther",
+};
 
 const paymentMethods: PaymentMethod[] = [
   "cash",
@@ -54,15 +77,15 @@ const paymentMethods: PaymentMethod[] = [
   "bank_transfer",
 ];
 
-const formatMoney = (paise: number) =>
-  new Intl.NumberFormat("en-IN", {
+const formatMoney = (paise: number, lang: AppLang) =>
+  new Intl.NumberFormat(lang === "hi" ? "hi-IN" : "en-IN", {
     style: "currency",
     currency: "INR",
     maximumFractionDigits: 2,
   }).format(paise / 100);
 
-const formatDate = (timestamp: number) =>
-  new Intl.DateTimeFormat("en-IN", {
+const formatDate = (timestamp: number, lang: AppLang) =>
+  new Intl.DateTimeFormat(lang === "hi" ? "hi-IN" : "en-IN", {
     day: "2-digit",
     month: "short",
     year: "numeric",
@@ -72,12 +95,19 @@ function toDateInput(timestamp?: number) {
   return formatLocalDateKey(timestamp ?? Date.now());
 }
 
-function categoryLabel(category: ExpenseCategory) {
-  return categories.find((item) => item.value === category)?.label ?? category;
+function categoryLabel(category: ExpenseCategory, lang: AppLang) {
+  const key = categoryKeyMap[category];
+  return key ? translateDict(EXPENSES_DICT, key, lang) : category;
+}
+
+function paymentLabel(method: PaymentMethod, lang: AppLang) {
+  const key = paymentMethodKeyMap[method];
+  return key ? translateDict(EXPENSES_DICT, key, lang) : method.replace("_", " ").toUpperCase();
 }
 
 export default function ExpensesPage() {
   const { access } = useStoreAccess();
+  const { lang, tx } = useModuleT(EXPENSES_DICT);
 
   const tenantId = access.tenantId;
   const userId = access.userId;
@@ -125,12 +155,12 @@ export default function ExpensesPage() {
       setExpenses(records);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Unable to load expenses.",
+        logAndLocalizeError("ExpensesPage.load", err, lang, tx("errLoad")),
       );
     } finally {
       setLoading(false);
     }
-  }, [tenantId]);
+  }, [tenantId, tx]);
 
   useEffect(() => {
     void loadExpenses();
@@ -206,7 +236,7 @@ export default function ExpensesPage() {
     descriptionText: string,
   ) => {
     if (!tenantId || !userId) {
-      throw new Error("Audit user or store information is missing.");
+      throw new Error(tx("errAuditMissing"));
     }
 
     await addAuditLog({
@@ -236,7 +266,7 @@ export default function ExpensesPage() {
     const amountNumber = Number(amount);
 
     if (!title.trim()) {
-      setError("Please enter an expense title.");
+      setError(tx("errTitleRequired"));
       return;
     }
 
@@ -245,14 +275,14 @@ export default function ExpensesPage() {
       amountNumber <= 0 ||
       !Number.isSafeInteger(Math.round(amountNumber * 100))
     ) {
-      setError("Please enter a valid expense amount.");
+      setError(tx("errInvalidAmount"));
       return;
     }
 
     const parsedDate = new Date(`${expenseDate}T12:00:00`).getTime();
 
     if (!Number.isSafeInteger(parsedDate)) {
-      setError("Please select a valid expense date.");
+      setError(tx("errInvalidDate"));
       return;
     }
 
@@ -303,11 +333,11 @@ export default function ExpensesPage() {
       await loadExpenses();
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : "Unable to save expense.";
+        logAndLocalizeError("ExpensesPage.save", err, lang, tx("errSave"));
 
       setError(
         expenseSaved
-          ? `Expense saved, but audit logging failed: ${message}`
+          ? tx("errSaveAudit", { msg: message })
           : message,
       );
 
@@ -346,10 +376,10 @@ export default function ExpensesPage() {
       await loadExpenses();
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : "Unable to delete expense.";
+        logAndLocalizeError("ExpensesPage.delete", err, lang, tx("errDelete"));
 
       setError(
-        `Expense operation or audit logging failed: ${message}`,
+        tx("errDeleteAudit", { msg: message }),
       );
 
       await loadExpenses();
@@ -363,7 +393,7 @@ export default function ExpensesPage() {
     return (
       <section className="expenses-page">
         <div className="expenses-empty">
-          Store workspace is not available.
+          {tx("noWorkspace")}
         </div>
       </section>
     );
@@ -373,9 +403,9 @@ export default function ExpensesPage() {
     <section className="expenses-page">
       <div className="expenses-heading">
         <div>
-          <span className="expenses-eyebrow">FINANCE MANAGEMENT</span>
-          <h1>Expenses</h1>
-          <p>Track your pharmacy's daily operating expenses.</p>
+          <span className="expenses-eyebrow">{tx("eyebrow")}</span>
+          <h1>{tx("title")}</h1>
+          <p>{tx("subtitle")}</p>
         </div>
 
         <div className="expenses-heading-actions">
@@ -386,7 +416,7 @@ export default function ExpensesPage() {
             disabled={loading}
           >
             <RefreshCw size={16} />
-            Refresh
+            {tx("refresh")}
           </button>
 
           {canManage && (
@@ -396,7 +426,7 @@ export default function ExpensesPage() {
               onClick={openAddForm}
             >
               <Plus size={17} />
-              Add expense
+              {tx("addExpense")}
             </button>
           )}
         </div>
@@ -407,35 +437,35 @@ export default function ExpensesPage() {
           <div className="expense-summary-icon teal">
             <Wallet size={20} />
           </div>
-          <span>All listed expenses</span>
-          <strong>{formatMoney(totalExpense)}</strong>
-          <small>{filteredExpenses.length} records</small>
+          <span>{tx("allListed")}</span>
+          <strong>{formatMoney(totalExpense, lang)}</strong>
+          <small>{tx("recordsCount", { count: filteredExpenses.length })}</small>
         </article>
 
         <article className="expense-summary-card">
           <div className="expense-summary-icon purple">
             <IndianRupee size={20} />
           </div>
-          <span>Current month</span>
-          <strong>{formatMoney(currentMonthTotal)}</strong>
-          <small>Expenses recorded this month</small>
+          <span>{tx("currentMonth")}</span>
+          <strong>{formatMoney(currentMonthTotal, lang)}</strong>
+          <small>{tx("currentMonthSub")}</small>
         </article>
 
         <article className="expense-summary-card">
           <div className="expense-summary-icon blue">
             <ReceiptText size={20} />
           </div>
-          <span>Total entries</span>
+          <span>{tx("totalEntries")}</span>
           <strong>{expenses.length}</strong>
-          <small>Expense records in this store</small>
+          <small>{tx("totalEntriesSub")}</small>
         </article>
       </div>
 
       <div className="expenses-table-panel">
         <div className="expenses-table-heading">
           <div>
-            <h2>Expense history</h2>
-            <p>Review and manage recorded expenses.</p>
+            <h2>{tx("historyTitle")}</h2>
+            <p>{tx("historySub")}</p>
           </div>
 
           <label className="expense-search">
@@ -443,7 +473,7 @@ export default function ExpensesPage() {
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search expenses..."
+              placeholder={tx("searchPlaceholder")}
             />
           </label>
         </div>
@@ -453,19 +483,19 @@ export default function ExpensesPage() {
         )}
 
         {loading ? (
-          <div className="expenses-empty">Loading expenses...</div>
+          <div className="expenses-empty">{tx("loading")}</div>
         ) : filteredExpenses.length === 0 ? (
           <div className="expenses-empty">
             <div className="expenses-empty-icon">
               <ReceiptText size={25} />
             </div>
             <b>
-              {search ? "No matching expenses" : "No expenses recorded yet"}
+              {search ? tx("emptyMatch") : tx("emptyNone")}
             </b>
             <p>
               {search
-                ? "Try another search term."
-                : "Add your first expense to start tracking store costs."}
+                ? tx("emptySearchDesc")
+                : tx("emptyNoneDesc")}
             </p>
           </div>
         ) : (
@@ -473,12 +503,12 @@ export default function ExpensesPage() {
             <table className="expenses-table">
               <thead>
                 <tr>
-                  <th>Expense</th>
-                  <th>Category</th>
-                  <th>Date</th>
-                  <th>Payment</th>
-                  <th>Amount</th>
-                  {canManage && <th>Actions</th>}
+                  <th>{tx("colExpense")}</th>
+                  <th>{tx("colCategory")}</th>
+                  <th>{tx("colDate")}</th>
+                  <th>{tx("colPayment")}</th>
+                  <th>{tx("colAmount")}</th>
+                  {canManage && <th>{tx("colActions")}</th>}
                 </tr>
               </thead>
 
@@ -489,25 +519,25 @@ export default function ExpensesPage() {
                       <div className="expense-name-cell">
                         <b>{expense.title}</b>
                         {expense.referenceNumber && (
-                          <small>Ref: {expense.referenceNumber}</small>
+                          <small>{tx("refPrefix", { ref: expense.referenceNumber })}</small>
                         )}
                       </div>
                     </td>
 
                     <td>
                       <span className="expense-category-tag">
-                        {categoryLabel(expense.category)}
+                        {categoryLabel(expense.category, lang)}
                       </span>
                     </td>
 
-                    <td>{formatDate(expense.expenseDate)}</td>
+                    <td>{formatDate(expense.expenseDate, lang)}</td>
 
                     <td className="expense-payment">
-                      {expense.paymentMethod.replace("_", " ")}
+                      {paymentLabel(expense.paymentMethod, lang)}
                     </td>
 
                     <td className="expense-amount">
-                      {formatMoney(expense.amountPaise)}
+                      {formatMoney(expense.amountPaise, lang)}
                     </td>
 
                     {canManage && (
@@ -515,7 +545,7 @@ export default function ExpensesPage() {
                         <div className="expense-row-actions">
                           <button
                             type="button"
-                            aria-label="Edit expense"
+                            aria-label={tx("editExpense")}
                             onClick={() => openEditForm(expense)}
                           >
                             <Pencil size={16} />
@@ -524,7 +554,7 @@ export default function ExpensesPage() {
                           {canDelete && (
                             <button
                               type="button"
-                              aria-label="Delete expense"
+                              aria-label={tx("deleteExpense")}
                               onClick={() => void handleDelete(expense)}
                             >
                               <Trash2 size={16} />
@@ -552,16 +582,16 @@ export default function ExpensesPage() {
           >
             <div className="expense-modal-heading">
               <div>
-                <span className="expenses-eyebrow">STORE FINANCES</span>
+                <span className="expenses-eyebrow">{tx("modalEyebrow")}</span>
                 <h2 id="expense-modal-title">
-                  {editingId ? "Edit expense" : "Add new expense"}
+                  {editingId ? tx("editExpense") : tx("addNewExpense")}
                 </h2>
               </div>
 
               <button
                 type="button"
                 className="expense-close-btn"
-                aria-label="Close"
+                aria-label={tx("close")}
                 onClick={() => {
                   setShowForm(false);
                   resetForm();
@@ -574,34 +604,34 @@ export default function ExpensesPage() {
             <form onSubmit={handleSubmit}>
               <div className="expense-form-grid">
                 <label className="expense-field">
-                  <span>Expense title *</span>
+                  <span>{tx("fieldTitle")}</span>
                   <input
                     value={title}
                     onChange={(event) => setTitle(event.target.value)}
-                    placeholder="e.g. Shop electricity bill"
+                    placeholder={tx("phTitle")}
                     required
                     maxLength={120}
                   />
                 </label>
 
                 <label className="expense-field">
-                  <span>Category *</span>
+                  <span>{tx("fieldCategory")}</span>
                   <select
                     value={category}
                     onChange={(event) =>
                       setCategory(event.target.value as ExpenseCategory)
                     }
                   >
-                    {categories.map((item) => (
-                      <option key={item.value} value={item.value}>
-                        {item.label}
+                    {categoryValues.map((value) => (
+                      <option key={value} value={value}>
+                        {categoryLabel(value, lang)}
                       </option>
                     ))}
                   </select>
                 </label>
 
                 <label className="expense-field">
-                  <span>Amount (₹) *</span>
+                  <span>{tx("fieldAmount")}</span>
                   <input
                     type="number"
                     min="0.01"
@@ -614,7 +644,7 @@ export default function ExpensesPage() {
                 </label>
 
                 <label className="expense-field">
-                  <span>Payment method *</span>
+                  <span>{tx("fieldPayment")}</span>
                   <select
                     value={paymentMethod}
                     onChange={(event) =>
@@ -623,14 +653,14 @@ export default function ExpensesPage() {
                   >
                     {paymentMethods.map((method) => (
                       <option key={method} value={method}>
-                        {method.replace("_", " ").toUpperCase()}
+                        {paymentLabel(method, lang)}
                       </option>
                     ))}
                   </select>
                 </label>
 
                 <label className="expense-field">
-                  <span>Expense date *</span>
+                  <span>{tx("fieldDate")}</span>
                   <input
                     type="date"
                     value={expenseDate}
@@ -640,23 +670,23 @@ export default function ExpensesPage() {
                 </label>
 
                 <label className="expense-field">
-                  <span>Reference number</span>
+                  <span>{tx("fieldRef")}</span>
                   <input
                     value={referenceNumber}
                     onChange={(event) =>
                       setReferenceNumber(event.target.value)
                     }
-                    placeholder="Optional receipt / bill number"
+                    placeholder={tx("phRef")}
                     maxLength={80}
                   />
                 </label>
 
                 <label className="expense-field full">
-                  <span>Description</span>
+                  <span>{tx("fieldDesc")}</span>
                   <textarea
                     value={description}
                     onChange={(event) => setDescription(event.target.value)}
-                    placeholder="Add additional details..."
+                    placeholder={tx("phDesc")}
                     rows={3}
                     maxLength={500}
                   />
@@ -675,7 +705,7 @@ export default function ExpensesPage() {
                   }}
                   disabled={saving}
                 >
-                  Cancel
+                  {tx("cancel")}
                 </button>
 
                 <button
@@ -684,10 +714,10 @@ export default function ExpensesPage() {
                   disabled={saving}
                 >
                   {saving
-                    ? "Saving..."
+                    ? tx("saving")
                     : editingId
-                      ? "Save changes"
-                      : "Save expense"}
+                      ? tx("saveChanges")
+                      : tx("saveExpense")}
                 </button>
               </div>
             </form>
@@ -697,13 +727,13 @@ export default function ExpensesPage() {
 
       <ConfirmDialog
         open={Boolean(pendingDeleteExpense)}
-        title="Delete expense"
+        title={tx("deleteExpense")}
         message={
           pendingDeleteExpense
-            ? `Delete expense "${pendingDeleteExpense.title}"? This action cannot be undone.`
+            ? tx("confirmDeleteMsg", { title: pendingDeleteExpense.title })
             : ""
         }
-        confirmLabel="Delete expense"
+        confirmLabel={tx("deleteExpense")}
         tone="danger"
         busy={deleting}
         onCancel={() => {

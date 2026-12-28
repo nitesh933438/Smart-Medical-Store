@@ -20,12 +20,26 @@ import {
 } from "../database/cloud/storeSettings";
 import { validateGstin } from "../utils/gst";
 import { auth } from "../database/cloud/firebase";
+import { listOpenSyncConflicts } from "../database/cloud/inboundSync";
+import { getPendingRecoveryTerminalState } from "../database/local/restrictedRecoveryStore";
+import { getSyncSummary } from "../database/local/syncQueueService";
 import {
-  APP_LANG_CHANGE_EVENT,
   readAppLang,
   saveAppLang,
+  t,
+  tRole,
   type AppLang,
 } from "../utils/i18n";
+import { SETTINGS_DICT } from "../utils/i18nShellAdmin";
+import { useModuleT } from "../utils/useAppLang";
+import { localizeError, logAndLocalizeError } from "../utils/errorLocalization";
+import {
+  formatSessionLockOption,
+  readSessionLockMinutes,
+  saveSessionLockMinutes,
+  SESSION_LOCK_OPTIONS,
+  type SessionLockMinutes,
+} from "../utils/sessionLock";
 import { PWAInstallButton } from "./PWAInstallButton";
 
 import "./SettingsPage.css";
@@ -67,16 +81,17 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [lang, setLang] = useState<AppLang>(readAppLang);
-
-  useEffect(() => {
-    const handleLang = (event: Event) => {
-      const next = (event as CustomEvent<AppLang>).detail;
-      if (next === "en" || next === "hi") setLang(next);
-    };
-    window.addEventListener(APP_LANG_CHANGE_EVENT, handleLang);
-    return () => window.removeEventListener(APP_LANG_CHANGE_EVENT, handleLang);
-  }, []);
+  const { lang, tx } = useModuleT(SETTINGS_DICT);
+  const [idleLockMinutes, setIdleLockMinutes] = useState<SessionLockMinutes>(
+    readSessionLockMinutes,
+  );
+  const [checkingDevice, setCheckingDevice] = useState(false);
+  const [deviceCheck, setDeviceCheck] = useState<{
+    pendingOps: number;
+    failedOps: number;
+    openConflicts: number;
+    recoveryLocks: number;
+  } | null>(null);
 
   const canEdit = canManagePage(access.role, "Settings");
 
@@ -107,9 +122,7 @@ export default function SettingsPage() {
       }
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to load store settings.",
+        logAndLocalizeError("SettingsPage.load", err, readAppLang(), t("settingsErrLoad", readAppLang())),
       );
     } finally {
       setLoading(false);
@@ -119,6 +132,35 @@ export default function SettingsPage() {
   useEffect(() => {
     void loadSettings();
   }, [loadSettings]);
+
+  async function handleCheckPendingWork() {
+    if (!access.tenantId || checkingDevice) return;
+    setCheckingDevice(true);
+    try {
+      const [summary, conflicts, recovery] = await Promise.all([
+        getSyncSummary(access.tenantId),
+        listOpenSyncConflicts(access.tenantId),
+        getPendingRecoveryTerminalState(
+          access.tenantId,
+          access.userId,
+          access.role,
+        ),
+      ]);
+      setDeviceCheck({
+        pendingOps: summary.pending + summary.syncing,
+        failedOps: summary.failed,
+        openConflicts: conflicts.length,
+        recoveryLocks:
+          recovery.summaries.length +
+          recovery.blockedByOtherUserCount +
+          recovery.volatileCount,
+      });
+    } catch {
+      setError(t("settingsErrPendingCheck", lang));
+    } finally {
+      setCheckingDevice(false);
+    }
+  }
 
   function updateField<K extends keyof StoreSettings>(
     field: K,
@@ -137,17 +179,17 @@ export default function SettingsPage() {
     event.preventDefault();
 
     if (!access.tenantId || !access.userId || !canEdit) {
-      setError("Only the store owner can update these settings.");
+      setError(t("settingsErrOwnerOnly", lang));
       return;
     }
 
     if (!settings.storeName.trim()) {
-      setError("Store name is required.");
+      setError(t("settingsErrStoreNameRequired", lang));
       return;
     }
 
     if (settings.phone.trim() && !/^[+()\d\s-]{7,20}$/.test(settings.phone.trim())) {
-      setError("Please enter a valid phone number.");
+      setError(t("settingsErrInvalidPhone", lang));
       return;
     }
 
@@ -155,7 +197,7 @@ export default function SettingsPage() {
       settings.email.trim() &&
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(settings.email.trim())
     ) {
-      setError("Please enter a valid email address.");
+      setError(t("settingsErrInvalidEmail", lang));
       return;
     }
 
@@ -163,7 +205,7 @@ export default function SettingsPage() {
     if (trimmedGstin) {
       const gstinCheck = validateGstin(trimmedGstin);
       if (!gstinCheck.valid) {
-        setError(gstinCheck.error || "Please enter a valid 15-character GSTIN.");
+        setError(localizeError(gstinCheck.error, lang, t("settingsErrInvalidGstin", lang)));
         return;
       }
     }
@@ -195,12 +237,10 @@ export default function SettingsPage() {
       setSettings(cleanedSettings);
       applyTheme(cleanedSettings.theme);
 
-      setNotice("Store settings saved successfully to cloud.");
+      setNotice(t("settingsSaveSuccess", lang));
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to save store settings.",
+        logAndLocalizeError("SettingsPage.save", err, lang, t("settingsErrSave", lang)),
       );
     } finally {
       setSaving(false);
@@ -212,7 +252,7 @@ export default function SettingsPage() {
       <div className="settings-page">
         <div className="settings-loading">
           <span className="settings-spinner" />
-          <p>Loading store settings...</p>
+          <p>{t("settingsLoading", lang)}</p>
         </div>
       </div>
     );
@@ -226,9 +266,9 @@ export default function SettingsPage() {
         </div>
 
         <div>
-          <span className="settings-eyebrow">PREFERENCES</span>
-          <h1>Settings</h1>
-          <p>Manage your store profile and application preferences.</p>
+          <span className="settings-eyebrow">{t("settingsEyebrow", lang)}</span>
+          <h1>{t("settingsTitle", lang)}</h1>
+          <p>{t("settingsSubtitle", lang)}</p>
         </div>
       </div>
 
@@ -248,7 +288,7 @@ export default function SettingsPage() {
       {!canEdit && (
         <div className="settings-notice">
           <LockKeyhole size={17} />
-          You have view-only access. Only the store owner can edit settings.
+          {t("viewOnlyNotice", lang)}
         </div>
       )}
 
@@ -258,21 +298,21 @@ export default function SettingsPage() {
             <Building2 size={19} />
 
             <div>
-              <h2>Store Profile</h2>
-              <p>Basic information about your medical store.</p>
+              <h2>{t("settingsProfileTitle", lang)}</h2>
+              <p>{t("settingsProfileSub", lang)}</p>
             </div>
           </div>
 
           <div className="settings-grid">
             <label className="settings-field">
-              <span>Store Name *</span>
+              <span>{tx("storeNameLabel")}</span>
 
               <input
                 value={settings.storeName}
                 onChange={(event) =>
                   updateField("storeName", event.target.value)
                 }
-                placeholder="Enter store name"
+                placeholder={tx("storeNamePlaceholder")}
                 required
                 maxLength={120}
                 disabled={!canEdit || saving}
@@ -280,21 +320,21 @@ export default function SettingsPage() {
             </label>
 
             <label className="settings-field">
-              <span>Owner Name</span>
+              <span>{tx("ownerNameLabel")}</span>
 
               <input
                 value={settings.ownerName}
                 onChange={(event) =>
                   updateField("ownerName", event.target.value)
                 }
-                placeholder="Enter owner name"
+                placeholder={tx("ownerNamePlaceholder")}
                 maxLength={120}
                 disabled={!canEdit || saving}
               />
             </label>
 
             <label className="settings-field">
-              <span>Phone Number</span>
+              <span>{tx("phoneLabel")}</span>
 
               <input
                 type="tel"
@@ -302,14 +342,14 @@ export default function SettingsPage() {
                 onChange={(event) =>
                   updateField("phone", event.target.value)
                 }
-                placeholder="Enter phone number"
+                placeholder={tx("phonePlaceholder")}
                 maxLength={20}
                 disabled={!canEdit || saving}
               />
             </label>
 
             <label className="settings-field">
-              <span>Email Address</span>
+              <span>{tx("emailLabel")}</span>
 
               <input
                 type="email"
@@ -317,77 +357,77 @@ export default function SettingsPage() {
                 onChange={(event) =>
                   updateField("email", event.target.value)
                 }
-                placeholder="Enter email"
+                placeholder={tx("emailPlaceholder")}
                 maxLength={254}
                 disabled={!canEdit || saving}
               />
             </label>
 
             <label className="settings-field">
-              <span>GSTIN (Optional)</span>
+              <span>{tx("gstinLabel")}</span>
 
               <input
                 value={settings.gstin ?? ""}
                 onChange={(event) =>
                   updateField("gstin", event.target.value.toUpperCase())
                 }
-                placeholder="e.g. 27ABCDE1234F1Z5"
+                placeholder={tx("gstinPlaceholder")}
                 maxLength={15}
                 disabled={!canEdit || saving}
               />
             </label>
 
             <label className="settings-field settings-field-full">
-              <span>Address</span>
+              <span>{tx("addressLabel")}</span>
 
               <input
                 value={settings.address}
                 onChange={(event) =>
                   updateField("address", event.target.value)
                 }
-                placeholder="Enter complete address"
+                placeholder={tx("addressPlaceholder")}
                 maxLength={250}
                 disabled={!canEdit || saving}
               />
             </label>
 
             <label className="settings-field">
-              <span>City</span>
+              <span>{tx("cityLabel")}</span>
 
               <input
                 value={settings.city}
                 onChange={(event) =>
                   updateField("city", event.target.value)
                 }
-                placeholder="City"
+                placeholder={tx("cityPlaceholder")}
                 maxLength={100}
                 disabled={!canEdit || saving}
               />
             </label>
 
             <label className="settings-field">
-              <span>State</span>
+              <span>{tx("stateLabel")}</span>
 
               <input
                 value={settings.state}
                 onChange={(event) =>
                   updateField("state", event.target.value)
                 }
-                placeholder="State"
+                placeholder={tx("statePlaceholder")}
                 maxLength={100}
                 disabled={!canEdit || saving}
               />
             </label>
 
             <label className="settings-field">
-              <span>Postal Code</span>
+              <span>{tx("postalCodeLabel")}</span>
 
               <input
                 value={settings.postalCode}
                 onChange={(event) =>
                   updateField("postalCode", event.target.value)
                 }
-                placeholder="Postal code"
+                placeholder={tx("postalCodePlaceholder")}
                 maxLength={12}
                 disabled={!canEdit || saving}
               />
@@ -400,13 +440,13 @@ export default function SettingsPage() {
             <Palette size={19} />
 
             <div>
-              <h2>Appearance</h2>
-              <p>Choose your preferred application theme.</p>
+              <h2>{t("settingsAppearanceTitle", lang)}</h2>
+              <p>{t("settingsAppearanceSub", lang)}</p>
             </div>
           </div>
 
           <label className="settings-field settings-theme-field">
-            <span>Theme Preference</span>
+            <span>{t("themeLabel", lang)}</span>
 
             <select
               value={settings.theme}
@@ -418,25 +458,24 @@ export default function SettingsPage() {
               }
               disabled={!canEdit || saving}
             >
-              <option value="system">System Default</option>
-              <option value="light">Light Mode</option>
-              <option value="dark">Dark Mode</option>
+              <option value="system">{t("themeSystem", lang)}</option>
+              <option value="light">{t("themeLight", lang)}</option>
+              <option value="dark">{t("themeDark", lang)}</option>
             </select>
           </label>
 
           <label className="settings-field settings-theme-field" style={{ marginTop: 14 }}>
-            <span>Language / भाषा</span>
+            <span>{tx("languageDualLabel")}</span>
 
             <select
               value={lang}
               onChange={(event) => {
                 const next: AppLang = event.target.value === "hi" ? "hi" : "en";
-                setLang(next);
                 saveAppLang(next);
               }}
             >
-              <option value="en">English</option>
-              <option value="hi">हिन्दी (Hindi)</option>
+              <option value="en">{tx("langEnglish")}</option>
+              <option value="hi">{tx("langHindi")}</option>
             </select>
           </label>
 
@@ -447,38 +486,121 @@ export default function SettingsPage() {
 
         <section className="settings-card">
           <div className="settings-card-heading">
+            <LockKeyhole size={19} />
+
+            <div>
+              <h2>{t("settingsSharedDeviceTitle", lang)}</h2>
+              <p>{t("settingsSharedDeviceSub", lang)}</p>
+            </div>
+          </div>
+
+          <label className="settings-field settings-theme-field">
+            <span>{t("settingsAutoLockLabel", lang)}</span>
+
+            <select
+              value={idleLockMinutes}
+              onChange={(event) => {
+                const next = Number(event.target.value) as SessionLockMinutes;
+                setIdleLockMinutes(next);
+                saveSessionLockMinutes(next);
+              }}
+            >
+              {SESSION_LOCK_OPTIONS.map((option) => (
+                <option key={option} value={option}>
+                  {formatSessionLockOption(option, lang)}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <p className="settings-security-note" style={{ marginTop: 10 }}>
+            {t("settingsAutoLockHint", lang)}
+          </p>
+
+          <div style={{ marginTop: 14, display: "grid", gap: 10 }}>
+            <div>
+              <button
+                type="button"
+                className="sms-btn-secondary"
+                disabled={checkingDevice || !access.tenantId}
+                onClick={() => void handleCheckPendingWork()}
+              >
+                {checkingDevice
+                  ? t("settingsChecking", lang)
+                  : t("settingsCheckPendingBtn", lang)}
+              </button>
+            </div>
+
+            {deviceCheck && (
+              <div
+                className={`settings-notice ${
+                  deviceCheck.pendingOps +
+                    deviceCheck.failedOps +
+                    deviceCheck.openConflicts +
+                    deviceCheck.recoveryLocks ===
+                  0
+                    ? "settings-success"
+                    : "settings-error"
+                }`}
+                role="status"
+              >
+                <div>
+                  <strong>
+                    {deviceCheck.pendingOps +
+                      deviceCheck.failedOps +
+                      deviceCheck.openConflicts +
+                      deviceCheck.recoveryLocks ===
+                    0
+                      ? t("settingsPendingSafe", lang)
+                      : t("settingsPendingWarn", lang)}
+                  </strong>
+                  <div style={{ marginTop: 6, fontSize: 12 }}>
+                    {t("syncPending", lang)}: {deviceCheck.pendingOps} ·{" "}
+                    {t("syncFailed", lang)}: {deviceCheck.failedOps} ·{" "}
+                    {t("syncConflictsLabel", lang)}: {deviceCheck.openConflicts} ·{" "}
+                    {tx("recoveryLocksLabel")}:{" "}
+                    {deviceCheck.recoveryLocks}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+
+        <section className="settings-card">
+          <div className="settings-card-heading">
             <ShieldCheck size={19} />
 
             <div>
-              <h2>Account &amp; Security</h2>
-              <p>Your current account and store access information.</p>
+              <h2>{t("settingsSecurityTitle", lang)}</h2>
+              <p>{t("settingsSecuritySub", lang)}</p>
             </div>
           </div>
 
           <div className="settings-security-list">
             <div>
-              <span>Account ID</span>
-              <strong>{access.userId || "Not available"}</strong>
+              <span>{tx("accountIdLabel")}</span>
+              <strong>{access.userId || tx("notAvailable")}</strong>
             </div>
 
             <div>
-              <span>Store ID</span>
-              <strong>{access.tenantId || "Not available"}</strong>
+              <span>{tx("storeIdLabel")}</span>
+              <strong>{access.tenantId || tx("notAvailable")}</strong>
             </div>
 
             <div>
-              <span>Store Name</span>
-              <strong>{access.tenantName || "Not available"}</strong>
+              <span>{tx("storeNameSummaryLabel")}</span>
+              <strong>{access.tenantName || tx("notAvailable")}</strong>
             </div>
 
             <div>
-              <span>Current Role</span>
-              <strong>{access.role || "Not available"}</strong>
+              <span>{tx("currentRoleLabel")}</span>
+              <strong>{access.role ? tRole(access.role, lang) : tx("notAvailable")}</strong>
             </div>
           </div>
 
           <p className="settings-security-note">
-            Store access and permissions are controlled by your account role.
+            {tx("permissionsFooterNote")}
           </p>
         </section>
 
@@ -490,7 +612,7 @@ export default function SettingsPage() {
               disabled={saving}
             >
               <Save size={17} />
-              {saving ? "Saving..." : "Save Settings"}
+              {saving ? t("saving", lang) : t("settingsSaveButton", lang)}
             </button>
           </div>
         )}

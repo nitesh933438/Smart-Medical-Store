@@ -232,7 +232,7 @@ describe("Phase 5 dialog accessibility, mobile drawer, theme CSS, and PWA invari
     // SyncStatusPanel is a non-modal popover: must not trap focus, must restore focus on close/Escape
     const syncSrc = readFileSync(resolve(process.cwd(), "src/app/SyncStatusPanel.tsx"), "utf8");
     expect(syncSrc).toContain('role="dialog"');
-    expect(syncSrc).toContain('aria-label="Cloud synchronization status"');
+    expect(syncSrc).toMatch(/aria-label=(\{t\("syncCloud", lang\)\}|"Cloud synchronization status")/);
     expect(syncSrc).not.toContain("useAccessibleDialog");
     expect(syncSrc).toContain("triggerRef.current?.focus");
   });
@@ -351,20 +351,20 @@ describe("Phase 5 dialog accessibility, mobile drawer, theme CSS, and PWA invari
   it("provides Back navigation on all auth, registration, join-store, and access-gate screens", () => {
     const authSrc = readFileSync(resolve(process.cwd(), "src/app/AuthGate.tsx"), "utf8");
     expect(authSrc).toContain('mode !== "login"');
-    expect(authSrc).toContain("Back to sign in");
+    expect(authSrc).toMatch(/(Back to sign in|t\("backToSignIn", lang\))/);
     expect(authSrc).toContain("function switchMode(");
 
     const regSrc = readFileSync(
       resolve(process.cwd(), "src/app/StoreRegistrationForm.tsx"),
       "utf8",
     );
-    expect(regSrc).toContain("Back to sign in");
+    expect(regSrc).toMatch(/(Back to sign in|tx\("backToSignIn"\))/);
     expect(regSrc).toContain("onBack");
     expect(regSrc).toContain("onJoinExisting");
 
     const gateSrc = readFileSync(resolve(process.cwd(), "src/app/AccessGate.tsx"), "utf8");
-    expect((gateSrc.match(/Back to sign in/g) ?? []).length).toBeGreaterThanOrEqual(6);
-    expect((gateSrc.match(/Back to registration/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    expect((gateSrc.match(/(Back to sign in|t\("backToSignIn", lang\))/g) ?? []).length).toBeGreaterThanOrEqual(6);
+    expect((gateSrc.match(/(Back to registration|tx\("backToRegistration"\))/g) ?? []).length).toBeGreaterThanOrEqual(2);
     expect(gateSrc).toContain("onBack={handleSignOut}");
   });
 
@@ -452,7 +452,7 @@ describe("Phase 5 dialog accessibility, mobile drawer, theme CSS, and PWA invari
 
     const staffSrc = readFileSync(resolve(appDir, "StaffPage.tsx"), "utf8");
     expect(staffSrc).toContain("isProtectedOwnerRole(member.role)");
-    expect(staffSrc).toContain("ROLE_GUIDE");
+    expect(staffSrc).toMatch(/\b(ROLE_GUIDE|roleGuide)\b/);
     expect(staffSrc).toContain("<ConfirmDialog");
 
     const appSrc = readFileSync(resolve(appDir, "App.tsx"), "utf8");

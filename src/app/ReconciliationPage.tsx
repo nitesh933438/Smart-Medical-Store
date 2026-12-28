@@ -43,10 +43,14 @@ import type {
   ReconciliationRecord,
 } from "../types/accountingTypes";
 
+import { useModuleT } from "../utils/useAppLang";
+import { logAndLocalizeError } from "../utils/errorLocalization";
+import { RECONCILIATION_DICT } from "../utils/i18nFinanceAdmin";
+
 import "./ReconciliationPage.css";
 
-function money(paise: number): string {
-  return (paise / 100).toLocaleString("en-IN", {
+function money(paise: number, lang: "en" | "hi" = "en"): string {
+  return (paise / 100).toLocaleString(lang === "hi" ? "hi-IN" : "en-IN", {
     style: "currency",
     currency: "INR",
     maximumFractionDigits: 2,
@@ -64,6 +68,7 @@ function parseSignedRupees(raw: string): number | null {
 }
 
 export default function ReconciliationPage() {
+  const { lang, tx } = useModuleT(RECONCILIATION_DICT);
   const { access } = useStoreAccess();
   const tenantId = access.tenantId;
   const userId = access.userId;
@@ -185,12 +190,12 @@ export default function ReconciliationPage() {
           setDetail(null);
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Unable to load reconciliation data.");
+        setError(logAndLocalizeError("ReconciliationPage.load", err, lang, tx("errLoad")));
       } finally {
         setLoading(false);
       }
     },
-    [tenantId, selectedId, newAccountId],
+    [tenantId, selectedId, newAccountId, tx],
   );
 
   useEffect(() => {
@@ -208,7 +213,7 @@ export default function ReconciliationPage() {
       const d = await getReconciliationDetail(tenantId, id);
       setDetail(d);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to load reconciliation session.");
+      setError(logAndLocalizeError("ReconciliationPage.loadSession", err, lang, tx("errLoadSession")));
     }
   }
 
@@ -218,7 +223,7 @@ export default function ReconciliationPage() {
     const openPaise = parseSignedRupees(newStmtOpen);
     const closePaise = parseSignedRupees(newStmtClose);
     if (openPaise === null || closePaise === null) {
-      setError("Enter valid opening and closing statement balances in ₹.");
+      setError(tx("errBalances"));
       return;
     }
 
@@ -239,10 +244,16 @@ export default function ReconciliationPage() {
       });
       setShowCreateModal(false);
       setNewNotes("");
-      setNotice(`Opened ${created.bookType} reconciliation for ${created.periodStart} to ${created.periodEnd}.`);
+      setNotice(
+        tx("noticeOpened", {
+          bookType: created.bookType,
+          start: created.periodStart,
+          end: created.periodEnd,
+        }),
+      );
       await loadListAndDetail(created.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to create reconciliation session.");
+      setError(logAndLocalizeError("ReconciliationPage.create", err, lang, tx("errCreate")));
     } finally {
       setBusy(false);
     }
@@ -264,11 +275,14 @@ export default function ReconciliationPage() {
       setCsvText("");
       setShowImportPanel(false);
       setNotice(
-        `Imported ${res.importedCount} line(s); skipped ${res.duplicateCount} duplicate(s).`,
+        tx("noticeImported", {
+          imported: res.importedCount,
+          dup: res.duplicateCount,
+        }),
       );
       await loadListAndDetail(detail.reconciliation.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "CSV import failed.");
+      setError(logAndLocalizeError("ReconciliationPage.import", err, lang, tx("errImport")));
     } finally {
       setBusy(false);
     }
@@ -280,7 +294,7 @@ export default function ReconciliationPage() {
       const text = await file.text();
       setCsvText(text);
     } catch {
-      setError("Unable to read selected statement file.");
+      setError(tx("errReadFile"));
     }
   }
 
@@ -290,7 +304,7 @@ export default function ReconciliationPage() {
     if (matchAmountRupees.trim()) {
       const parsed = parseRupeesToPaise(matchAmountRupees);
       if (parsed === null || parsed <= 0) {
-        setError("Matched amount must be a positive rupee value.");
+        setError(tx("errMatchAmount"));
         return;
       }
       amountPaise = parsed;
@@ -314,11 +328,14 @@ export default function ReconciliationPage() {
       setMatchAmountRupees("");
       setMatchNote("");
       setNotice(
-        `Marked line ${res.line.matchStatus.replace("_", " ")} (${money(res.line.matchedAmountPaise)}).`,
+        tx("noticeMatched", {
+          status: res.line.matchStatus.replace("_", " "),
+          amount: money(res.line.matchedAmountPaise, lang),
+        }),
       );
       await loadListAndDetail(detail.reconciliation.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to match statement line.");
+      setError(logAndLocalizeError("ReconciliationPage.match", err, lang, tx("errMatch")));
     } finally {
       setBusy(false);
     }
@@ -340,10 +357,10 @@ export default function ReconciliationPage() {
       });
       setUnmatchLine(null);
       setUnmatchReason("");
-      setNotice("Statement line unmatched and history logged.");
+      setNotice(tx("noticeUnmatched"));
       await loadListAndDetail(detail.reconciliation.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to unmatch line.");
+      setError(logAndLocalizeError("ReconciliationPage.unmatch", err, lang, tx("errUnmatch")));
     } finally {
       setBusy(false);
     }
@@ -364,10 +381,10 @@ export default function ReconciliationPage() {
       });
       setShowCloseModal(false);
       setCloseNotes("");
-      setNotice("Reconciliation closed and locked against edits.");
+      setNotice(tx("noticeClosed"));
       await loadListAndDetail(detail.reconciliation.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to close reconciliation.");
+      setError(logAndLocalizeError("ReconciliationPage.close", err, lang, tx("errClose")));
     } finally {
       setBusy(false);
     }
@@ -388,10 +405,10 @@ export default function ReconciliationPage() {
       });
       setShowReopenModal(false);
       setReopenReason("");
-      setNotice("Reconciliation reopened by supervisor.");
+      setNotice(tx("noticeReopened"));
       await loadListAndDetail(detail.reconciliation.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to reopen reconciliation.");
+      setError(logAndLocalizeError("ReconciliationPage.reopen", err, lang, tx("errReopen")));
     } finally {
       setBusy(false);
     }
@@ -404,11 +421,9 @@ export default function ReconciliationPage() {
     <section className="rec-page">
       <div className="rec-heading">
         <div>
-          <span className="rec-eyebrow">BANK & CASH RECONCILIATION</span>
-          <h1>Bank & Cash Reconciliation</h1>
-          <p>
-            Import bank statements, match deposits and withdrawals against posted book vouchers, and lock closed periods.
-          </p>
+          <span className="rec-eyebrow">{tx("eyebrow")}</span>
+          <h1>{tx("title")}</h1>
+          <p>{tx("subtitle")}</p>
         </div>
 
         <div className="rec-actions">
@@ -418,7 +433,7 @@ export default function ReconciliationPage() {
             onClick={() => void loadListAndDetail(selectedId)}
             disabled={loading || busy}
           >
-            <RefreshCw size={15} /> Refresh
+            <RefreshCw size={15} /> {tx("refresh")}
           </button>
           {canManage && (
             <button
@@ -430,7 +445,7 @@ export default function ReconciliationPage() {
               }}
               disabled={busy || cashBankAccounts.length === 0}
             >
-              <Plus size={15} /> New Reconciliation
+              <Plus size={15} /> {tx("newReconciliation")}
             </button>
           )}
         </div>
@@ -440,7 +455,7 @@ export default function ReconciliationPage() {
         <div className="rec-alert error" role="alert">
           <AlertTriangle size={16} />
           <span>{error}</span>
-          <button type="button" onClick={() => setError("")} aria-label="Dismiss error">
+          <button type="button" onClick={() => setError("")} aria-label={tx("dismissError")}>
             <X size={15} />
           </button>
         </div>
@@ -450,24 +465,24 @@ export default function ReconciliationPage() {
         <div className="rec-alert success" role="status">
           <CheckCircle2 size={16} />
           <span>{notice}</span>
-          <button type="button" onClick={() => setNotice("")} aria-label="Dismiss notice">
+          <button type="button" onClick={() => setNotice("")} aria-label={tx("dismissNotice")}>
             <X size={15} />
           </button>
         </div>
       )}
 
       {loading ? (
-        <div className="rec-panel rec-empty">Loading reconciliations...</div>
+        <div className="rec-panel rec-empty">{tx("loading")}</div>
       ) : sessions.length === 0 ? (
         <div className="rec-panel rec-empty">
           <Landmark size={30} />
-          <strong>No reconciliation sessions yet</strong>
-          <p>Start a Cash or Bank reconciliation session to match statements against your General Ledger.</p>
+          <strong>{tx("emptyTitle")}</strong>
+          <p>{tx("emptyDesc")}</p>
         </div>
       ) : (
         <div className="rec-layout">
           <aside className="rec-sidebar-panel">
-            <h2>Sessions ({sessions.length})</h2>
+            <h2>{tx("sessionsCount", { count: sessions.length })}</h2>
             <div className="rec-session-list">
               {sessions.map((session) => (
                 <button
@@ -486,7 +501,11 @@ export default function ReconciliationPage() {
                     {session.periodStart} → {session.periodEnd}
                   </small>
                   <small className="num">
-                    Diff: {money(session.unreconciledDifferencePaise)} · {session.matchedCount} matched / {session.unmatchedCount} open
+                    {tx("sessionMeta", {
+                      diff: money(session.unreconciledDifferencePaise, lang),
+                      matched: session.matchedCount,
+                      open: session.unmatchedCount,
+                    })}
                   </small>
                 </button>
               ))}
@@ -502,7 +521,10 @@ export default function ReconciliationPage() {
                       {activeRecon.accountName} ({activeRecon.bookType.toUpperCase()})
                     </h2>
                     <p>
-                      Period: {activeRecon.periodStart} to {activeRecon.periodEnd}
+                      {tx("periodMeta", {
+                        start: activeRecon.periodStart,
+                        end: activeRecon.periodEnd,
+                      })}
                     </p>
                   </div>
 
@@ -513,7 +535,7 @@ export default function ReconciliationPage() {
                         className="rec-secondary-btn"
                         onClick={() => setShowImportPanel((v) => !v)}
                       >
-                        <Upload size={15} /> Import Statement CSV
+                        <Upload size={15} /> {tx("importCsvBtn")}
                       </button>
                     )}
 
@@ -523,7 +545,7 @@ export default function ReconciliationPage() {
                         className="rec-primary-btn"
                         onClick={() => setShowCloseModal(true)}
                       >
-                        <Lock size={15} /> Close Reconciliation
+                        <Lock size={15} /> {tx("closeBtn")}
                       </button>
                     )}
 
@@ -533,7 +555,7 @@ export default function ReconciliationPage() {
                         className="rec-secondary-btn"
                         onClick={() => setShowReopenModal(true)}
                       >
-                        <Unlock size={15} /> Reopen (Supervisor)
+                        <Unlock size={15} /> {tx("reopenBtn")}
                       </button>
                     )}
                   </div>
@@ -541,27 +563,27 @@ export default function ReconciliationPage() {
 
                 <div className="rec-summary-grid">
                   <div>
-                    <span>Statement Opening → Closing</span>
+                    <span>{tx("stmtOpenClose")}</span>
                     <strong className="num">
-                      {money(activeRecon.statementOpeningBalancePaise)} → {money(activeRecon.statementClosingBalancePaise)}
+                      {money(activeRecon.statementOpeningBalancePaise, lang)} → {money(activeRecon.statementClosingBalancePaise, lang)}
                     </strong>
                   </div>
                   <div>
-                    <span>Book Opening → Closing</span>
+                    <span>{tx("bookOpenClose")}</span>
                     <strong className="num">
-                      {money(activeRecon.bookOpeningBalancePaise)} → {money(activeRecon.bookClosingBalancePaise)}
+                      {money(activeRecon.bookOpeningBalancePaise, lang)} → {money(activeRecon.bookClosingBalancePaise, lang)}
                     </strong>
                   </div>
                   <div>
-                    <span>Cleared Statement Balance</span>
-                    <strong className="num">{money(activeRecon.clearedBalancePaise)}</strong>
+                    <span>{tx("clearedBalance")}</span>
+                    <strong className="num">{money(activeRecon.clearedBalancePaise, lang)}</strong>
                   </div>
                   <div>
-                    <span>Unreconciled Difference</span>
+                    <span>{tx("unreconciledDiff")}</span>
                     <strong
                       className={`num ${activeRecon.unreconciledDifferencePaise === 0 ? "good" : "warn"}`}
                     >
-                      {money(activeRecon.unreconciledDifferencePaise)}
+                      {money(activeRecon.unreconciledDifferencePaise, lang)}
                     </strong>
                   </div>
                 </div>
@@ -570,11 +592,9 @@ export default function ReconciliationPage() {
                   <form className="rec-import-box" onSubmit={handleImportCsv}>
                     <div className="rec-import-head">
                       <strong>
-                        <FileSpreadsheet size={15} /> Import Statement CSV
+                        <FileSpreadsheet size={15} /> {tx("importCsvBtn")}
                       </strong>
-                      <small>
-                        Format: Date, Description, Reference, Debit, Credit, Balance (or signed Amount). Max 2 MB.
-                      </small>
+                      <small>{tx("csvFormatHint")}</small>
                     </div>
                     <input
                       type="file"
@@ -593,14 +613,14 @@ export default function ReconciliationPage() {
                         className="rec-secondary-btn"
                         onClick={() => setShowImportPanel(false)}
                       >
-                        Cancel
+                        {tx("cancel")}
                       </button>
                       <button
                         type="submit"
                         className="rec-primary-btn"
                         disabled={busy || !csvText.trim()}
                       >
-                        Import Lines
+                        {tx("importLinesBtn")}
                       </button>
                     </div>
                   </form>
@@ -610,12 +630,12 @@ export default function ReconciliationPage() {
               <section className="rec-split-grid">
                 <article className="rec-panel">
                   <div className="rec-pane-head">
-                    <h3>Statement Lines ({detail.lines.length})</h3>
-                    <small>Select an unmatched or partial line</small>
+                    <h3>{tx("statementLinesCount", { count: detail.lines.length })}</h3>
+                    <small>{tx("selectLineHint")}</small>
                   </div>
 
                   {detail.lines.length === 0 ? (
-                    <div className="rec-empty">No statement lines imported yet.</div>
+                    <div className="rec-empty">{tx("noLines")}</div>
                   ) : (
                     <div className="rec-pane-list">
                       {detail.lines.map((line) => {
@@ -633,11 +653,11 @@ export default function ReconciliationPage() {
                             </div>
                             <strong>{line.description}</strong>
                             <div className="rec-row-meta">
-                              <span>{line.referenceNumber || "No ref"}</span>
+                              <span>{line.referenceNumber || tx("noRef")}</span>
                               <strong className="num">
                                 {line.creditPaise > 0
-                                  ? `+${money(line.creditPaise)} Cr`
-                                  : `-${money(line.debitPaise)} Dr`}
+                                  ? `+${money(line.creditPaise, lang)} Cr`
+                                  : `-${money(line.debitPaise, lang)} Dr`}
                               </strong>
                             </div>
                             <div className="rec-row-actions">
@@ -651,7 +671,7 @@ export default function ReconciliationPage() {
                                     );
                                   }}
                                 >
-                                  Select for Match
+                                  {tx("selectForMatch")}
                                 </button>
                               )}
                               {!isClosed && canManage && line.matchStatus !== "unmatched" && (
@@ -663,7 +683,7 @@ export default function ReconciliationPage() {
                                     setUnmatchReason("");
                                   }}
                                 >
-                                  <Unlink2 size={13} /> Unmatch
+                                  <Unlink2 size={13} /> {tx("unmatch")}
                                 </button>
                               )}
                             </div>
@@ -676,14 +696,12 @@ export default function ReconciliationPage() {
 
                 <article className="rec-panel">
                   <div className="rec-pane-head">
-                    <h3>Book Journal Vouchers ({detail.candidateEntries.length})</h3>
-                    <small>Posted entries affecting {activeRecon.accountName}</small>
+                    <h3>{tx("bookVouchersCount", { count: detail.candidateEntries.length })}</h3>
+                    <small>{tx("postedEntriesHint", { account: activeRecon.accountName })}</small>
                   </div>
 
                   {detail.candidateEntries.length === 0 ? (
-                    <div className="rec-empty">
-                      No posted vouchers affect this account in the selected date range.
-                    </div>
+                    <div className="rec-empty">{tx("noVouchers")}</div>
                   ) : (
                     <div className="rec-pane-list">
                       {detail.candidateEntries.map((entry) => {
@@ -720,7 +738,7 @@ export default function ReconciliationPage() {
                               <span>{entry.referenceNumber || entry.sourceType}</span>
                               <strong className="num">
                                 {accDelta >= 0 ? "+" : "-"}
-                                {money(Math.abs(accDelta))}
+                                {money(Math.abs(accDelta), lang)}
                               </strong>
                             </div>
                           </label>
@@ -732,12 +750,12 @@ export default function ReconciliationPage() {
                   {!isClosed && canManage && (
                     <div className="rec-match-bar">
                       <input
-                        placeholder="Match amount ₹"
+                        placeholder={tx("phMatchAmount")}
                         value={matchAmountRupees}
                         onChange={(e) => setMatchAmountRupees(e.target.value)}
                       />
                       <input
-                        placeholder="Match note (optional)"
+                        placeholder={tx("phMatchNote")}
                         value={matchNote}
                         onChange={(e) => setMatchNote(e.target.value)}
                       />
@@ -747,7 +765,7 @@ export default function ReconciliationPage() {
                         disabled={busy || !selectedLineId || selectedJournalIds.length === 0}
                         onClick={() => void handleMatchSelected()}
                       >
-                        <Link2 size={15} /> Match Selected
+                        <Link2 size={15} /> {tx("matchSelectedBtn")}
                       </button>
                     </div>
                   )}
@@ -755,20 +773,20 @@ export default function ReconciliationPage() {
               </section>
 
               <section className="rec-panel">
-                <h3>Reconciliation Audit History ({detail.history.length})</h3>
+                <h3>{tx("auditHistoryCount", { count: detail.history.length })}</h3>
                 {detail.history.length === 0 ? (
-                  <p className="rec-muted">No actions recorded yet.</p>
+                  <p className="rec-muted">{tx("noHistory")}</p>
                 ) : (
                   <ul className="rec-history-list">
                     {detail.history.map((item) => (
                       <li key={item.id}>
                         <strong className="cap">{item.action.replace("_", " ")}</strong>
-                        <span>{item.reason || "Action logged"}</span>
+                        <span>{item.reason || tx("actionLoggedFallback")}</span>
                         {typeof item.amountPaise === "number" && (
-                          <span className="num">{money(item.amountPaise)}</span>
+                          <span className="num">{money(item.amountPaise, lang)}</span>
                         )}
                         <small>
-                          {item.performedByName} · {new Date(item.createdAt).toLocaleString("en-IN")}
+                          {item.performedByName} · {new Date(item.createdAt).toLocaleString(lang === "hi" ? "hi-IN" : "en-IN")}
                         </small>
                       </li>
                     ))}
@@ -785,14 +803,14 @@ export default function ReconciliationPage() {
         <div className="rec-modal-backdrop">
           <section ref={createModalRef} className="rec-modal" role="dialog" aria-modal="true" aria-labelledby="rec-create-modal-title">
             <div className="rec-modal-head">
-              <h2 id="rec-create-modal-title">New Reconciliation Session</h2>
-              <button type="button" onClick={() => setShowCreateModal(false)} aria-label="Close">
+              <h2 id="rec-create-modal-title">{tx("createModalTitle")}</h2>
+              <button type="button" onClick={() => setShowCreateModal(false)} aria-label={tx("close")}>
                 <X size={18} />
               </button>
             </div>
             <form onSubmit={handleCreateSession}>
               <label>
-                Cash / Bank Account *
+                {tx("labelAccount")}
                 <select
                   required
                   value={newAccountId}
@@ -814,18 +832,18 @@ export default function ReconciliationPage() {
 
               <div className="rec-form-grid">
                 <label>
-                  Book Type *
+                  {tx("labelBookType")}
                   <select
                     value={newBookType}
                     onChange={(e) => setNewBookType(e.target.value as ReconciliationBookType)}
                   >
-                    <option value="bank">Bank Statement</option>
-                    <option value="cash">Cash Register</option>
+                    <option value="bank">{tx("bookBank")}</option>
+                    <option value="cash">{tx("bookCash")}</option>
                   </select>
                 </label>
                 <div />
                 <label>
-                  Period Start *
+                  {tx("labelPeriodStart")}
                   <input
                     required
                     type="date"
@@ -834,7 +852,7 @@ export default function ReconciliationPage() {
                   />
                 </label>
                 <label>
-                  Period End *
+                  {tx("labelPeriodEnd")}
                   <input
                     required
                     type="date"
@@ -843,7 +861,7 @@ export default function ReconciliationPage() {
                   />
                 </label>
                 <label>
-                  Statement Opening Balance (₹) *
+                  {tx("labelStmtOpen")}
                   <input
                     required
                     value={newStmtOpen}
@@ -851,7 +869,7 @@ export default function ReconciliationPage() {
                   />
                 </label>
                 <label>
-                  Statement Closing Balance (₹) *
+                  {tx("labelStmtClose")}
                   <input
                     required
                     value={newStmtClose}
@@ -861,11 +879,11 @@ export default function ReconciliationPage() {
               </div>
 
               <label>
-                Notes
+                {tx("labelNotes")}
                 <input
                   value={newNotes}
                   onChange={(e) => setNewNotes(e.target.value)}
-                  placeholder="Optional period notes"
+                  placeholder={tx("phNotes")}
                 />
               </label>
 
@@ -875,10 +893,10 @@ export default function ReconciliationPage() {
                   className="rec-secondary-btn"
                   onClick={() => setShowCreateModal(false)}
                 >
-                  Cancel
+                  {tx("cancel")}
                 </button>
                 <button type="submit" className="rec-primary-btn" disabled={busy}>
-                  Create Session
+                  {tx("createSessionBtn")}
                 </button>
               </div>
             </form>
@@ -891,22 +909,25 @@ export default function ReconciliationPage() {
         <div className="rec-modal-backdrop">
           <section ref={unmatchModalRef} className="rec-modal" role="dialog" aria-modal="true" aria-labelledby="rec-unmatch-modal-title">
             <div className="rec-modal-head">
-              <h2 id="rec-unmatch-modal-title">Unmatch Statement Line</h2>
-              <button type="button" onClick={() => setUnmatchLine(null)} aria-label="Close">
+              <h2 id="rec-unmatch-modal-title">{tx("unmatchModalTitle")}</h2>
+              <button type="button" onClick={() => setUnmatchLine(null)} aria-label={tx("close")}>
                 <X size={18} />
               </button>
             </div>
             <form onSubmit={handleConfirmUnmatch}>
               <p className="rec-muted">
-                Provide an audit reason for unmatching "{unmatchLine.description}" ({unmatchLine.lineDate}).
+                {tx("unmatchDesc", {
+                  desc: unmatchLine.description,
+                  date: unmatchLine.lineDate,
+                })}
               </p>
               <label>
-                Reason *
+                {tx("labelReason")}
                 <input
                   required
                   value={unmatchReason}
                   onChange={(e) => setUnmatchReason(e.target.value)}
-                  placeholder="e.g. Matched to wrong receipt voucher"
+                  placeholder={tx("phUnmatchReason")}
                 />
               </label>
               <div className="rec-modal-actions">
@@ -915,10 +936,10 @@ export default function ReconciliationPage() {
                   className="rec-secondary-btn"
                   onClick={() => setUnmatchLine(null)}
                 >
-                  Cancel
+                  {tx("cancel")}
                 </button>
                 <button type="submit" className="rec-primary-btn" disabled={busy}>
-                  Confirm Unmatch
+                  {tx("confirmUnmatchBtn")}
                 </button>
               </div>
             </form>
@@ -931,22 +952,23 @@ export default function ReconciliationPage() {
         <div className="rec-modal-backdrop">
           <section ref={closeModalRef} className="rec-modal" role="dialog" aria-modal="true" aria-labelledby="rec-close-modal-title">
             <div className="rec-modal-head">
-              <h2 id="rec-close-modal-title">Close Reconciliation Period</h2>
-              <button type="button" onClick={() => setShowCloseModal(false)} aria-label="Close">
+              <h2 id="rec-close-modal-title">{tx("closeModalTitle")}</h2>
+              <button type="button" onClick={() => setShowCloseModal(false)} aria-label={tx("close")}>
                 <X size={18} />
               </button>
             </div>
             <form onSubmit={handleConfirmClose}>
               <p className="rec-muted">
-                Closing locks statement lines and matches. Current unreconciled difference:{" "}
-                <strong>{money(activeRecon.unreconciledDifferencePaise)}</strong>. Only an Owner or Manager can reopen a closed reconciliation.
+                {tx("closeDescStart")}{" "}
+                <strong>{money(activeRecon.unreconciledDifferencePaise, lang)}</strong>
+                {tx("closeDescEnd")}
               </p>
               <label>
-                Closing Notes
+                {tx("labelClosingNotes")}
                 <input
                   value={closeNotes}
                   onChange={(e) => setCloseNotes(e.target.value)}
-                  placeholder="Optional sign-off notes"
+                  placeholder={tx("phClosingNotes")}
                 />
               </label>
               <div className="rec-modal-actions">
@@ -955,10 +977,10 @@ export default function ReconciliationPage() {
                   className="rec-secondary-btn"
                   onClick={() => setShowCloseModal(false)}
                 >
-                  Cancel
+                  {tx("cancel")}
                 </button>
                 <button type="submit" className="rec-primary-btn" disabled={busy}>
-                  Close & Lock
+                  {tx("closeAndLockBtn")}
                 </button>
               </div>
             </form>
@@ -971,19 +993,19 @@ export default function ReconciliationPage() {
         <div className="rec-modal-backdrop">
           <section ref={reopenModalRef} className="rec-modal" role="dialog" aria-modal="true" aria-labelledby="rec-reopen-modal-title">
             <div className="rec-modal-head">
-              <h2 id="rec-reopen-modal-title">Supervisor Reopen Reconciliation</h2>
-              <button type="button" onClick={() => setShowReopenModal(false)} aria-label="Close">
+              <h2 id="rec-reopen-modal-title">{tx("reopenModalTitle")}</h2>
+              <button type="button" onClick={() => setShowReopenModal(false)} aria-label={tx("close")}>
                 <X size={18} />
               </button>
             </div>
             <form onSubmit={handleConfirmReopen}>
               <label>
-                Supervisor Reopen Reason *
+                {tx("labelReopenReason")}
                 <input
                   required
                   value={reopenReason}
                   onChange={(e) => setReopenReason(e.target.value)}
-                  placeholder="e.g. Late bank charge adjustment required"
+                  placeholder={tx("phReopenReason")}
                 />
               </label>
               <div className="rec-modal-actions">
@@ -992,10 +1014,10 @@ export default function ReconciliationPage() {
                   className="rec-secondary-btn"
                   onClick={() => setShowReopenModal(false)}
                 >
-                  Cancel
+                  {tx("cancel")}
                 </button>
                 <button type="submit" className="rec-primary-btn" disabled={busy}>
-                  Reopen Reconciliation
+                  {tx("reopenConfirmBtn")}
                 </button>
               </div>
             </form>

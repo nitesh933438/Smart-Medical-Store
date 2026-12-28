@@ -14,11 +14,16 @@ import { sendEmailVerification, signOut } from "firebase/auth";
 import { doc, onSnapshot, getDoc } from "firebase/firestore";
 
 import { auth, firestore } from "../database/cloud/firebase";
+import { stopTenantSyncScheduler } from "../database/cloud/syncScheduler";
 import {
   clearServiceAccess,
   setServiceAccess,
 } from "../database/local/serviceAccess";
 import { acceptStaffInvitation } from "../database/cloud/staffInvitations";
+import { readAppLang, t } from "../utils/i18n";
+import { ACCESS_GATE_DICT } from "../utils/i18nShellAdmin";
+import { translateDict, useModuleT } from "../utils/useAppLang";
+import { localizeError } from "../utils/errorLocalization";
 import type { StoreRole } from "../types/domain";
 import StoreRegistrationForm from "./StoreRegistrationForm";
 
@@ -84,6 +89,7 @@ export default function AccessGate({
   const [joinError, setJoinError] = useState("");
   const [verifyNotice, setVerifyNotice] = useState("");
   const [verifyBusy, setVerifyBusy] = useState(false);
+  const { lang, tx } = useModuleT(ACCESS_GATE_DICT);
 
   const activeCleanupRef = useRef<(() => void) | null>(null);
   const signingOutRef = useRef(false);
@@ -108,13 +114,13 @@ export default function AccessGate({
     let tenantReady = false;
 
     const showError = () => {
+      stopTenantSyncScheduler();
       clearServiceAccess();
 
       if (!cancelled) {
         setState({
           status: "error",
-          message:
-            "We could not verify your account permissions. Please check your connection and try again.",
+          message: t("gateErrVerifyPermissions", readAppLang()),
         });
       }
     };
@@ -138,18 +144,21 @@ export default function AccessGate({
       const profile = latestProfile;
 
       if (profile.status === "suspended") {
+        stopTenantSyncScheduler();
         clearServiceAccess();
         setState({ status: "suspended" });
         return;
       }
 
       if (profile.status === "rejected") {
+        stopTenantSyncScheduler();
         clearServiceAccess();
         setState({ status: "rejected" });
         return;
       }
 
       if (profile.status !== "active") {
+        stopTenantSyncScheduler();
         clearServiceAccess();
         setState({ status: "pending" });
         return;
@@ -158,12 +167,14 @@ export default function AccessGate({
       const tenantId = profile.tenantId;
 
       if (typeof tenantId !== "string" || !tenantId.trim()) {
+        stopTenantSyncScheduler();
         clearServiceAccess();
         setState({ status: "pending" });
         return;
       }
 
       if (tenantId !== currentTenantId) {
+        stopTenantSyncScheduler();
         clearServiceAccess();
         currentTenantId = tenantId;
         stopStoreListeners();
@@ -183,6 +194,7 @@ export default function AccessGate({
             if (cancelled) return;
 
             if (!snapshot.exists()) {
+              stopTenantSyncScheduler();
               clearServiceAccess();
               setState({ status: "pending" });
               return;
@@ -205,6 +217,7 @@ export default function AccessGate({
             if (cancelled) return;
 
             if (!snapshot.exists()) {
+              stopTenantSyncScheduler();
               clearServiceAccess();
               setState({ status: "pending" });
               return;
@@ -231,6 +244,7 @@ export default function AccessGate({
         latestMember.status === "suspended" ||
         latestTenant.status === "suspended"
       ) {
+        stopTenantSyncScheduler();
         clearServiceAccess();
         setState({ status: "suspended" });
         return;
@@ -241,12 +255,14 @@ export default function AccessGate({
         typeof latestMember.role !== "string" ||
         !validRoles.includes(latestMember.role as StoreRole)
       ) {
+        stopTenantSyncScheduler();
         clearServiceAccess();
         setState({ status: "pending" });
         return;
       }
 
       if (latestTenant.status !== "active") {
+        stopTenantSyncScheduler();
         clearServiceAccess();
         setState({ status: "suspended" });
         return;
@@ -259,7 +275,11 @@ export default function AccessGate({
         tenantName:
           typeof latestTenant.name === "string"
             ? latestTenant.name
-            : "My Store",
+            : translateDict(
+                ACCESS_GATE_DICT,
+                "fallbackStoreName",
+                readAppLang(),
+              ),
         role: latestMember.role as StoreRole,
       };
 
@@ -293,6 +313,7 @@ export default function AccessGate({
           adminSnapshot.exists() &&
           adminSnapshot.data().status === "active"
         ) {
+          stopTenantSyncScheduler();
           clearServiceAccess();
 
           setState({
@@ -315,6 +336,7 @@ export default function AccessGate({
             if (cancelled) return;
 
             if (!snapshot.exists()) {
+              stopTenantSyncScheduler();
               clearServiceAccess();
               stopStoreListeners();
               latestProfile = null;
@@ -345,6 +367,7 @@ export default function AccessGate({
 
     const cleanup = () => {
       cancelled = true;
+      stopTenantSyncScheduler();
       clearServiceAccess();
       unsubscribeProfile?.();
       unsubscribeProfile = undefined;
@@ -364,6 +387,7 @@ export default function AccessGate({
     signingOutRef.current = true;
     activeCleanupRef.current?.();
     activeCleanupRef.current = null;
+    stopTenantSyncScheduler();
     clearServiceAccess();
 
     if (auth) {
@@ -378,7 +402,7 @@ export default function AccessGate({
     const cleanInvitationId = invitationId.trim();
 
     if (!cleanStoreId || !cleanInvitationId) {
-      setJoinError("Please enter both Store ID and Invitation ID.");
+      setJoinError(t("gateErrMissingInviteFields", lang));
       return;
     }
 
@@ -396,9 +420,7 @@ export default function AccessGate({
       console.error("Store invitation acceptance failed:", error);
 
       setJoinError(
-        error instanceof Error
-          ? error.message
-          : "Unable to join this store. Please verify your invitation details."
+        localizeError(error, lang, t("gateErrJoinFailed", lang))
       );
     } finally {
       setJoining(false);
@@ -409,7 +431,7 @@ export default function AccessGate({
     return (
       <div className="auth-loading">
         <div className="auth-spinner" />
-        <span>Verifying your store access...</span>
+        <span>{t("gateVerifyingAccess", lang)}</span>
       </div>
     );
   }
@@ -420,9 +442,9 @@ export default function AccessGate({
       setVerifyNotice("");
       try {
         await sendEmailVerification(user);
-        setVerifyNotice("Verification email sent. Please check your inbox and spam folder.");
+        setVerifyNotice(t("gateVerifyEmailSent", lang));
       } catch {
-        setVerifyNotice("Could not send verification email right now. Please try again shortly.");
+        setVerifyNotice(t("gateVerifyEmailSendFailed", lang));
       } finally {
         setVerifyBusy(false);
       }
@@ -436,10 +458,10 @@ export default function AccessGate({
         if (auth?.currentUser?.emailVerified) {
           setAttempt((value) => value + 1);
         } else {
-          setVerifyNotice("Email is not verified yet. Open the link from your inbox and try again.");
+          setVerifyNotice(t("gateVerifyEmailNotYet", lang));
         }
       } catch {
-        setVerifyNotice("Unable to refresh account status. Please try again.");
+        setVerifyNotice(t("gateVerifyEmailRefreshFailed", lang));
       } finally {
         setVerifyBusy(false);
       }
@@ -455,13 +477,12 @@ export default function AccessGate({
               onClick={handleSignOut}
               disabled={verifyBusy}
             >
-              <span aria-hidden="true">←</span> Back to sign in
+              <span aria-hidden="true">←</span> {t("backToSignIn", lang)}
             </button>
           </div>
-          <h2>Verify your email address</h2>
+          <h2>{t("gateVerifyEmailTitle", lang)}</h2>
           <p>
-            Before registering a store or accepting a staff invitation, please
-            verify <strong>{user.email}</strong>.
+            {tx("verifyEmailBody", { email: user.email ?? "" })}
           </p>
           {verifyNotice && (
             <div className="sms-banner tone-info" role="status">
@@ -477,7 +498,7 @@ export default function AccessGate({
               onClick={() => void handleRefreshVerification()}
               disabled={verifyBusy}
             >
-              {verifyBusy ? "Checking..." : "I have verified — continue"}
+              {verifyBusy ? tx("checking") : tx("verifiedContinue")}
             </button>
             <button
               type="button"
@@ -485,7 +506,7 @@ export default function AccessGate({
               onClick={() => void handleResend()}
               disabled={verifyBusy}
             >
-              Resend verification email
+              {tx("resendVerification")}
             </button>
             <button
               type="button"
@@ -493,7 +514,7 @@ export default function AccessGate({
               onClick={handleSignOut}
               disabled={verifyBusy}
             >
-              Sign out and switch account
+              {t("switchAccount", lang)}
             </button>
           </div>
         </div>
@@ -516,24 +537,22 @@ export default function AccessGate({
                 }}
                 disabled={joining}
               >
-                <span aria-hidden="true">←</span> Back to registration
+                <span aria-hidden="true">←</span> {tx("backToRegistration")}
               </button>
             </div>
-            <h2>Join an existing store</h2>
-            <p>
-              Enter the Store ID and Invitation ID shared by your Store Owner.
-            </p>
+            <h2>{tx("joinTitle")}</h2>
+            <p>{tx("joinSubtitle")}</p>
 
             <form
               onSubmit={handleJoinStore}
               style={{ display: "grid", gap: 15, marginTop: 18 }}
             >
               <label className="sms-gate-label">
-                Store ID
+                {tx("storeIdLabel")}
                 <input
                   value={storeId}
                   onChange={(event) => setStoreId(event.target.value)}
-                  placeholder="Enter Store ID"
+                  placeholder={tx("storeIdPlaceholder")}
                   required
                   disabled={joining}
                   className="sms-gate-input"
@@ -541,11 +560,11 @@ export default function AccessGate({
               </label>
 
               <label className="sms-gate-label">
-                Invitation ID
+                {tx("invitationIdLabel")}
                 <input
                   value={invitationId}
                   onChange={(event) => setInvitationId(event.target.value)}
-                  placeholder="Enter Invitation ID"
+                  placeholder={tx("invitationIdPlaceholder")}
                   required
                   disabled={joining}
                   className="sms-gate-input"
@@ -561,7 +580,7 @@ export default function AccessGate({
               )}
 
               <button type="submit" className="sms-btn-primary" disabled={joining}>
-                {joining ? "Joining store..." : "Accept invitation"}
+                {joining ? tx("joiningStore") : tx("acceptInvitation")}
               </button>
 
               <button
@@ -573,7 +592,7 @@ export default function AccessGate({
                 }}
                 disabled={joining}
               >
-                Back to registration
+                {tx("backToRegistration")}
               </button>
             </form>
 
@@ -584,7 +603,7 @@ export default function AccessGate({
                 onClick={handleSignOut}
                 disabled={joining}
               >
-                ← Back to sign in (switch account)
+                ← {t("backToSignIn", lang)}
               </button>
             </div>
           </div>
@@ -615,28 +634,25 @@ export default function AccessGate({
               className="sms-gate-back-btn"
               onClick={handleSignOut}
             >
-              <span aria-hidden="true">←</span> Back to sign in
+              <span aria-hidden="true">←</span> {t("backToSignIn", lang)}
             </button>
           </div>
-          <h2>Account awaiting approval</h2>
-          <p>
-            Your account has been created, but store access has not
-            been approved yet. Contact your Store Owner or platform administrator.
-          </p>
+          <h2>{t("gatePendingTitle", lang)}</h2>
+          <p>{tx("pendingBody")}</p>
           <div style={{ display: "grid", gap: 10 }}>
             <button
               type="button"
               className="sms-btn-primary"
               onClick={() => setAttempt((value) => value + 1)}
             >
-              Check again
+              {t("gateCheckAgain", lang)}
             </button>
             <button
               type="button"
               className="sms-btn-secondary"
               onClick={handleSignOut}
             >
-              Sign out and switch account
+              {t("switchAccount", lang)}
             </button>
           </div>
         </div>
@@ -654,20 +670,17 @@ export default function AccessGate({
               className="sms-gate-back-btn"
               onClick={handleSignOut}
             >
-              <span aria-hidden="true">←</span> Back to sign in
+              <span aria-hidden="true">←</span> {t("backToSignIn", lang)}
             </button>
           </div>
-          <h2>Store application rejected</h2>
-          <p>
-            Your registration request was not approved. Please contact
-            platform support for clarification.
-          </p>
+          <h2>{t("gateRejectedTitle", lang)}</h2>
+          <p>{tx("rejectedBody")}</p>
           <button
             type="button"
             className="sms-btn-secondary"
             onClick={handleSignOut}
           >
-            Sign out and switch account
+            {t("switchAccount", lang)}
           </button>
         </div>
       </div>
@@ -684,20 +697,17 @@ export default function AccessGate({
               className="sms-gate-back-btn"
               onClick={handleSignOut}
             >
-              <span aria-hidden="true">←</span> Back to sign in
+              <span aria-hidden="true">←</span> {t("backToSignIn", lang)}
             </button>
           </div>
-          <h2>Account access suspended</h2>
-          <p>
-            Your account or store access is currently suspended.
-            Please contact the administrator.
-          </p>
+          <h2>{t("gateSuspendedTitle", lang)}</h2>
+          <p>{tx("suspendedBody")}</p>
           <button
             type="button"
             className="sms-btn-secondary"
             onClick={handleSignOut}
           >
-            Sign out and switch account
+            {t("switchAccount", lang)}
           </button>
         </div>
       </div>
@@ -714,10 +724,10 @@ export default function AccessGate({
               className="sms-gate-back-btn"
               onClick={handleSignOut}
             >
-              <span aria-hidden="true">←</span> Back to sign in
+              <span aria-hidden="true">←</span> {t("backToSignIn", lang)}
             </button>
           </div>
-          <h2>Access verification failed</h2>
+          <h2>{t("gateErrorTitle", lang)}</h2>
           <p>{state.message}</p>
           <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
             <button
@@ -725,14 +735,14 @@ export default function AccessGate({
               className="sms-btn-primary"
               onClick={() => setAttempt((value) => value + 1)}
             >
-              Retry
+              {t("retry", lang)}
             </button>
             <button
               type="button"
               className="sms-btn-secondary"
               onClick={handleSignOut}
             >
-              Sign out and switch account
+              {t("switchAccount", lang)}
             </button>
           </div>
         </div>

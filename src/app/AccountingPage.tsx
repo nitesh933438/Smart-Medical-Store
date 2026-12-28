@@ -41,6 +41,9 @@ import {
 } from "../database/local/financialReportsService";
 import { formatLocalDateKey } from "../utils/format";
 import { parseRupeesToPaise } from "../utils/gst";
+import { ACCOUNTING_DICT } from "../utils/i18nFinanceReports";
+import { useModuleT } from "../utils/useAppLang";
+import { logAndLocalizeError } from "../utils/errorLocalization";
 import type {
   AccountGroup,
   AccountRecord,
@@ -61,27 +64,31 @@ interface DraftLineInput {
   description: string;
 }
 
-const SUBTYPE_OPTIONS: { group: AccountGroup; subType: AccountSubType; label: string }[] = [
-  { group: "asset", subType: "cash", label: "Cash Drawer" },
-  { group: "asset", subType: "bank", label: "Bank Account" },
-  { group: "asset", subType: "receivable", label: "Receivable" },
-  { group: "asset", subType: "inventory", label: "Inventory" },
-  { group: "asset", subType: "fixed_asset", label: "Fixed Asset / Equipment" },
-  { group: "asset", subType: "supplier_advance", label: "Supplier Advance" },
-  { group: "liability", subType: "payable", label: "Accounts Payable" },
-  { group: "liability", subType: "accrued_liability", label: "Accrued Liability / Loan" },
-  { group: "liability", subType: "customer_advance", label: "Customer Advance" },
-  { group: "equity", subType: "capital", label: "Capital" },
-  { group: "equity", subType: "retained_earnings", label: "Retained Earnings" },
-  { group: "income", subType: "sales_revenue", label: "Sales Revenue" },
-  { group: "income", subType: "other_income", label: "Other Income" },
-  { group: "expense", subType: "operating_expense", label: "Operating Expense" },
-  { group: "expense", subType: "cogs", label: "Cost of Goods Sold" },
-  { group: "expense", subType: "round_off", label: "Round Off / Misc Expense" },
+const SUBTYPE_OPTIONS: {
+  group: AccountGroup;
+  subType: AccountSubType;
+  labelKey: keyof typeof ACCOUNTING_DICT;
+}[] = [
+  { group: "asset", subType: "cash", labelKey: "subCash" },
+  { group: "asset", subType: "bank", labelKey: "subBank" },
+  { group: "asset", subType: "receivable", labelKey: "subReceivable" },
+  { group: "asset", subType: "inventory", labelKey: "subInventory" },
+  { group: "asset", subType: "fixed_asset", labelKey: "subFixedAsset" },
+  { group: "asset", subType: "supplier_advance", labelKey: "subSupplierAdvance" },
+  { group: "liability", subType: "payable", labelKey: "subPayable" },
+  { group: "liability", subType: "accrued_liability", labelKey: "subAccruedLiability" },
+  { group: "liability", subType: "customer_advance", labelKey: "subCustomerAdvance" },
+  { group: "equity", subType: "capital", labelKey: "subCapital" },
+  { group: "equity", subType: "retained_earnings", labelKey: "subRetainedEarnings" },
+  { group: "income", subType: "sales_revenue", labelKey: "subSalesRevenue" },
+  { group: "income", subType: "other_income", labelKey: "subOtherIncome" },
+  { group: "expense", subType: "operating_expense", labelKey: "subOperatingExpense" },
+  { group: "expense", subType: "cogs", labelKey: "subCogs" },
+  { group: "expense", subType: "round_off", labelKey: "subRoundOff" },
 ];
 
-function money(paise: number): string {
-  return (paise / 100).toLocaleString("en-IN", {
+function money(paise: number, locale = "en-IN"): string {
+  return (paise / 100).toLocaleString(locale, {
     style: "currency",
     currency: "INR",
     maximumFractionDigits: 2,
@@ -96,6 +103,39 @@ function emptyDraftLines(): DraftLineInput[] {
 }
 
 export default function AccountingPage() {
+  const { lang, tx } = useModuleT(ACCOUNTING_DICT);
+  const locale = lang === "hi" ? "hi-IN" : "en-IN";
+  const fmtMoney = (paise: number) => money(paise, locale);
+
+  const groupLabel = (group: AccountGroup) => {
+    switch (group) {
+      case "asset":
+        return tx("groupAssetSingular");
+      case "liability":
+        return tx("groupLiabilitySingular");
+      case "equity":
+        return tx("groupEquitySingular");
+      case "income":
+        return tx("groupIncomeSingular");
+      case "expense":
+        return tx("groupExpenseSingular");
+    }
+  };
+
+  const normalLabel = (normal: string) =>
+    normal === "debit" ? tx("normalDebit") : tx("normalCredit");
+
+  const journalStatusLabel = (status: JournalEntryStatus) => {
+    switch (status) {
+      case "posted":
+        return tx("statusPosted");
+      case "draft":
+        return tx("statusDraft");
+      case "reversed":
+        return tx("statusReversed");
+    }
+  };
+
   const { access } = useStoreAccess();
   const tenantId = access.tenantId;
   const userId = access.userId;
@@ -205,11 +245,11 @@ export default function AccountingPage() {
       setJournals(journalRows);
       setIntegrity(integrityReport);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to load accounting ledger.");
+      setError(logAndLocalizeError("AccountingPage.load", err, lang, tx("errLoad")));
     } finally {
       setLoading(false);
     }
-  }, [tenantId, userId]);
+  }, [tenantId, userId, tx]);
 
   useEffect(() => {
     void loadData();
@@ -265,11 +305,11 @@ export default function AccountingPage() {
       const dr = line.debitRupees.trim() ? parseRupeesToPaise(line.debitRupees) : 0;
       const cr = line.creditRupees.trim() ? parseRupeesToPaise(line.creditRupees) : 0;
       if (dr === null || cr === null || dr < 0 || cr < 0) {
-        lineError = "Amounts must be non-negative values up to 2 decimal places.";
+        lineError = tx("errLineAmounts");
         continue;
       }
       if (dr > 0 && cr > 0) {
-        lineError = "Each line may have either a Debit or a Credit, never both.";
+        lineError = tx("errLineBothSides");
       }
       debitPaise += dr;
       creditPaise += cr;
@@ -283,7 +323,7 @@ export default function AccountingPage() {
       jeLines.every((l) => Boolean(l.accountId) && ((parseRupeesToPaise(l.debitRupees || "0") ?? 0) > 0) !== ((parseRupeesToPaise(l.creditRupees || "0") ?? 0) > 0));
 
     return { debitPaise, creditPaise, balanced, lineError };
-  }, [jeLines]);
+  }, [jeLines, tx]);
 
   async function handleCreateAccount(e: FormEvent) {
     e.preventDefault();
@@ -293,7 +333,7 @@ export default function AccountingPage() {
       ? parseRupeesToPaise(accOpeningRupees)
       : 0;
     if (openingPaise === null || openingPaise < 0) {
-      setError("Opening balance must be a valid non-negative rupee amount.");
+      setError(tx("errOpeningInvalid"));
       return;
     }
 
@@ -317,10 +357,10 @@ export default function AccountingPage() {
       setAccName("");
       setAccDesc("");
       setAccOpeningRupees("0");
-      setNotice(`Created account ${created.code} ${created.name}.`);
+      setNotice(tx("noticeCreatedAccount", { code: created.code, name: created.name }));
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create account.");
+      setError(logAndLocalizeError("AccountingPage.createAccount", err, lang, tx("errCreateAccount")));
     } finally {
       setBusy(false);
     }
@@ -339,11 +379,15 @@ export default function AccountingPage() {
         userId,
       );
       setNotice(
-        `${acc.code} ${acc.name} marked ${acc.isActive ? "inactive" : "active"}.`,
+        tx("noticeAccountStatus", {
+          code: acc.code,
+          name: acc.name,
+          status: acc.isActive ? tx("statusInactiveLower") : tx("statusActiveLower"),
+        }),
       );
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to update account status.");
+      setError(logAndLocalizeError("AccountingPage.updateAccountStatus", err, lang, tx("errUpdateAccountStatus")));
     } finally {
       setBusy(false);
     }
@@ -363,10 +407,10 @@ export default function AccountingPage() {
         userId,
       );
       setEditingAcc(null);
-      setNotice(`Updated account ${updated.code} ${updated.name}.`);
+      setNotice(tx("noticeUpdatedAccount", { code: updated.code, name: updated.name }));
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update account.");
+      setError(logAndLocalizeError("AccountingPage.updateAccount", err, lang, tx("errUpdateAccount")));
     } finally {
       setBusy(false);
     }
@@ -377,7 +421,7 @@ export default function AccountingPage() {
     if (!tenantId || !userId || !openingTarget || !canEditCoa) return;
     const nextPaise = parseRupeesToPaise(openingRupees);
     if (nextPaise === null || nextPaise < 0) {
-      setError("Enter a valid non-negative rupee amount.");
+      setError(tx("errValidRupeeAmount"));
       return;
     }
 
@@ -396,12 +440,16 @@ export default function AccountingPage() {
       setOpeningTarget(null);
       setNotice(
         res.journalEntry
-          ? `Adjusted opening balance for ${res.account.code} ${res.account.name} via ${res.journalEntry.entryNumber}.`
-          : `Opening balance for ${res.account.code} unchanged.`,
+          ? tx("noticeOpeningAdjusted", {
+              code: res.account.code,
+              name: res.account.name,
+              entryNumber: res.journalEntry.entryNumber,
+            })
+          : tx("noticeOpeningUnchanged", { code: res.account.code }),
       );
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to adjust opening balance.");
+      setError(logAndLocalizeError("AccountingPage.adjustOpening", err, lang, tx("errAdjustOpening")));
     } finally {
       setBusy(false);
     }
@@ -441,13 +489,13 @@ export default function AccountingPage() {
     const linesPayload = [];
     for (const line of jeLines) {
       if (!line.accountId) {
-        setError("Every journal line must have an account selected.");
+        setError(tx("errLineSelectAccount"));
         return;
       }
       const dr = line.debitRupees.trim() ? parseRupeesToPaise(line.debitRupees) : 0;
       const cr = line.creditRupees.trim() ? parseRupeesToPaise(line.creditRupees) : 0;
       if (dr === null || cr === null) {
-        setError("Check line amounts — enter valid rupee values.");
+        setError(tx("errCheckLineAmounts"));
         return;
       }
       linesPayload.push({
@@ -476,9 +524,9 @@ export default function AccountingPage() {
         );
         if (postImmediately) {
           const posted = await postDraftJournalEntry(tenantId, updated.id, userId);
-          setNotice(`Updated and posted journal ${posted.entryNumber}.`);
+          setNotice(tx("noticeUpdatedPosted", { entryNumber: posted.entryNumber }));
         } else {
-          setNotice(`Updated draft journal ${updated.entryNumber}.`);
+          setNotice(tx("noticeUpdatedDraft", { entryNumber: updated.entryNumber }));
         }
       } else {
         const created = await createManualJournalEntry({
@@ -492,8 +540,8 @@ export default function AccountingPage() {
         });
         setNotice(
           created.status === "posted"
-            ? `Posted manual journal ${created.entryNumber}.`
-            : `Saved draft journal ${created.entryNumber}.`,
+            ? tx("noticePostedManual", { entryNumber: created.entryNumber })
+            : tx("noticeSavedDraft", { entryNumber: created.entryNumber }),
         );
       }
 
@@ -501,7 +549,7 @@ export default function AccountingPage() {
       setEditingDraft(null);
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save journal entry.");
+      setError(logAndLocalizeError("AccountingPage.saveJournal", err, lang, tx("errSaveJournal")));
     } finally {
       setBusy(false);
     }
@@ -514,10 +562,10 @@ export default function AccountingPage() {
     setNotice("");
     try {
       const posted = await postDraftJournalEntry(tenantId, entry.id, userId);
-      setNotice(`Posted journal ${posted.entryNumber}.`);
+      setNotice(tx("noticePostedJournal", { entryNumber: posted.entryNumber }));
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to post draft journal.");
+      setError(logAndLocalizeError("AccountingPage.postDraft", err, lang, tx("errPostDraft")));
     } finally {
       setBusy(false);
     }
@@ -530,11 +578,11 @@ export default function AccountingPage() {
     setNotice("");
     try {
       await deleteDraftJournalEntry(tenantId, deleteDraftTarget.id, userId);
-      setNotice(`Deleted draft ${deleteDraftTarget.entryNumber}.`);
+      setNotice(tx("noticeDeletedDraft", { entryNumber: deleteDraftTarget.entryNumber }));
       setDeleteDraftTarget(null);
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to delete draft.");
+      setError(logAndLocalizeError("AccountingPage.deleteDraft", err, lang, tx("errDeleteDraft")));
     } finally {
       setBusy(false);
     }
@@ -557,11 +605,14 @@ export default function AccountingPage() {
       setReverseTarget(null);
       setReverseReason("");
       setNotice(
-        `Reversed ${res.original.entryNumber} with compensating voucher ${res.reversal.entryNumber}.`,
+        tx("noticeReversed", {
+          original: res.original.entryNumber,
+          reversal: res.reversal.entryNumber,
+        }),
       );
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to reverse journal entry.");
+      setError(logAndLocalizeError("AccountingPage.reverse", err, lang, tx("errReverse")));
     } finally {
       setBusy(false);
     }
@@ -575,11 +626,14 @@ export default function AccountingPage() {
     try {
       const res = await backfillAccountingLedger(tenantId, userId, { queueSync: true });
       setNotice(
-        `Backfill complete: ${res.accountsSeeded} account(s) seeded and ${res.journalEntriesCreated} historical journal voucher(s) posted.`,
+        tx("noticeBackfillComplete", {
+          accounts: res.accountsSeeded,
+          entries: res.journalEntriesCreated,
+        }),
       );
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Ledger backfill failed.");
+      setError(logAndLocalizeError("AccountingPage.backfill", err, lang, tx("errBackfill")));
     } finally {
       setBusy(false);
     }
@@ -589,11 +643,9 @@ export default function AccountingPage() {
     <section className="acc-page">
       <div className="acc-heading">
         <div>
-          <span className="acc-eyebrow">DOUBLE-ENTRY ACCOUNTING</span>
-          <h1>Accounting & General Ledger</h1>
-          <p>
-            Immutable double-entry vouchers, Chart of Accounts, and live ledger balance checks in integer paise.
-          </p>
+          <span className="acc-eyebrow">{tx("eyebrow")}</span>
+          <h1>{tx("title")}</h1>
+          <p>{tx("subtitle")}</p>
         </div>
 
         <div className="acc-heading-actions">
@@ -604,7 +656,7 @@ export default function AccountingPage() {
             disabled={loading || busy}
           >
             <RefreshCw size={15} />
-            Refresh
+            {tx("refresh")}
           </button>
 
           {canPost && (
@@ -615,7 +667,7 @@ export default function AccountingPage() {
               disabled={busy || activeAccounts.length < 2}
             >
               <FilePlus2 size={15} />
-              New Journal Entry
+              {tx("newJournalEntry")}
             </button>
           )}
         </div>
@@ -625,7 +677,7 @@ export default function AccountingPage() {
         <div className="acc-alert error" role="alert">
           <AlertTriangle size={16} />
           <span>{error}</span>
-          <button type="button" onClick={() => setError("")} aria-label="Dismiss error">
+          <button type="button" onClick={() => setError("")} aria-label={tx("dismissError")}>
             <X size={15} />
           </button>
         </div>
@@ -635,7 +687,7 @@ export default function AccountingPage() {
         <div className="acc-alert success" role="status">
           <CheckCircle2 size={16} />
           <span>{notice}</span>
-          <button type="button" onClick={() => setNotice("")} aria-label="Dismiss notice">
+          <button type="button" onClick={() => setNotice("")} aria-label={tx("dismissNotice")}>
             <X size={15} />
           </button>
         </div>
@@ -644,32 +696,36 @@ export default function AccountingPage() {
       {integrity && (
         <div className="acc-kpi-grid">
           <article className="acc-kpi">
-            <span>Ledger Accounts</span>
+            <span>{tx("kpiAccounts")}</span>
             <strong>{accounts.length}</strong>
-            <small>{activeAccounts.length} active</small>
+            <small>{tx("kpiActiveCount", { count: activeAccounts.length })}</small>
           </article>
 
           <article className="acc-kpi">
-            <span>Posted Vouchers</span>
+            <span>{tx("kpiPostedVouchers")}</span>
             <strong>{integrity.postedJournalCount}</strong>
-            <small>{journals.filter((j) => j.status === "draft").length} drafts</small>
+            <small>
+              {tx("kpiDraftCount", {
+                count: journals.filter((j) => j.status === "draft").length,
+              })}
+            </small>
           </article>
 
           <article className="acc-kpi">
-            <span>Trial Balance Total</span>
-            <strong>{money(integrity.totalDebitPaise)}</strong>
-            <small>Diff: {money(integrity.trialBalanceDiffPaise)}</small>
+            <span>{tx("kpiTrialBalance")}</span>
+            <strong>{fmtMoney(integrity.totalDebitPaise)}</strong>
+            <small>{tx("kpiDiff", { amount: fmtMoney(integrity.trialBalanceDiffPaise) })}</small>
           </article>
 
           <article className="acc-kpi">
-            <span>Accounting Integrity</span>
+            <span>{tx("kpiIntegrity")}</span>
             <strong className={integrity.isHealthy ? "good" : "warn"}>
-              {integrity.isHealthy ? "Balanced" : "Review Required"}
+              {integrity.isHealthy ? tx("statusBalanced") : tx("statusReviewRequired")}
             </strong>
             <small>
               {integrity.unpostedRecordsCount > 0
-                ? `${integrity.unpostedRecordsCount} legacy operational record(s) unposted`
-                : `${integrity.unbalancedEntries.length} unbalanced voucher(s)`}
+                ? tx("kpiUnpostedRecords", { count: integrity.unpostedRecordsCount })
+                : tx("kpiUnbalancedVouchers", { count: integrity.unbalancedEntries.length })}
             </small>
           </article>
         </div>
@@ -683,7 +739,7 @@ export default function AccountingPage() {
           className={tab === "coa" ? "active" : ""}
           onClick={() => setTab("coa")}
         >
-          Chart of Accounts
+          {tx("tabCoa")}
         </button>
         <button
           type="button"
@@ -692,7 +748,7 @@ export default function AccountingPage() {
           className={tab === "journals" ? "active" : ""}
           onClick={() => setTab("journals")}
         >
-          Journal Entries ({journals.length})
+          {tx("tabJournals", { count: journals.length })}
         </button>
         <button
           type="button"
@@ -701,12 +757,12 @@ export default function AccountingPage() {
           className={tab === "integrity" ? "active" : ""}
           onClick={() => setTab("integrity")}
         >
-          Integrity & Backfill
+          {tx("tabIntegrity")}
         </button>
       </div>
 
       {loading ? (
-        <div className="acc-panel acc-empty">Loading accounting books...</div>
+        <div className="acc-panel acc-empty">{tx("loadingBooks")}</div>
       ) : tab === "coa" ? (
         <section className="acc-panel">
           <div className="acc-toolbar">
@@ -715,18 +771,18 @@ export default function AccountingPage() {
                 type="search"
                 value={coaSearch}
                 onChange={(e) => setCoaSearch(e.target.value)}
-                placeholder="Search account code or name..."
+                placeholder={tx("searchCoaPlaceholder")}
               />
               <select
                 value={groupFilter}
                 onChange={(e) => setGroupFilter(e.target.value as AccountGroup | "all")}
               >
-                <option value="all">All groups</option>
-                <option value="asset">Assets</option>
-                <option value="liability">Liabilities</option>
-                <option value="equity">Equity</option>
-                <option value="income">Income</option>
-                <option value="expense">Expenses</option>
+                <option value="all">{tx("groupAll")}</option>
+                <option value="asset">{tx("groupAssets")}</option>
+                <option value="liability">{tx("groupLiabilities")}</option>
+                <option value="equity">{tx("groupEquity")}</option>
+                <option value="income">{tx("groupIncome")}</option>
+                <option value="expense">{tx("groupExpenses")}</option>
               </select>
             </div>
 
@@ -740,7 +796,7 @@ export default function AccountingPage() {
                 }}
               >
                 <Plus size={15} />
-                Add Custom Account
+                {tx("addCustomAccount")}
               </button>
             )}
           </div>
@@ -749,13 +805,13 @@ export default function AccountingPage() {
             <table className="acc-table">
               <thead>
                 <tr>
-                  <th>Code</th>
-                  <th>Account Name</th>
-                  <th>Group</th>
-                  <th>Normal</th>
-                  <th>Opening Balance</th>
-                  <th>Status</th>
-                  {canManage && <th>Actions</th>}
+                  <th>{tx("colCode")}</th>
+                  <th>{tx("colAccountName")}</th>
+                  <th>{tx("colGroup")}</th>
+                  <th>{tx("colNormal")}</th>
+                  <th>{tx("colOpeningBalance")}</th>
+                  <th>{tx("colStatus")}</th>
+                  {canManage && <th>{tx("colActions")}</th>}
                 </tr>
               </thead>
               <tbody>
@@ -766,16 +822,16 @@ export default function AccountingPage() {
                       <strong>{acc.name}</strong>
                       {acc.description && <small className="acc-sub">{acc.description}</small>}
                     </td>
-                    <td className="cap">{acc.group}</td>
-                    <td className="cap">{acc.normalBalance}</td>
-                    <td className="num">{money(acc.openingBalancePaise)}</td>
+                    <td className="cap">{groupLabel(acc.group)}</td>
+                    <td className="cap">{normalLabel(acc.normalBalance)}</td>
+                    <td className="num">{fmtMoney(acc.openingBalancePaise)}</td>
                     <td>
                       <span className={`acc-status ${acc.isActive ? "active" : "inactive"}`}>
-                        {acc.isActive ? "Active" : "Inactive"}
+                        {acc.isActive ? tx("statusActive") : tx("statusInactive")}
                       </span>
                       {acc.isSystem && (
-                        <span className="acc-system-tag" title="System control account">
-                          <Lock size={11} /> System
+                        <span className="acc-system-tag" title={tx("systemControlTitle")}>
+                          <Lock size={11} /> {tx("systemTag")}
                         </span>
                       )}
                     </td>
@@ -792,7 +848,7 @@ export default function AccountingPage() {
                                   setEditAccDesc(acc.description ?? "");
                                 }}
                               >
-                                Rename
+                                {tx("btnRename")}
                               </button>
                               <button
                                 type="button"
@@ -803,7 +859,7 @@ export default function AccountingPage() {
                                   setOpeningReason("");
                                 }}
                               >
-                                Opening Bal
+                                {tx("btnOpeningBal")}
                               </button>
                               {!acc.isSystem && (
                                 <button
@@ -811,7 +867,7 @@ export default function AccountingPage() {
                                   onClick={() => void handleToggleActive(acc)}
                                   disabled={busy}
                                 >
-                                  {acc.isActive ? "Deactivate" : "Activate"}
+                                  {acc.isActive ? tx("btnDeactivate") : tx("btnActivate")}
                                 </button>
                               )}
                             </>
@@ -835,17 +891,17 @@ export default function AccountingPage() {
                   setJournalStatusFilter(e.target.value as JournalEntryStatus | "all")
                 }
               >
-                <option value="all">All statuses</option>
-                <option value="posted">Posted</option>
-                <option value="draft">Draft</option>
-                <option value="reversed">Reversed</option>
+                <option value="all">{tx("filterAllStatuses")}</option>
+                <option value="posted">{tx("statusPosted")}</option>
+                <option value="draft">{tx("statusDraft")}</option>
+                <option value="reversed">{tx("statusReversed")}</option>
               </select>
 
               <select
                 value={journalAccountFilter}
                 onChange={(e) => setJournalAccountFilter(e.target.value)}
               >
-                <option value="">All accounts</option>
+                <option value="">{tx("filterAllAccounts")}</option>
                 {accounts.map((acc) => (
                   <option key={acc.id} value={acc.id}>
                     {acc.code} · {acc.name}
@@ -855,13 +911,13 @@ export default function AccountingPage() {
 
               <input
                 type="date"
-                aria-label="From date"
+                aria-label={tx("ariaFromDate")}
                 value={journalStartDate}
                 onChange={(e) => setJournalStartDate(e.target.value)}
               />
               <input
                 type="date"
-                aria-label="To date"
+                aria-label={tx("ariaToDate")}
                 value={journalEndDate}
                 onChange={(e) => setJournalEndDate(e.target.value)}
               />
@@ -871,8 +927,8 @@ export default function AccountingPage() {
           {filteredJournals.length === 0 ? (
             <div className="acc-empty">
               <BookOpenCheck size={28} />
-              <strong>No journal entries match these filters</strong>
-              <p>Sales, purchases, returns, expenses, payments, and manual vouchers appear here.</p>
+              <strong>{tx("noJournalsTitle")}</strong>
+              <p>{tx("noJournalsDesc")}</p>
             </div>
           ) : (
             <div className="acc-journal-list">
@@ -888,14 +944,18 @@ export default function AccountingPage() {
                       {entry.referenceNumber && (
                         <>
                           <span className="acc-dot">·</span>
-                          <span className="mono">Ref: {entry.referenceNumber}</span>
+                          <span className="mono">
+                            {tx("refPrefix", { ref: entry.referenceNumber })}
+                          </span>
                         </>
                       )}
                     </div>
 
                     <div className="acc-journal-badges">
-                      <span className={`acc-status ${entry.status}`}>{entry.status}</span>
-                      <strong className="num">{money(entry.totalDebitPaise)}</strong>
+                      <span className={`acc-status ${entry.status}`}>
+                        {journalStatusLabel(entry.status)}
+                      </span>
+                      <strong className="num">{fmtMoney(entry.totalDebitPaise)}</strong>
                     </div>
                   </header>
 
@@ -903,17 +963,17 @@ export default function AccountingPage() {
 
                   {entry.reversalReason && (
                     <p className="acc-reversal-note">
-                      Reversed: {entry.reversalReason}
+                      {tx("reversedPrefix", { reason: entry.reversalReason })}
                     </p>
                   )}
 
                   <table className="acc-lines-table">
                     <thead>
                       <tr>
-                        <th>Account</th>
-                        <th>Description / Party</th>
-                        <th className="num">Debit (₹)</th>
-                        <th className="num">Credit (₹)</th>
+                        <th>{tx("colAccount")}</th>
+                        <th>{tx("colDescParty")}</th>
+                        <th className="num">{tx("colDebitInr")}</th>
+                        <th className="num">{tx("colCreditInr")}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -927,10 +987,10 @@ export default function AccountingPage() {
                             {line.description || "—"}
                           </td>
                           <td className="num">
-                            {line.debitPaise > 0 ? money(line.debitPaise) : "—"}
+                            {line.debitPaise > 0 ? fmtMoney(line.debitPaise) : "—"}
                           </td>
                           <td className="num">
-                            {line.creditPaise > 0 ? money(line.creditPaise) : "—"}
+                            {line.creditPaise > 0 ? fmtMoney(line.creditPaise) : "—"}
                           </td>
                         </tr>
                       ))}
@@ -946,7 +1006,7 @@ export default function AccountingPage() {
                             onClick={() => openEditDraftModal(entry)}
                             disabled={busy}
                           >
-                            Edit Draft
+                            {tx("btnEditDraft")}
                           </button>
                           <button
                             type="button"
@@ -954,7 +1014,7 @@ export default function AccountingPage() {
                             onClick={() => void handlePostDraft(entry)}
                             disabled={busy}
                           >
-                            Post Voucher
+                            {tx("btnPostVoucher")}
                           </button>
                           <button
                             type="button"
@@ -962,7 +1022,7 @@ export default function AccountingPage() {
                             onClick={() => setDeleteDraftTarget(entry)}
                             disabled={busy}
                           >
-                            <Trash2 size={13} /> Delete Draft
+                            <Trash2 size={13} /> {tx("btnDeleteDraft")}
                           </button>
                         </>
                       )}
@@ -981,7 +1041,7 @@ export default function AccountingPage() {
                           }}
                           disabled={busy}
                         >
-                          <RotateCcw size={13} /> Reverse Voucher
+                          <RotateCcw size={13} /> {tx("btnReverseVoucher")}
                         </button>
                       )}
                     </footer>
@@ -995,10 +1055,8 @@ export default function AccountingPage() {
         <section className="acc-panel">
           <div className="acc-toolbar">
             <div>
-              <h2>Ledger Integrity & Historical Backfill</h2>
-              <p>
-                Checks posted voucher balance equality, Trial Balance equality, Balance Sheet equilibrium, and legacy operational coverage.
-              </p>
+              <h2>{tx("integrityTitle")}</h2>
+              <p>{tx("integrityDesc")}</p>
             </div>
             {canEditCoa && (
               <button
@@ -1008,7 +1066,7 @@ export default function AccountingPage() {
                 disabled={busy}
               >
                 <RefreshCw size={15} />
-                Backfill Historical Ledger
+                {tx("btnBackfill")}
               </button>
             )}
           </div>
@@ -1016,27 +1074,27 @@ export default function AccountingPage() {
           {integrity && (
             <div className="acc-integrity-grid">
               <div>
-                <span>Total Posted Debits</span>
-                <strong className="num">{money(integrity.totalDebitPaise)}</strong>
+                <span>{tx("lblTotalDebits")}</span>
+                <strong className="num">{fmtMoney(integrity.totalDebitPaise)}</strong>
               </div>
               <div>
-                <span>Total Posted Credits</span>
-                <strong className="num">{money(integrity.totalCreditPaise)}</strong>
+                <span>{tx("lblTotalCredits")}</span>
+                <strong className="num">{fmtMoney(integrity.totalCreditPaise)}</strong>
               </div>
               <div>
-                <span>Trial Balance Difference</span>
-                <strong className="num">{money(integrity.trialBalanceDiffPaise)}</strong>
+                <span>{tx("lblTrialDiff")}</span>
+                <strong className="num">{fmtMoney(integrity.trialBalanceDiffPaise)}</strong>
               </div>
               <div>
-                <span>Balance Sheet Balanced</span>
-                <strong>{integrity.balanceSheetBalanced ? "Yes" : "No"}</strong>
+                <span>{tx("lblBsBalanced")}</span>
+                <strong>{integrity.balanceSheetBalanced ? tx("yes") : tx("no")}</strong>
               </div>
               <div>
-                <span>Unbalanced Entries</span>
+                <span>{tx("lblUnbalancedEntries")}</span>
                 <strong>{integrity.unbalancedEntries.length}</strong>
               </div>
               <div>
-                <span>Missing Operational Journals</span>
+                <span>{tx("lblMissingOperational")}</span>
                 <strong>{integrity.unpostedRecordsCount}</strong>
               </div>
             </div>
@@ -1045,7 +1103,7 @@ export default function AccountingPage() {
           {integrity && integrity.warnings.length > 0 && (
             <div className="acc-warnings-box">
               <h3>
-                <ShieldAlert size={16} /> Integrity Diagnostics
+                <ShieldAlert size={16} /> {tx("diagnosticsTitle")}
               </h3>
               <ul>
                 {integrity.warnings.map((w, idx) => (
@@ -1062,33 +1120,33 @@ export default function AccountingPage() {
         <div className="acc-modal-backdrop">
           <section ref={createAccDialogRef} className="acc-modal" role="dialog" aria-modal="true" aria-labelledby="acc-create-account-title">
             <div className="acc-modal-head">
-              <h2 id="acc-create-account-title">Add Custom Account</h2>
-              <button type="button" onClick={() => setShowCreateAcc(false)} aria-label="Close">
+              <h2 id="acc-create-account-title">{tx("createAccountTitle")}</h2>
+              <button type="button" onClick={() => setShowCreateAcc(false)} aria-label={tx("close")}>
                 <X size={18} />
               </button>
             </div>
             <form onSubmit={handleCreateAccount}>
               <div className="acc-form-grid">
                 <label>
-                  Account Code *
+                  {tx("lblAccountCodeReq")}
                   <input
                     required
                     value={accCode}
                     onChange={(e) => setAccCode(e.target.value)}
-                    placeholder="e.g. 1030"
+                    placeholder={tx("phAccountCode")}
                   />
                 </label>
                 <label>
-                  Account Name *
+                  {tx("lblAccountNameReq")}
                   <input
                     required
                     value={accName}
                     onChange={(e) => setAccName(e.target.value)}
-                    placeholder="e.g. HDFC Current Account"
+                    placeholder={tx("phAccountName")}
                   />
                 </label>
                 <label>
-                  Group *
+                  {tx("lblGroupReq")}
                   <select
                     value={accGroup}
                     onChange={(e) => {
@@ -1098,28 +1156,28 @@ export default function AccountingPage() {
                       if (firstSub) setAccSubType(firstSub.subType);
                     }}
                   >
-                    <option value="asset">Asset</option>
-                    <option value="liability">Liability</option>
-                    <option value="equity">Equity</option>
-                    <option value="income">Income</option>
-                    <option value="expense">Expense</option>
+                    <option value="asset">{tx("groupAssetSingular")}</option>
+                    <option value="liability">{tx("groupLiabilitySingular")}</option>
+                    <option value="equity">{tx("groupEquitySingular")}</option>
+                    <option value="income">{tx("groupIncomeSingular")}</option>
+                    <option value="expense">{tx("groupExpenseSingular")}</option>
                   </select>
                 </label>
                 <label>
-                  Sub-Type *
+                  {tx("lblSubTypeReq")}
                   <select
                     value={accSubType}
                     onChange={(e) => setAccSubType(e.target.value as AccountSubType)}
                   >
                     {SUBTYPE_OPTIONS.filter((s) => s.group === accGroup).map((s) => (
                       <option key={s.subType} value={s.subType}>
-                        {s.label}
+                        {tx(s.labelKey)}
                       </option>
                     ))}
                   </select>
                 </label>
                 <label>
-                  Opening Balance (₹)
+                  {tx("lblOpeningInr")}
                   <input
                     type="text"
                     value={accOpeningRupees}
@@ -1128,7 +1186,7 @@ export default function AccountingPage() {
                   />
                 </label>
                 <label>
-                  Opening Date
+                  {tx("lblOpeningDate")}
                   <input
                     type="date"
                     value={accOpeningDate}
@@ -1137,11 +1195,11 @@ export default function AccountingPage() {
                 </label>
               </div>
               <label>
-                Description
+                {tx("lblDescription")}
                 <input
                   value={accDesc}
                   onChange={(e) => setAccDesc(e.target.value)}
-                  placeholder="Optional account description"
+                  placeholder={tx("phDescriptionOpt")}
                 />
               </label>
               <div className="acc-modal-actions">
@@ -1150,10 +1208,10 @@ export default function AccountingPage() {
                   className="acc-secondary-btn"
                   onClick={() => setShowCreateAcc(false)}
                 >
-                  Cancel
+                  {tx("cancel")}
                 </button>
                 <button type="submit" className="acc-primary-btn" disabled={busy}>
-                  Create Account
+                  {tx("btnCreateAccount")}
                 </button>
               </div>
             </form>
@@ -1166,14 +1224,16 @@ export default function AccountingPage() {
         <div className="acc-modal-backdrop">
           <section ref={editAccDialogRef} className="acc-modal" role="dialog" aria-modal="true" aria-labelledby="acc-edit-account-title">
             <div className="acc-modal-head">
-              <h2 id="acc-edit-account-title">Edit Account {editingAcc.code}</h2>
-              <button type="button" onClick={() => setEditingAcc(null)} aria-label="Close">
+              <h2 id="acc-edit-account-title">
+                {tx("editAccountTitle", { code: editingAcc.code })}
+              </h2>
+              <button type="button" onClick={() => setEditingAcc(null)} aria-label={tx("close")}>
                 <X size={18} />
               </button>
             </div>
             <form onSubmit={handleSaveAccountDetails}>
               <label>
-                Account Name *
+                {tx("lblAccountNameReq")}
                 <input
                   required
                   value={editAccName}
@@ -1181,7 +1241,7 @@ export default function AccountingPage() {
                 />
               </label>
               <label>
-                Description
+                {tx("lblDescription")}
                 <input
                   value={editAccDesc}
                   onChange={(e) => setEditAccDesc(e.target.value)}
@@ -1193,10 +1253,10 @@ export default function AccountingPage() {
                   className="acc-secondary-btn"
                   onClick={() => setEditingAcc(null)}
                 >
-                  Cancel
+                  {tx("cancel")}
                 </button>
                 <button type="submit" className="acc-primary-btn" disabled={busy}>
-                  Save Account
+                  {tx("btnSaveAccount")}
                 </button>
               </div>
             </form>
@@ -1209,14 +1269,16 @@ export default function AccountingPage() {
         <div className="acc-modal-backdrop">
           <section ref={openingBalanceDialogRef} className="acc-modal" role="dialog" aria-modal="true" aria-labelledby="acc-opening-balance-title">
             <div className="acc-modal-head">
-              <h2 id="acc-opening-balance-title">Adjust Opening Balance · {openingTarget.code}</h2>
-              <button type="button" onClick={() => setOpeningTarget(null)} aria-label="Close">
+              <h2 id="acc-opening-balance-title">
+                {tx("openingBalanceTitle", { code: openingTarget.code })}
+              </h2>
+              <button type="button" onClick={() => setOpeningTarget(null)} aria-label={tx("close")}>
                 <X size={18} />
               </button>
             </div>
             <form onSubmit={handleSaveOpeningBalance}>
               <label>
-                New Opening Balance (₹) *
+                {tx("lblNewOpeningInr")}
                 <input
                   required
                   value={openingRupees}
@@ -1224,7 +1286,7 @@ export default function AccountingPage() {
                 />
               </label>
               <label>
-                Effective Date *
+                {tx("lblEffectiveDate")}
                 <input
                   required
                   type="date"
@@ -1233,12 +1295,12 @@ export default function AccountingPage() {
                 />
               </label>
               <label>
-                Audit Reason *
+                {tx("lblAuditReason")}
                 <input
                   required
                   value={openingReason}
                   onChange={(e) => setOpeningReason(e.target.value)}
-                  placeholder="e.g. Verified bank passbook opening balance"
+                  placeholder={tx("phAuditReason")}
                 />
               </label>
               <div className="acc-modal-actions">
@@ -1247,10 +1309,10 @@ export default function AccountingPage() {
                   className="acc-secondary-btn"
                   onClick={() => setOpeningTarget(null)}
                 >
-                  Cancel
+                  {tx("cancel")}
                 </button>
                 <button type="submit" className="acc-primary-btn" disabled={busy}>
-                  Post Adjustment Voucher
+                  {tx("btnPostAdjustment")}
                 </button>
               </div>
             </form>
@@ -1265,17 +1327,17 @@ export default function AccountingPage() {
             <div className="acc-modal-head">
               <h2 id="acc-journal-modal-title">
                 {editingDraft
-                  ? `Edit Draft ${editingDraft.entryNumber}`
-                  : "New Manual Journal Voucher"}
+                  ? tx("editDraftTitle", { entryNumber: editingDraft.entryNumber })
+                  : tx("newManualJournalTitle")}
               </h2>
-              <button type="button" onClick={() => setShowJournalModal(false)} aria-label="Close">
+              <button type="button" onClick={() => setShowJournalModal(false)} aria-label={tx("close")}>
                 <X size={18} />
               </button>
             </div>
 
             <div className="acc-form-grid">
               <label>
-                Entry Date *
+                {tx("lblEntryDate")}
                 <input
                   type="date"
                   value={jeDate}
@@ -1283,27 +1345,27 @@ export default function AccountingPage() {
                 />
               </label>
               <label>
-                Reference Number
+                {tx("lblRefNumber")}
                 <input
                   value={jeRef}
                   onChange={(e) => setJeRef(e.target.value)}
-                  placeholder="Optional ref / voucher no"
+                  placeholder={tx("phRefNumber")}
                 />
               </label>
             </div>
 
             <label>
-              Narration *
+              {tx("lblNarration")}
               <input
                 value={jeNarration}
                 onChange={(e) => setJeNarration(e.target.value)}
-                placeholder="Describe the accounting adjustment clearly..."
+                placeholder={tx("phNarration")}
               />
             </label>
 
             <div className="acc-je-lines-box">
               <div className="acc-je-lines-head">
-                <strong>Journal Lines (Debit must equal Credit)</strong>
+                <strong>{tx("journalLinesTitle")}</strong>
                 <button
                   type="button"
                   className="acc-secondary-btn"
@@ -1320,14 +1382,14 @@ export default function AccountingPage() {
                     ])
                   }
                 >
-                  <Plus size={14} /> Add Line
+                  <Plus size={14} /> {tx("btnAddLine")}
                 </button>
               </div>
 
               {jeLines.map((line, index) => (
                 <div className="acc-je-line-row" key={line.key}>
                   <select
-                    aria-label={`Line ${index + 1} account`}
+                    aria-label={tx("ariaLineAccount", { n: index + 1 })}
                     value={line.accountId}
                     onChange={(e) =>
                       setJeLines((prev) =>
@@ -1337,7 +1399,7 @@ export default function AccountingPage() {
                       )
                     }
                   >
-                    <option value="">Select account...</option>
+                    <option value="">{tx("selectAccountOpt")}</option>
                     {activeAccounts.map((acc) => (
                       <option key={acc.id} value={acc.id}>
                         {acc.code} · {acc.name}
@@ -1346,8 +1408,8 @@ export default function AccountingPage() {
                   </select>
 
                   <input
-                    aria-label={`Line ${index + 1} debit`}
-                    placeholder="Debit ₹"
+                    aria-label={tx("ariaLineDebit", { n: index + 1 })}
+                    placeholder={tx("phDebit")}
                     value={line.debitRupees}
                     onChange={(e) =>
                       setJeLines((prev) =>
@@ -1361,8 +1423,8 @@ export default function AccountingPage() {
                   />
 
                   <input
-                    aria-label={`Line ${index + 1} credit`}
-                    placeholder="Credit ₹"
+                    aria-label={tx("ariaLineCredit", { n: index + 1 })}
+                    placeholder={tx("phCredit")}
                     value={line.creditRupees}
                     onChange={(e) =>
                       setJeLines((prev) =>
@@ -1376,8 +1438,8 @@ export default function AccountingPage() {
                   />
 
                   <input
-                    aria-label={`Line ${index + 1} memo`}
-                    placeholder="Line note"
+                    aria-label={tx("ariaLineMemo", { n: index + 1 })}
+                    placeholder={tx("phLineNote")}
                     value={line.description}
                     onChange={(e) =>
                       setJeLines((prev) =>
@@ -1395,7 +1457,7 @@ export default function AccountingPage() {
                     onClick={() =>
                       setJeLines((prev) => prev.filter((l) => l.key !== line.key))
                     }
-                    aria-label="Remove line"
+                    aria-label={tx("ariaRemoveLine")}
                   >
                     <Trash2 size={14} />
                   </button>
@@ -1403,14 +1465,16 @@ export default function AccountingPage() {
               ))}
 
               <div className="acc-je-totals">
-                <span>Total Debit: <strong className="num">{money(journalTotals.debitPaise)}</strong></span>
-                <span>Total Credit: <strong className="num">{money(journalTotals.creditPaise)}</strong></span>
+                <span>{tx("lblTotalDebit")} <strong className="num">{fmtMoney(journalTotals.debitPaise)}</strong></span>
+                <span>{tx("lblTotalCredit")} <strong className="num">{fmtMoney(journalTotals.creditPaise)}</strong></span>
                 <span className={journalTotals.balanced ? "good" : "warn"}>
                   {journalTotals.lineError
                     ? journalTotals.lineError
                     : journalTotals.balanced
-                      ? "Balanced"
-                      : `Difference: ${money(Math.abs(journalTotals.debitPaise - journalTotals.creditPaise))}`}
+                      ? tx("statusBalanced")
+                      : tx("lblDifference", {
+                          amount: fmtMoney(Math.abs(journalTotals.debitPaise - journalTotals.creditPaise)),
+                        })}
                 </span>
               </div>
             </div>
@@ -1421,7 +1485,7 @@ export default function AccountingPage() {
                 className="acc-secondary-btn"
                 onClick={() => setShowJournalModal(false)}
               >
-                Cancel
+                {tx("cancel")}
               </button>
               <button
                 type="button"
@@ -1429,7 +1493,7 @@ export default function AccountingPage() {
                 disabled={busy || !journalTotals.balanced || !jeNarration.trim()}
                 onClick={() => void handleSubmitManualJournal(false)}
               >
-                Save as Draft
+                {tx("btnSaveAsDraft")}
               </button>
               <button
                 type="button"
@@ -1437,7 +1501,7 @@ export default function AccountingPage() {
                 disabled={busy || !journalTotals.balanced || !jeNarration.trim()}
                 onClick={() => void handleSubmitManualJournal(true)}
               >
-                Post Journal Entry
+                {tx("btnPostJournalEntry")}
               </button>
             </div>
           </section>
@@ -1449,17 +1513,19 @@ export default function AccountingPage() {
         <div className="acc-modal-backdrop">
           <section ref={reverseDialogRef} className="acc-modal" role="dialog" aria-modal="true" aria-labelledby="acc-reverse-modal-title">
             <div className="acc-modal-head">
-              <h2 id="acc-reverse-modal-title">Reverse Posted Voucher {reverseTarget.entryNumber}</h2>
-              <button type="button" onClick={() => setReverseTarget(null)} aria-label="Close">
+              <h2 id="acc-reverse-modal-title">
+                {tx("reverseModalTitle", { entryNumber: reverseTarget.entryNumber })}
+              </h2>
+              <button type="button" onClick={() => setReverseTarget(null)} aria-label={tx("close")}>
                 <X size={18} />
               </button>
             </div>
             <form onSubmit={handleConfirmReverse}>
               <p className="acc-muted-note">
-                Posted vouchers are immutable. Reversing creates an equal and opposite compensating entry for {money(reverseTarget.totalDebitPaise)}.
+                {tx("reverseModalNote", { amount: fmtMoney(reverseTarget.totalDebitPaise) })}
               </p>
               <label>
-                Reversal Date *
+                {tx("lblReversalDate")}
                 <input
                   required
                   type="date"
@@ -1469,12 +1535,12 @@ export default function AccountingPage() {
                 />
               </label>
               <label>
-                Reversal Reason *
+                {tx("lblReversalReason")}
                 <input
                   required
                   value={reverseReason}
                   onChange={(e) => setReverseReason(e.target.value)}
-                  placeholder="e.g. Entered against wrong expense account"
+                  placeholder={tx("phReversalReason")}
                 />
               </label>
               <div className="acc-modal-actions">
@@ -1483,10 +1549,10 @@ export default function AccountingPage() {
                   className="acc-secondary-btn"
                   onClick={() => setReverseTarget(null)}
                 >
-                  Cancel
+                  {tx("cancel")}
                 </button>
                 <button type="submit" className="acc-primary-btn" disabled={busy}>
-                  Confirm Reversal
+                  {tx("btnConfirmReversal")}
                 </button>
               </div>
             </form>
@@ -1499,13 +1565,15 @@ export default function AccountingPage() {
         <div className="acc-modal-backdrop">
           <section ref={deleteDraftDialogRef} className="acc-modal" role="dialog" aria-modal="true" aria-labelledby="acc-delete-draft-title">
             <div className="acc-modal-head">
-              <h2 id="acc-delete-draft-title">Delete Draft {deleteDraftTarget.entryNumber}?</h2>
-              <button type="button" onClick={() => setDeleteDraftTarget(null)} aria-label="Close">
+              <h2 id="acc-delete-draft-title">
+                {tx("deleteDraftTitle", { entryNumber: deleteDraftTarget.entryNumber })}
+              </h2>
+              <button type="button" onClick={() => setDeleteDraftTarget(null)} aria-label={tx("close")}>
                 <X size={18} />
               </button>
             </div>
             <p className="acc-muted-note">
-              This unposted draft voucher ({money(deleteDraftTarget.totalDebitPaise)}) will be permanently removed.
+              {tx("deleteDraftNote", { amount: fmtMoney(deleteDraftTarget.totalDebitPaise) })}
             </p>
             <div className="acc-modal-actions">
               <button
@@ -1513,7 +1581,7 @@ export default function AccountingPage() {
                 className="acc-secondary-btn"
                 onClick={() => setDeleteDraftTarget(null)}
               >
-                Keep Draft
+                {tx("btnKeepDraft")}
               </button>
               <button
                 type="button"
@@ -1521,7 +1589,7 @@ export default function AccountingPage() {
                 onClick={() => void handleConfirmDeleteDraft()}
                 disabled={busy}
               >
-                Delete Draft
+                {tx("btnDeleteDraft")}
               </button>
             </div>
           </section>

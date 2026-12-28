@@ -16,6 +16,10 @@ import type {
   SalesReturnRecord,
 } from "../types/returnsTypes";
 
+import { useModuleT } from "../utils/useAppLang";
+import { logAndLocalizeError } from "../utils/errorLocalization";
+import { SALES_RETURNS_DICT } from "../utils/i18nOps";
+
 import "./ReturnsLedgerPage.css";
 
 function today(): string {
@@ -27,8 +31,8 @@ function today(): string {
   return `${year}-${month}-${day}`;
 }
 
-function formatMoney(paise: number): string {
-  return new Intl.NumberFormat("en-IN", {
+function formatMoney(paise: number, lang: "en" | "hi" = "en"): string {
+  return new Intl.NumberFormat(lang === "hi" ? "hi-IN" : "en-IN", {
     style: "currency",
     currency: "INR",
     maximumFractionDigits: 2,
@@ -40,6 +44,7 @@ export default function SalesReturnsPage({
 }: {
   onIssueCreditNote?: (record: SalesReturnRecord) => void;
 } = {}) {
+  const { lang, tx } = useModuleT(SALES_RETURNS_DICT);
   const { access } = useStoreAccess();
   const tenantId = access?.tenantId;
   const canManage = canManagePage(access.role, "Sales Returns");
@@ -92,9 +97,7 @@ export default function SalesReturnsPage({
       setReturns(returnData);
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Could not load sales returns.",
+        logAndLocalizeError("SalesReturnsPage.load", err, lang, tx("errLoad")),
       );
     } finally {
       setLoading(false);
@@ -109,12 +112,12 @@ export default function SalesReturnsPage({
     event.preventDefault();
 
     if (!tenantId || !access?.userId) {
-      setError("Store access is not available. Please sign in again.");
+      setError(tx("errSignIn"));
       return;
     }
 
     if (!selectedSale || !selectedItem) {
-      setError("Please select a sale and its item.");
+      setError(tx("errSelectItem"));
       return;
     }
 
@@ -124,12 +127,12 @@ export default function SalesReturnsPage({
       !Number.isSafeInteger(parsedQuantity) ||
       parsedQuantity <= 0
     ) {
-      setError("Please enter a valid whole-number return quantity.");
+      setError(tx("errValidQty"));
       return;
     }
 
     if (!returnDate) {
-      setError("Please select the return date.");
+      setError(tx("errSelectDate"));
       return;
     }
 
@@ -158,7 +161,9 @@ export default function SalesReturnsPage({
       });
 
       setSuccess(
-        `Return saved successfully. Amount: ${formatMoney(record.totalReturnPaise)}`,
+        tx("successSaved", {
+          amount: formatMoney(record.totalReturnPaise, lang),
+        }),
       );
 
       setSaleId("");
@@ -173,9 +178,7 @@ export default function SalesReturnsPage({
       await loadData();
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Could not save sales return.",
+        logAndLocalizeError("SalesReturnsPage.save", err, lang, tx("errSave")),
       );
     } finally {
       setSaving(false);
@@ -195,16 +198,16 @@ export default function SalesReturnsPage({
   });
 
   if (!tenantId) {
-    return <div className="rl-page">Store access is not available.</div>;
+    return <div className="rl-page">{tx("noAccess")}</div>;
   }
 
   return (
     <div className="rl-page">
       <div className="rl-heading">
         <div>
-          <span className="rl-eyebrow">SALES MANAGEMENT</span>
-          <h1>Sales Returns</h1>
-          <p>Record returned medicines and track customer refunds or credits.</p>
+          <span className="rl-eyebrow">{tx("eyebrow")}</span>
+          <h1>{tx("title")}</h1>
+          <p>{tx("subtitle")}</p>
         </div>
 
         <button
@@ -214,7 +217,7 @@ export default function SalesReturnsPage({
           disabled={loading || saving}
         >
           <RefreshCw size={16} />
-          Refresh
+          {tx("refresh")}
         </button>
       </div>
 
@@ -230,14 +233,14 @@ export default function SalesReturnsPage({
             </div>
 
             <div>
-              <h2>Create sales return</h2>
-              <p>Select the original invoice and returned item.</p>
+              <h2>{tx("createTitle")}</h2>
+              <p>{tx("createSub")}</p>
             </div>
           </div>
 
           <form className="rl-form" onSubmit={handleSubmit}>
             <label className="rl-field">
-              <span>Original sale invoice</span>
+              <span>{tx("labelInvoice")}</span>
 
               <select
                 required
@@ -247,19 +250,19 @@ export default function SalesReturnsPage({
                   setSaleItemId("");
                 }}
               >
-                <option value="">Select completed sale</option>
+                <option value="">{tx("selectCompletedSale")}</option>
 
                 {sales.map((sale) => (
                   <option key={sale.id} value={sale.id}>
                     {sale.invoiceNumber} — {sale.customerName} —{" "}
-                    {formatMoney(sale.totalPaise)}
+                    {formatMoney(sale.totalPaise, lang)}
                   </option>
                 ))}
               </select>
             </label>
 
             <label className="rl-field">
-              <span>Medicine / sale item</span>
+              <span>{tx("labelItem")}</span>
 
               <select
                 required
@@ -267,12 +270,15 @@ export default function SalesReturnsPage({
                 disabled={!selectedSale}
                 onChange={(event) => setSaleItemId(event.target.value)}
               >
-                <option value="">Select item</option>
+                <option value="">{tx("selectItem")}</option>
 
                 {selectedSale?.items.map((item) => (
                   <option key={item.id} value={item.id}>
-                    {item.medicineName} — Batch {item.batchNumber} — Sold{" "}
-                    {item.quantity}
+                    {tx("itemOptionMeta", {
+                      name: item.medicineName,
+                      batch: item.batchNumber,
+                      qty: item.quantity,
+                    })}
                   </option>
                 ))}
               </select>
@@ -280,17 +286,17 @@ export default function SalesReturnsPage({
 
             {selectedItem && (
               <div className="rl-info-panel">
-                <span>Original sold quantity</span>
+                <span>{tx("originalQty")}</span>
                 <strong>{selectedItem.quantity}</strong>
 
-                <span>Original item total</span>
-                <strong>{formatMoney(selectedItem.lineTotalPaise)}</strong>
+                <span>{tx("originalTotal")}</span>
+                <strong>{formatMoney(selectedItem.lineTotalPaise, lang)}</strong>
               </div>
             )}
 
             <div className="rl-two-columns">
               <label className="rl-field">
-                <span>Return quantity</span>
+                <span>{tx("labelReturnQty")}</span>
 
                 <input
                   type="number"
@@ -303,7 +309,7 @@ export default function SalesReturnsPage({
               </label>
 
               <label className="rl-field">
-                <span>Return date</span>
+                <span>{tx("labelReturnDate")}</span>
 
                 <input
                   type="date"
@@ -315,7 +321,7 @@ export default function SalesReturnsPage({
             </div>
 
             <label className="rl-field">
-              <span>Refund / settlement method</span>
+              <span>{tx("labelRefundMethod")}</span>
 
               <select
                 required
@@ -324,12 +330,12 @@ export default function SalesReturnsPage({
                   setRefundMethod(event.target.value as PaymentMethod)
                 }
               >
-                <option value="cash">Cash refund</option>
-                <option value="upi">UPI refund</option>
-                <option value="card">Card refund</option>
-                <option value="bank_transfer">Bank transfer refund</option>
-                <option value="other">Other refund</option>
-                <option value="credit">Keep as customer credit</option>
+                <option value="cash">{tx("refundCash")}</option>
+                <option value="upi">{tx("refundUpi")}</option>
+                <option value="card">{tx("refundCard")}</option>
+                <option value="bank_transfer">{tx("refundBank")}</option>
+                <option value="other">{tx("refundOther")}</option>
+                <option value="credit">{tx("refundCredit")}</option>
               </select>
             </label>
 
@@ -340,27 +346,27 @@ export default function SalesReturnsPage({
                 onChange={(event) => setRestockable(event.target.checked)}
               />
 
-              <span>Medicine is suitable to add back to stock</span>
+              <span>{tx("restockableCheck")}</span>
             </label>
 
             <label className="rl-field">
-              <span>Return reason</span>
+              <span>{tx("labelReason")}</span>
 
               <input
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}
-                placeholder="Reason for return"
+                placeholder={tx("phReason")}
               />
             </label>
 
             <label className="rl-field">
-              <span>Notes</span>
+              <span>{tx("labelNotes")}</span>
 
               <textarea
                 rows={3}
                 value={notes}
                 onChange={(event) => setNotes(event.target.value)}
-                placeholder="Additional details (optional)"
+                placeholder={tx("phNotes")}
               />
             </label>
 
@@ -369,7 +375,7 @@ export default function SalesReturnsPage({
               type="submit"
               disabled={saving || loading}
             >
-              {saving ? "Saving return..." : "Save sales return"}
+              {saving ? tx("saving") : tx("saveReturn")}
             </button>
           </form>
         </section>
@@ -378,8 +384,8 @@ export default function SalesReturnsPage({
         <section className="rl-card">
           <div className="rl-card-heading rl-history-heading">
             <div>
-              <h2>Return history</h2>
-              <p>{returns.length} recorded returns</p>
+              <h2>{tx("historyTitle")}</h2>
+              <p>{tx("recordedCount", { count: returns.length })}</p>
             </div>
 
             <label className="rl-search">
@@ -388,27 +394,27 @@ export default function SalesReturnsPage({
               <input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search invoice or customer"
+                placeholder={tx("searchPlaceholder")}
               />
             </label>
           </div>
 
           {loading ? (
-            <div className="rl-empty">Loading sales returns...</div>
+            <div className="rl-empty">{tx("loading")}</div>
           ) : filteredReturns.length === 0 ? (
-            <div className="rl-empty">No sales returns found.</div>
+            <div className="rl-empty">{tx("empty")}</div>
           ) : (
             <div className="rl-table-wrap">
               <table className="rl-table">
                 <thead>
                   <tr>
-                    <th>Invoice</th>
-                    <th>Customer</th>
-                    <th>Date</th>
-                    <th>Amount</th>
-                    <th>Settlement</th>
-                    <th>Status</th>
-                    {onIssueCreditNote && <th>GST Note</th>}
+                    <th>{tx("colInvoice")}</th>
+                    <th>{tx("colCustomer")}</th>
+                    <th>{tx("colDate")}</th>
+                    <th>{tx("colAmount")}</th>
+                    <th>{tx("colSettlement")}</th>
+                    <th>{tx("colStatus")}</th>
+                    {onIssueCreditNote && <th>{tx("colGstNote")}</th>}
                   </tr>
                 </thead>
 
@@ -418,10 +424,10 @@ export default function SalesReturnsPage({
                       <td>{record.invoiceNumber}</td>
                       <td>{record.customerName}</td>
                       <td>{record.returnDate}</td>
-                      <td>{formatMoney(record.totalReturnPaise)}</td>
+                      <td>{formatMoney(record.totalReturnPaise, lang)}</td>
                       <td>
                         {record.refundMethod === "credit"
-                          ? "Customer credit"
+                          ? tx("customerCreditLabel")
                           : record.refundMethod.toUpperCase()}
                       </td>
                       <td>
@@ -435,7 +441,7 @@ export default function SalesReturnsPage({
                               className="rl-secondary-btn"
                               onClick={() => onIssueCreditNote(record)}
                             >
-                              Issue Credit Note
+                              {tx("issueCreditNote")}
                             </button>
                           )}
                         </td>

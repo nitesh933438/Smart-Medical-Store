@@ -48,6 +48,8 @@ import {
   saveAppLang,
   type AppLang,
 } from "../utils/i18n";
+import { SUPER_ADMIN_DICT } from "../utils/i18nShellAdmin";
+import { translateDict, useModuleT } from "../utils/useAppLang";
 import {
   applyResolvedThemeToDocument,
   getSystemPrefersDark,
@@ -88,7 +90,7 @@ type ConfirmAction =
 
 function formatDate(timestamp?: number, lang: AppLang = "en"): string {
   if (!timestamp || !Number.isFinite(timestamp)) {
-    return lang === "hi" ? "उपलब्ध नहीं" : "Not available";
+    return translateDict(SUPER_ADMIN_DICT, "notAvailable", lang);
   }
 
   return new Date(timestamp).toLocaleDateString(
@@ -98,20 +100,19 @@ function formatDate(timestamp?: number, lang: AppLang = "en"): string {
 }
 
 function getPermissionMessage(target: "stores" | "applications", lang: AppLang): string {
-  if (lang === "hi") {
-    return target === "applications"
-      ? "स्टोर आवेदन लोड करने की अनुमति नहीं मिली। Firebase में नवीनतम firestore.rules प्रकाशित करें और सुनिश्चित करें कि आपका UID platformAdmins में active है।"
-      : "स्टोर रिकॉर्ड लोड करने की अनुमति नहीं मिली। Firebase में नवीनतम firestore.rules प्रकाशित करें और सुनिश्चित करें कि आपका UID platformAdmins में active है।";
-  }
-  return target === "applications"
-    ? "Permission denied while loading store applications. Publish the latest firestore.rules and verify your UID is active in platformAdmins."
-    : "Permission denied while loading stores. Publish the latest firestore.rules and verify your UID is active in platformAdmins.";
+  return translateDict(
+    SUPER_ADMIN_DICT,
+    target === "applications" ? "errPermApps" : "errPermStores",
+    lang,
+  );
 }
 
 async function loadStoreRecords(): Promise<StoreItem[]> {
   const db = firestore;
   if (!db) {
-    throw new Error("Firebase database is not configured.");
+    throw new Error(
+      translateDict(SUPER_ADMIN_DICT, "errFirebaseMissing", readAppLang()),
+    );
   }
 
   const snapshot = await getDocs(collection(db, "tenants"));
@@ -144,7 +145,10 @@ async function loadStoreRecords(): Promise<StoreItem[]> {
 
       return {
         id: item.id,
-        name: typeof data.name === "string" ? data.name : "Unnamed store",
+        name:
+          typeof data.name === "string"
+            ? data.name
+            : translateDict(SUPER_ADMIN_DICT, "unnamedStore", readAppLang()),
         status: typeof data.status === "string" ? data.status : "unknown",
         ownerId,
         ownerName,
@@ -164,21 +168,29 @@ function CopyIdButton({
   copiedKey,
   onCopy,
   label,
+  lang,
 }: {
   value?: string;
   copiedKey: string;
   onCopy: (text: string) => void;
   label: string;
+  lang: AppLang;
 }) {
   if (!value) return null;
   const isCopied = copiedKey === value;
+  const ariaLabel = isCopied
+    ? translateDict(SUPER_ADMIN_DICT, "copiedLabel", lang, { label })
+    : translateDict(SUPER_ADMIN_DICT, "copyLabel", lang, { label });
+  const titleText = isCopied
+    ? translateDict(SUPER_ADMIN_DICT, "copied", lang)
+    : ariaLabel;
   return (
     <button
       type="button"
       className="sa-copy-btn"
       onClick={() => onCopy(value)}
-      aria-label={isCopied ? `${label} copied` : `Copy ${label}`}
-      title={isCopied ? "Copied" : `Copy ${label}`}
+      aria-label={ariaLabel}
+      title={titleText}
     >
       {isCopied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
     </button>
@@ -193,7 +205,7 @@ export default function SuperAdminDashboard() {
     readSavedThemePreference,
   );
   const [systemDark, setSystemDark] = useState<boolean>(getSystemPrefersDark);
-  const [lang, setLang] = useState<AppLang>(readAppLang);
+  const { lang, tx } = useModuleT(SUPER_ADMIN_DICT);
   const [online, setOnline] = useState<boolean>(
     typeof navigator !== "undefined" ? navigator.onLine : true,
   );
@@ -277,13 +289,9 @@ export default function SuperAdminDashboard() {
         setCopiedKey((current) => (current === text ? "" : current));
       }, 1800);
     } catch {
-      setActionError(
-        lang === "hi"
-          ? "क्लिपबोर्ड पर कॉपी नहीं हो सका।"
-          : "Unable to copy to clipboard.",
-      );
+      setActionError(tx("errCopyClipboard"));
     }
-  }, [lang]);
+  }, [tx]);
 
   // Sync theme globally
   useEffect(() => {
@@ -310,15 +318,9 @@ export default function SuperAdminDashboard() {
     };
   }, []);
 
-  // Sync language globally
+  // Sync document language attribute
   useEffect(() => {
     applyLangToDocument(lang);
-    const onLang = (event: Event) => {
-      const next = (event as CustomEvent<AppLang>).detail;
-      if (next === "en" || next === "hi") setLang(next);
-    };
-    window.addEventListener(APP_LANG_CHANGE_EVENT, onLang);
-    return () => window.removeEventListener(APP_LANG_CHANGE_EVENT, onLang);
   }, [lang]);
 
   // Online / Offline indicator
@@ -376,7 +378,6 @@ export default function SuperAdminDashboard() {
 
   const handleToggleLang = useCallback(() => {
     const next: AppLang = lang === "en" ? "hi" : "en";
-    setLang(next);
     saveAppLang(next);
     applyLangToDocument(next);
     window.dispatchEvent(new CustomEvent<AppLang>(APP_LANG_CHANGE_EVENT, { detail: next }));
@@ -409,8 +410,8 @@ export default function SuperAdminDashboard() {
       return;
     }
     if (!firestore) {
-      setStoresError("Firebase database is not configured.");
-      setAppsError("Firebase database is not configured.");
+      setStoresError(tx("errFirebaseMissing"));
+      setAppsError(tx("errFirebaseMissing"));
       setStoresStatus("error");
       setAppsStatus("error");
       setLoading(false);
@@ -442,9 +443,7 @@ export default function SuperAdminDashboard() {
       setStoresError(
         code === "permission-denied"
           ? getPermissionMessage("stores", lang)
-          : lang === "hi"
-            ? "स्टोर डेटा लोड नहीं हो सका। अपना इंटरनेट कनेक्शन जांचें।"
-            : "Store data could not be loaded. Check your connection and try again.",
+          : tx("errLoadStores"),
       );
     }
 
@@ -466,9 +465,7 @@ export default function SuperAdminDashboard() {
       setAppsError(
         code === "permission-denied"
           ? getPermissionMessage("applications", lang)
-          : lang === "hi"
-            ? "आवेदन डेटा लोड नहीं हो सका। अपना इंटरनेट कनेक्शन जांचें।"
-            : "Application data could not be loaded. Check your connection and try again.",
+          : tx("errLoadApps"),
       );
     }
 
@@ -476,7 +473,7 @@ export default function SuperAdminDashboard() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [lang]);
+  }, [lang, tx]);
 
   // Live Firestore listeners.
   useEffect(() => {
@@ -534,7 +531,9 @@ export default function SuperAdminDashboard() {
               return {
                 id: item.id,
                 name:
-                  typeof data.name === "string" ? data.name : "Unnamed store",
+                  typeof data.name === "string"
+                    ? data.name
+                    : translateDict(SUPER_ADMIN_DICT, "unnamedStore", readAppLang()),
                 status:
                   typeof data.status === "string" ? data.status : "unknown",
                 ownerId,
@@ -567,7 +566,9 @@ export default function SuperAdminDashboard() {
           if (!isMounted || signingOutRef.current || !auth?.currentUser) return;
           console.error("Live store update failed:", err);
           setStoresStatus("error");
-          setStoresError("Unable to receive live store updates.");
+          setStoresError(
+            translateDict(SUPER_ADMIN_DICT, "errLiveStores", readAppLang()),
+          );
           storesReady = true;
           updateInitialLoading();
         }
@@ -581,7 +582,7 @@ export default function SuperAdminDashboard() {
         setStoresError(
           code === "permission-denied"
             ? getPermissionMessage("stores", readAppLang())
-            : "Store data could not be loaded. Check Firestore permissions.",
+            : translateDict(SUPER_ADMIN_DICT, "errStorePermissions", readAppLang()),
         );
         storesReady = true;
         updateInitialLoading();
@@ -624,7 +625,7 @@ export default function SuperAdminDashboard() {
         setAppsError(
           code === "permission-denied"
             ? getPermissionMessage("applications", readAppLang())
-            : "Application data could not be loaded. Check Firestore permissions.",
+            : translateDict(SUPER_ADMIN_DICT, "errAppPermissions", readAppLang()),
         );
         applicationsReady = true;
         updateInitialLoading();
@@ -663,17 +664,13 @@ export default function SuperAdminDashboard() {
       if (confirmAction.kind === "approve") {
         await approveStoreApplication(confirmAction.application);
         setActionSuccess(
-          lang === "hi"
-            ? `${confirmAction.application.storeName} को स्वीकृत कर दिया गया और स्टोर सक्रिय है।`
-            : `${confirmAction.application.storeName} approved and store tenant created.`,
+          tx("successApproved", { store: confirmAction.application.storeName }),
         );
         setSelectedApplication(null);
       } else if (confirmAction.kind === "reject") {
         await rejectStoreApplication(confirmAction.application);
         setActionSuccess(
-          lang === "hi"
-            ? `${confirmAction.application.storeName} का आवेदन अस्वीकार कर दिया गया।`
-            : `${confirmAction.application.storeName} application rejected.`,
+          tx("successRejected", { store: confirmAction.application.storeName }),
         );
         setSelectedApplication(null);
       } else {
@@ -687,12 +684,8 @@ export default function SuperAdminDashboard() {
         );
         setActionSuccess(
           nextStatus === "suspended"
-            ? lang === "hi"
-              ? `${confirmAction.store.name} को निलंबित कर दिया गया।`
-              : `${confirmAction.store.name} has been suspended.`
-            : lang === "hi"
-              ? `${confirmAction.store.name} को पुनः सक्रिय कर दिया गया।`
-              : `${confirmAction.store.name} has been activated.`,
+            ? tx("successSuspended", { store: confirmAction.store.name })
+            : tx("successActivated", { store: confirmAction.store.name }),
         );
       }
       setConfirmAction(null);
@@ -701,12 +694,8 @@ export default function SuperAdminDashboard() {
       const code = (err as { code?: string })?.code;
       setActionError(
         code === "permission-denied"
-          ? lang === "hi"
-            ? "इस कार्रवाई की अनुमति नहीं मिली। नवीनतम firestore.rules और platformAdmins स्थिति जांचें।"
-            : "Permission denied for this action. Verify deployed firestore.rules and active platformAdmins access."
-          : lang === "hi"
-            ? "कार्रवाई पूरी नहीं हो सकी। कृपया पुनः प्रयास करें।"
-            : "Action could not be completed. Please try again.",
+          ? tx("errActionPermission")
+          : tx("errActionGeneric"),
       );
       setConfirmAction(null);
     } finally {
@@ -786,39 +775,39 @@ export default function SuperAdminDashboard() {
     storesStatus === "permission-denied" || appsStatus === "permission-denied";
 
   const adminUser = auth?.currentUser ?? null;
-  const adminEmail = adminUser?.email || (lang === "hi" ? "प्लेटफ़ॉर्म एडमिन" : "Platform administrator");
+  const adminEmail = adminUser?.email || tx("adminFallback");
   const adminUid = adminUser?.uid || "—";
 
   const labels = {
-    brand: lang === "hi" ? "स्मार्ट मेडिकल" : "Smart Medical",
-    tagline: lang === "hi" ? "प्लेटफ़ॉर्म एडमिन" : "Platform Admin",
-    platform: lang === "hi" ? "प्लेटफ़ॉर्म" : "Platform",
-    navOverview: lang === "hi" ? "सारांश" : "Overview",
-    navApps: lang === "hi" ? "आवेदन" : "Applications",
-    navStores: lang === "hi" ? "स्टोर" : "Stores",
-    navSystem: lang === "hi" ? "सिस्टम और एक्सेस" : "System & Access",
-    refresh: lang === "hi" ? "रिफ्रेश" : "Refresh",
-    signOut: lang === "hi" ? "साइन आउट" : "Sign out",
-    viewDetails: lang === "hi" ? "विवरण देखें" : "Details",
-    approve: lang === "hi" ? "स्वीकृत करें" : "Approve",
-    reject: lang === "hi" ? "अस्वीकार करें" : "Reject",
-    suspend: lang === "hi" ? "निलंबित करें" : "Suspend",
-    activate: lang === "hi" ? "सक्रिय करें" : "Activate",
-    close: lang === "hi" ? "बंद करें" : "Close",
-    cancel: lang === "hi" ? "रद्द करें" : "Cancel",
-    retry: lang === "hi" ? "पुनः प्रयास" : "Retry",
-    clear: lang === "hi" ? "रीसेट" : "Clear",
-    newest: lang === "hi" ? "नया पहले" : "Newest first",
-    oldest: lang === "hi" ? "पुराना पहले" : "Oldest first",
-    byName: lang === "hi" ? "नाम के अनुसार" : "Store name",
-    all: lang === "hi" ? "सभी" : "All",
-    pending: lang === "hi" ? "लंबित" : "Pending",
-    approved: lang === "hi" ? "स्वीकृत" : "Approved",
-    rejected: lang === "hi" ? "अस्वीकृत" : "Rejected",
-    active: lang === "hi" ? "सक्रिय" : "Active",
-    suspended: lang === "hi" ? "निलंबित" : "Suspended",
-    online: lang === "hi" ? "ऑनलाइन" : "Online",
-    offline: lang === "hi" ? "ऑफ़लाइन" : "Offline",
+    brand: tx("brand"),
+    tagline: tx("tagline"),
+    platform: tx("platform"),
+    navOverview: tx("navOverview"),
+    navApps: tx("navApps"),
+    navStores: tx("navStores"),
+    navSystem: tx("navSystem"),
+    refresh: tx("refresh"),
+    signOut: tx("signOut"),
+    viewDetails: tx("viewDetails"),
+    approve: tx("approve"),
+    reject: tx("reject"),
+    suspend: tx("suspend"),
+    activate: tx("activate"),
+    close: tx("close"),
+    cancel: tx("cancel"),
+    retry: tx("retry"),
+    clear: tx("clear"),
+    newest: tx("newest"),
+    oldest: tx("oldest"),
+    byName: tx("byName"),
+    all: tx("all"),
+    pending: tx("pending"),
+    approved: tx("approved"),
+    rejected: tx("rejected"),
+    active: tx("active"),
+    suspended: tx("suspended"),
+    online: tx("online"),
+    offline: tx("offline"),
   };
 
   const sectionTitle =
@@ -845,12 +834,12 @@ export default function SuperAdminDashboard() {
         <table className="sa-table">
           <thead>
             <tr>
-              <th>{lang === "hi" ? "स्टोर" : "Store"}</th>
-              <th>{lang === "hi" ? "मालिक" : "Owner"}</th>
-              <th>{lang === "hi" ? "स्थान" : "Location"}</th>
-              <th>{lang === "hi" ? "स्थिति" : "Status"}</th>
-              <th>{lang === "hi" ? "दिनांक" : "Submitted"}</th>
-              <th>{lang === "hi" ? "कार्रवाई" : "Actions"}</th>
+              <th>{tx("thStore")}</th>
+              <th>{tx("thOwner")}</th>
+              <th>{tx("thLocation")}</th>
+              <th>{tx("thStatus")}</th>
+              <th>{tx("thSubmitted")}</th>
+              <th>{tx("thActions")}</th>
             </tr>
           </thead>
           <tbody>
@@ -864,7 +853,8 @@ export default function SuperAdminDashboard() {
                       value={application.id}
                       copiedKey={copiedKey}
                       onCopy={(txt) => void copyToClipboard(txt)}
-                      label="Application ID"
+                      label={tx("labelApplicationId")}
+                      lang={lang}
                     />
                   </span>
                 </td>
@@ -942,21 +932,21 @@ export default function SuperAdminDashboard() {
             </div>
             <dl className="sa-mobile-card-meta">
               <div>
-                <dt>{lang === "hi" ? "ईमेल" : "Email"}</dt>
+                <dt>{tx("dtEmail")}</dt>
                 <dd>{application.ownerEmail}</dd>
               </div>
               <div>
-                <dt>{lang === "hi" ? "फ़ोन" : "Phone"}</dt>
+                <dt>{tx("dtPhone")}</dt>
                 <dd>{application.phone || "—"}</dd>
               </div>
               <div>
-                <dt>{lang === "hi" ? "स्थान" : "Location"}</dt>
+                <dt>{tx("thLocation")}</dt>
                 <dd>
                   {application.city}, {application.state}
                 </dd>
               </div>
               <div>
-                <dt>{lang === "hi" ? "दिनांक" : "Submitted"}</dt>
+                <dt>{tx("thSubmitted")}</dt>
                 <dd>{formatDate(application.createdAt, lang)}</dd>
               </div>
             </dl>
@@ -1008,12 +998,12 @@ export default function SuperAdminDashboard() {
         <table className="sa-table">
           <thead>
             <tr>
-              <th>{lang === "hi" ? "स्टोर" : "Store"}</th>
-              <th>{lang === "hi" ? "स्टोर आईडी" : "Store ID"}</th>
-              <th>{lang === "hi" ? "मालिक" : "Owner"}</th>
-              <th>{lang === "hi" ? "स्थिति" : "Status"}</th>
-              <th>{lang === "hi" ? "पंजीकरण" : "Created"}</th>
-              <th>{lang === "hi" ? "कार्रवाई" : "Actions"}</th>
+              <th>{tx("thStore")}</th>
+              <th>{tx("thStoreId")}</th>
+              <th>{tx("thOwner")}</th>
+              <th>{tx("thStatus")}</th>
+              <th>{tx("thCreated")}</th>
+              <th>{tx("thActions")}</th>
             </tr>
           </thead>
           <tbody>
@@ -1029,13 +1019,14 @@ export default function SuperAdminDashboard() {
                       value={store.id}
                       copiedKey={copiedKey}
                       onCopy={(txt) => void copyToClipboard(txt)}
-                      label="Store ID"
+                      label={tx("labelStoreId")}
+                      lang={lang}
                     />
                   </span>
                 </td>
                 <td>
                   <span className="sa-cell-primary">
-                    {store.ownerName || (lang === "hi" ? "उपलब्ध नहीं" : "Not available")}
+                    {store.ownerName || tx("notAvailable")}
                   </span>
                   <span className="sa-cell-sub">
                     {store.ownerEmail || store.ownerId || "—"}
@@ -1104,11 +1095,11 @@ export default function SuperAdminDashboard() {
             </div>
             <dl className="sa-mobile-card-meta">
               <div>
-                <dt>{lang === "hi" ? "स्टोर आईडी" : "Store ID"}</dt>
+                <dt>{tx("thStoreId")}</dt>
                 <dd>{store.id}</dd>
               </div>
               <div>
-                <dt>{lang === "hi" ? "पंजीकरण" : "Created"}</dt>
+                <dt>{tx("thCreated")}</dt>
                 <dd>{formatDate(store.createdAt, lang)}</dd>
               </div>
             </dl>
@@ -1154,29 +1145,23 @@ export default function SuperAdminDashboard() {
   const renderListenerStatus = (status: ListenerState) => {
     if (status === "connected") {
       return (
-        <span className="sa-status-text active">
-          {lang === "hi" ? "कनेक्टेड" : "Connected"}
-        </span>
+        <span className="sa-status-text active">{tx("statusConnected")}</span>
       );
     }
     if (status === "permission-denied") {
       return (
         <span className="sa-status-text suspended">
-          {lang === "hi" ? "अनुमति नहीं" : "Permission denied"}
+          {tx("statusPermDenied")}
         </span>
       );
     }
     if (status === "loading") {
       return (
-        <span className="sa-status-text pending">
-          {lang === "hi" ? "लोड हो रहा है…" : "Loading…"}
-        </span>
+        <span className="sa-status-text pending">{tx("statusLoading")}</span>
       );
     }
     return (
-      <span className="sa-status-text suspended">
-        {lang === "hi" ? "त्रुटि" : "Error"}
-      </span>
+      <span className="sa-status-text suspended">{tx("statusError")}</span>
     );
   };
 
@@ -1194,7 +1179,7 @@ export default function SuperAdminDashboard() {
         id="sa-sidebar"
         ref={drawerDialogRef}
         className={`sa-sidebar${isMobileDrawerMode && drawerOpen ? " open" : ""}`}
-        aria-label="Platform administration navigation"
+        aria-label={tx("ariaSidebarNav")}
         role={isMobileDrawerMode && drawerOpen ? "dialog" : undefined}
         aria-modal={isMobileDrawerMode && drawerOpen ? true : undefined}
       >
@@ -1219,7 +1204,7 @@ export default function SuperAdminDashboard() {
           </button>
         </div>
 
-        <nav className="sa-nav" aria-label="Admin sections">
+        <nav className="sa-nav" aria-label={tx("ariaAdminSections")}>
           <p className="sa-nav-label">{labels.platform}</p>
 
           <button
@@ -1272,7 +1257,7 @@ export default function SuperAdminDashboard() {
               SA
             </div>
             <div className="sa-admin-profile-meta">
-              <strong>{lang === "hi" ? "सुपर एडमिन" : "Super Admin"}</strong>
+              <strong>{tx("superAdmin")}</strong>
               <small title={adminEmail}>{adminEmail}</small>
             </div>
           </div>
@@ -1291,7 +1276,7 @@ export default function SuperAdminDashboard() {
               ref={menuToggleRef}
               type="button"
               className="sa-menu-btn"
-              aria-label={lang === "hi" ? "मेनू खोलें" : "Open navigation menu"}
+              aria-label={tx("ariaOpenMenu")}
               aria-controls="sa-sidebar"
               aria-expanded={drawerOpen}
               onClick={() => setDrawerOpen(true)}
@@ -1311,8 +1296,8 @@ export default function SuperAdminDashboard() {
               type="button"
               className="sa-lang-btn"
               onClick={handleToggleLang}
-              aria-label={lang === "en" ? "Switch to Hindi" : "Switch to English"}
-              title={lang === "en" ? "हिंदी में बदलें" : "Switch to English"}
+              aria-label={lang === "en" ? tx("ariaSwitchToHi") : tx("ariaSwitchToEn")}
+              title={lang === "en" ? tx("ariaSwitchToHi") : tx("ariaSwitchToEn")}
             >
               <Languages size={15} aria-hidden="true" />
               <span>{lang === "en" ? "हिंदी" : "EN"}</span>
@@ -1321,22 +1306,22 @@ export default function SuperAdminDashboard() {
             <div
               className="sa-theme-group"
               role="group"
-              aria-label={lang === "hi" ? "थीम चयन" : "Theme selection"}
+              aria-label={tx("ariaThemeSelection")}
             >
               {(
                 [
-                  { id: "light", label: "Light", Icon: Sun },
-                  { id: "dark", label: "Dark", Icon: Moon },
-                  { id: "system", label: "System", Icon: Monitor },
+                  { id: "light", label: tx("themeLight"), Icon: Sun },
+                  { id: "dark", label: tx("themeDark"), Icon: Moon },
+                  { id: "system", label: tx("themeSystem"), Icon: Monitor },
                 ] as const
               ).map(({ id, label, Icon }) => (
                 <button
                   key={id}
                   type="button"
                   className={`sa-theme-btn${themePreference === id ? " active" : ""}`}
-                  aria-label={`${label} theme`}
+                  aria-label={tx("themeOptionTitle", { theme: label })}
                   aria-pressed={themePreference === id}
-                  title={`${label} theme`}
+                  title={tx("themeOptionTitle", { theme: label })}
                   onClick={() => handleThemeChange(id)}
                 >
                   <Icon size={15} aria-hidden="true" />
@@ -1367,22 +1352,10 @@ export default function SuperAdminDashboard() {
               <div>
                 <h1>{sectionTitle}</h1>
                 <p>
-                  {section === "overview" &&
-                    (lang === "hi"
-                      ? "पंजीकृत मेडिकल स्टोर और नए आवेदनों को एक ही स्थान से नियंत्रित करें।"
-                      : "Monitor registered pharmacies, pending applications, and platform controls.")}
-                  {section === "applications" &&
-                    (lang === "hi"
-                      ? "सभी स्टोर पंजीकरण अनुरोध देखें, जांचें, स्वीकृत या अस्वीकार करें।"
-                      : "Search, review, approve, or reject store registration requests.")}
-                  {section === "stores" &&
-                    (lang === "hi"
-                      ? "सभी स्वीकृत स्टोर खोजें, विवरण देखें, सक्रिय या निलंबित करें।"
-                      : "Search active and suspended pharmacies, inspect details, and toggle access.")}
-                  {section === "system" &&
-                    (lang === "hi"
-                      ? "अपने एडमिन खाते, लाइव कनेक्शन और थीम/भाषा सेटिंग्स का प्रबंधन करें।"
-                      : "Inspect your admin session, Firestore listener health, and display preferences.")}
+                  {section === "overview" && tx("subtitleOverview")}
+                  {section === "applications" && tx("subtitleApplications")}
+                  {section === "stores" && tx("subtitleStores")}
+                  {section === "system" && tx("subtitleSystem")}
                 </p>
               </div>
 
@@ -1391,7 +1364,11 @@ export default function SuperAdminDashboard() {
                   {online ? labels.online : labels.offline}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span>{resolvedTheme === "dark" ? (lang === "hi" ? "डार्क मोड" : "Dark") : (lang === "hi" ? "लाइट मोड" : "Light")}</span>
+                <span>
+                  {resolvedTheme === "dark"
+                    ? tx("themeDarkMode")
+                    : tx("themeLightMode")}
+                </span>
               </div>
             </section>
 
@@ -1426,7 +1403,7 @@ export default function SuperAdminDashboard() {
             {/* ---------------- OVERVIEW ---------------- */}
             {section === "overview" && (
               <>
-                <section className="sa-stats" aria-label="Platform metrics">
+                <section className="sa-stats" aria-label={tx("ariaPlatformMetrics")}>
                   <button
                     type="button"
                     className="sa-stat"
@@ -1441,11 +1418,9 @@ export default function SuperAdminDashboard() {
                       </div>
                       <ArrowRight size={16} className="sa-stat-arrow" aria-hidden="true" />
                     </div>
-                    <span className="sa-stat-label">
-                      {lang === "hi" ? "कुल स्टोर" : "Total stores"}
-                    </span>
+                    <span className="sa-stat-label">{tx("statTotalStores")}</span>
                     <strong>{loading && storesStatus === "loading" ? "—" : stores.length}</strong>
-                    <small>{lang === "hi" ? "सभी पंजीकृत रिकॉर्ड" : "View all stores"}</small>
+                    <small>{tx("statViewAllStores")}</small>
                   </button>
 
                   <button
@@ -1462,11 +1437,9 @@ export default function SuperAdminDashboard() {
                       </div>
                       <ArrowRight size={16} className="sa-stat-arrow" aria-hidden="true" />
                     </div>
-                    <span className="sa-stat-label">
-                      {lang === "hi" ? "सक्रिय स्टोर" : "Active stores"}
-                    </span>
+                    <span className="sa-stat-label">{tx("statActiveStores")}</span>
                     <strong>{loading && storesStatus === "loading" ? "—" : activeCount}</strong>
-                    <small>{lang === "hi" ? "फ़िल्टर: सक्रिय" : "Filter active"}</small>
+                    <small>{tx("statFilterActive")}</small>
                   </button>
 
                   <button
@@ -1483,11 +1456,9 @@ export default function SuperAdminDashboard() {
                       </div>
                       <ArrowRight size={16} className="sa-stat-arrow" aria-hidden="true" />
                     </div>
-                    <span className="sa-stat-label">
-                      {lang === "hi" ? "निलंबित स्टोर" : "Suspended stores"}
-                    </span>
+                    <span className="sa-stat-label">{tx("statSuspendedStores")}</span>
                     <strong>{loading && storesStatus === "loading" ? "—" : suspendedCount}</strong>
-                    <small>{lang === "hi" ? "फ़िल्टर: निलंबित" : "Filter suspended"}</small>
+                    <small>{tx("statFilterSuspended")}</small>
                   </button>
 
                   <button
@@ -1504,11 +1475,9 @@ export default function SuperAdminDashboard() {
                       </div>
                       <ArrowRight size={16} className="sa-stat-arrow" aria-hidden="true" />
                     </div>
-                    <span className="sa-stat-label">
-                      {lang === "hi" ? "लंबित आवेदन" : "Pending applications"}
-                    </span>
+                    <span className="sa-stat-label">{tx("statPendingApps")}</span>
                     <strong>{loading && appsStatus === "loading" ? "—" : pendingApplications.length}</strong>
-                    <small>{lang === "hi" ? "समीक्षा करें" : "Review queue"}</small>
+                    <small>{tx("statReviewQueue")}</small>
                   </button>
                 </section>
 
@@ -1516,16 +1485,8 @@ export default function SuperAdminDashboard() {
                 <section className="sa-panel">
                   <div className="sa-panel-heading">
                     <div>
-                      <h2>
-                        {lang === "hi"
-                          ? "लंबित स्टोर आवेदन"
-                          : "Pending store applications"}
-                      </h2>
-                      <p>
-                        {lang === "hi"
-                          ? "एक्सेस देने से पहले नए पंजीकरण अनुरोधों की समीक्षा करें।"
-                          : "Review new registration requests before granting access."}
-                      </p>
+                      <h2>{tx("panelPendingAppsTitle")}</h2>
+                      <p>{tx("panelPendingAppsSub")}</p>
                     </div>
                     <button
                       type="button"
@@ -1535,7 +1496,7 @@ export default function SuperAdminDashboard() {
                         navigateTo("applications");
                       }}
                     >
-                      {lang === "hi" ? "सभी आवेदन देखें" : "View all"}
+                      {tx("viewAll")}
                       <ArrowRight size={14} aria-hidden="true" />
                     </button>
                   </div>
@@ -1545,7 +1506,7 @@ export default function SuperAdminDashboard() {
                       <div className="sa-banner error" role="alert">
                         <AlertCircle size={18} aria-hidden="true" />
                         <div className="sa-banner-body">
-                          <strong>{lang === "hi" ? "आवेदन लोड त्रुटि" : "Applications unavailable"}</strong>
+                          <strong>{tx("appsUnavailable")}</strong>
                           {appsError}
                         </div>
                         <div className="sa-banner-actions">
@@ -1554,7 +1515,7 @@ export default function SuperAdminDashboard() {
                             className="sa-banner-btn"
                             onClick={() => navigateTo("system")}
                           >
-                            {lang === "hi" ? "समाधान देखें" : "Fix guide"}
+                            {tx("fixGuide")}
                           </button>
                           <button
                             type="button"
@@ -1576,16 +1537,8 @@ export default function SuperAdminDashboard() {
                       <div className="sa-empty-icon" aria-hidden="true">
                         <CheckCircle2 size={22} />
                       </div>
-                      <strong>
-                        {lang === "hi"
-                          ? "कोई लंबित आवेदन नहीं"
-                          : "No pending applications"}
-                      </strong>
-                      <p>
-                        {lang === "hi"
-                          ? "नए स्टोर पंजीकरण अनुरोध यहाँ दिखाई देंगे।"
-                          : "New store registration requests will appear here."}
-                      </p>
+                      <strong>{tx("noPendingAppsTitle")}</strong>
+                      <p>{tx("noPendingAppsSub")}</p>
                     </div>
                   ) : (
                     renderApplicationRows(pendingApplications.slice(0, 5))
@@ -1596,14 +1549,8 @@ export default function SuperAdminDashboard() {
                 <section className="sa-panel">
                   <div className="sa-panel-heading">
                     <div>
-                      <h2>
-                        {lang === "hi" ? "हालिया पंजीकृत स्टोर" : "Recent registered stores"}
-                      </h2>
-                      <p>
-                        {lang === "hi"
-                          ? "Firebase से लाइव अपडेट किए गए स्टोर रिकॉर्ड।"
-                          : "Live store records synced from Firebase."}
-                      </p>
+                      <h2>{tx("panelRecentStoresTitle")}</h2>
+                      <p>{tx("panelRecentStoresSub")}</p>
                     </div>
                     <button
                       type="button"
@@ -1613,7 +1560,7 @@ export default function SuperAdminDashboard() {
                         navigateTo("stores");
                       }}
                     >
-                      {lang === "hi" ? "सभी स्टोर देखें" : "Manage all stores"}
+                      {tx("manageAllStores")}
                       <ArrowRight size={14} aria-hidden="true" />
                     </button>
                   </div>
@@ -1623,7 +1570,7 @@ export default function SuperAdminDashboard() {
                       <div className="sa-banner error" role="alert">
                         <AlertCircle size={18} aria-hidden="true" />
                         <div className="sa-banner-body">
-                          <strong>{lang === "hi" ? "स्टोर लोड त्रुटि" : "Stores unavailable"}</strong>
+                          <strong>{tx("storesUnavailable")}</strong>
                           {storesError}
                         </div>
                         <div className="sa-banner-actions">
@@ -1632,7 +1579,7 @@ export default function SuperAdminDashboard() {
                             className="sa-banner-btn"
                             onClick={() => navigateTo("system")}
                           >
-                            {lang === "hi" ? "समाधान देखें" : "Fix guide"}
+                            {tx("fixGuide")}
                           </button>
                           <button
                             type="button"
@@ -1654,16 +1601,8 @@ export default function SuperAdminDashboard() {
                       <div className="sa-empty-icon" aria-hidden="true">
                         <Building2 size={22} />
                       </div>
-                      <strong>
-                        {lang === "hi"
-                          ? "अभी कोई स्टोर पंजीकृत नहीं है"
-                          : "No stores registered yet"}
-                      </strong>
-                      <p>
-                        {lang === "hi"
-                          ? "आवेदन स्वीकृत करने के बाद स्टोर यहाँ दिखेंगे।"
-                          : "Approved stores will appear here automatically."}
-                      </p>
+                      <strong>{tx("noStoresTitle")}</strong>
+                      <p>{tx("noStoresSub")}</p>
                     </div>
                   ) : (
                     renderStoreRows(stores.slice(0, 5))
@@ -1679,7 +1618,7 @@ export default function SuperAdminDashboard() {
                   <div
                     className="sa-segmented"
                     role="tablist"
-                    aria-label="Filter applications by status"
+                    aria-label={tx("ariaFilterApps")}
                   >
                     {(
                       [
@@ -1707,12 +1646,8 @@ export default function SuperAdminDashboard() {
                       <Search size={15} className="sa-search-icon" aria-hidden="true" />
                       <input
                         type="search"
-                        aria-label="Search applications"
-                        placeholder={
-                          lang === "hi"
-                            ? "स्टोर, मालिक, ईमेल या शहर खोजें…"
-                            : "Search store, owner, email or city…"
-                        }
+                        aria-label={tx("ariaSearchApps")}
+                        placeholder={tx("placeholderSearchApps")}
                         value={appSearch}
                         onChange={(e) => setAppSearch(e.target.value)}
                       />
@@ -1720,7 +1655,7 @@ export default function SuperAdminDashboard() {
 
                     <select
                       className="sa-select"
-                      aria-label="Sort applications"
+                      aria-label={tx("ariaSortApps")}
                       value={appSort}
                       onChange={(e) => setAppSort(e.target.value as SortOrder)}
                     >
@@ -1769,16 +1704,8 @@ export default function SuperAdminDashboard() {
                     <div className="sa-empty-icon" aria-hidden="true">
                       <ClipboardList size={22} />
                     </div>
-                    <strong>
-                      {lang === "hi"
-                        ? "कोई मेल खाने वाला आवेदन नहीं मिला"
-                        : "No matching applications"}
-                    </strong>
-                    <p>
-                      {lang === "hi"
-                        ? "दूसरा फ़िल्टर या खोज शब्द आज़माएँ।"
-                        : "Try a different filter or clear the search box."}
-                    </p>
+                    <strong>{tx("noMatchAppsTitle")}</strong>
+                    <p>{tx("noMatchAppsSub")}</p>
                     {(appSearch || appStatusFilter !== "all") && (
                       <button
                         type="button"
@@ -1805,7 +1732,7 @@ export default function SuperAdminDashboard() {
                   <div
                     className="sa-segmented"
                     role="tablist"
-                    aria-label="Filter stores by status"
+                    aria-label={tx("ariaFilterStores")}
                   >
                     {(
                       [
@@ -1832,12 +1759,8 @@ export default function SuperAdminDashboard() {
                       <Search size={15} className="sa-search-icon" aria-hidden="true" />
                       <input
                         type="search"
-                        aria-label="Search registered stores"
-                        placeholder={
-                          lang === "hi"
-                            ? "स्टोर, मालिक, ईमेल या आईडी खोजें…"
-                            : "Search store, owner, email or ID…"
-                        }
+                        aria-label={tx("ariaSearchStores")}
+                        placeholder={tx("placeholderSearchStores")}
                         value={storeSearch}
                         onChange={(e) => setStoreSearch(e.target.value)}
                       />
@@ -1845,7 +1768,7 @@ export default function SuperAdminDashboard() {
 
                     <select
                       className="sa-select"
-                      aria-label="Sort stores"
+                      aria-label={tx("ariaSortStores")}
                       value={storeSort}
                       onChange={(e) => setStoreSort(e.target.value as SortOrder)}
                     >
@@ -1896,21 +1819,13 @@ export default function SuperAdminDashboard() {
                     </div>
                     <strong>
                       {stores.length === 0
-                        ? lang === "hi"
-                          ? "अभी कोई स्टोर पंजीकृत नहीं है"
-                          : "No stores registered yet"
-                        : lang === "hi"
-                          ? "कोई मेल खाने वाला स्टोर नहीं मिला"
-                          : "No matching stores found"}
+                        ? tx("noStoresTitle")
+                        : tx("noMatchStoresTitle")}
                     </strong>
                     <p>
                       {stores.length === 0
-                        ? lang === "hi"
-                          ? "आवेदन स्वीकृत होने पर स्टोर यहाँ जुड़ेंगे।"
-                          : "Approved store applications will appear here."
-                        : lang === "hi"
-                          ? "दूसरा खोज शब्द या फ़िल्टर आज़माएँ।"
-                          : "Try another search term or status filter."}
+                        ? tx("noStoresYetSub")
+                        : tx("noMatchStoresSub")}
                     </p>
                     {(storeSearch || storeStatusFilter !== "all") && (
                       <button
@@ -1938,17 +1853,13 @@ export default function SuperAdminDashboard() {
                   <section className="sa-panel">
                     <div className="sa-panel-heading">
                       <div>
-                        <h2>{lang === "hi" ? "एडमिन सत्र" : "Admin session"}</h2>
-                        <p>
-                          {lang === "hi"
-                            ? "वर्तमान लॉग-इन खाता विवरण।"
-                            : "Signed-in platform administrator details."}
-                        </p>
+                        <h2>{tx("adminSessionTitle")}</h2>
+                        <p>{tx("adminSessionSub")}</p>
                       </div>
                     </div>
                     <dl className="sa-info-list">
                       <div className="sa-info-row">
-                        <dt>{lang === "hi" ? "ईमेल" : "Email"}</dt>
+                        <dt>{tx("dtEmail")}</dt>
                         <dd>{adminEmail}</dd>
                       </div>
                       <div className="sa-info-row">
@@ -1960,17 +1871,18 @@ export default function SuperAdminDashboard() {
                               value={adminUser?.uid}
                               copiedKey={copiedKey}
                               onCopy={(txt) => void copyToClipboard(txt)}
-                              label="Admin UID"
+                              label={tx("labelAdminUid")}
+                              lang={lang}
                             />
                           </span>
                         </dd>
                       </div>
                       <div className="sa-info-row">
-                        <dt>{lang === "hi" ? "भूमिका" : "Role"}</dt>
-                        <dd>Super Admin</dd>
+                        <dt>{tx("roleLabel")}</dt>
+                        <dd>{tx("superAdmin")}</dd>
                       </div>
                       <div className="sa-info-row">
-                        <dt>{lang === "hi" ? "कनेक्शन" : "Network"}</dt>
+                        <dt>{tx("networkLabel")}</dt>
                         <dd>
                           <span className={`sa-status-text ${online ? "active" : "pending"}`}>
                             {online ? labels.online : labels.offline}
@@ -1983,12 +1895,8 @@ export default function SuperAdminDashboard() {
                   <section className="sa-panel">
                     <div className="sa-panel-heading">
                       <div>
-                        <h2>{lang === "hi" ? "लाइव डेटा कनेक्शन" : "Firestore listeners"}</h2>
-                        <p>
-                          {lang === "hi"
-                            ? "रीयल-टाइम कलेक्शन एक्सेस स्थिति।"
-                            : "Real-time access status for admin collections."}
-                        </p>
+                        <h2>{tx("listenersTitle")}</h2>
+                        <p>{tx("listenersSub")}</p>
                       </div>
                       <button
                         type="button"
@@ -2014,12 +1922,18 @@ export default function SuperAdminDashboard() {
                         <dd>{renderListenerStatus(appsStatus)}</dd>
                       </div>
                       <div className="sa-info-row">
-                        <dt>{lang === "hi" ? "थीम" : "Theme"}</dt>
-                        <dd style={{ textTransform: "capitalize" }}>{themePreference}</dd>
+                        <dt>{tx("themeLabel")}</dt>
+                        <dd>
+                          {themePreference === "light"
+                            ? tx("themeLight")
+                            : themePreference === "dark"
+                              ? tx("themeDark")
+                              : tx("themeSystem")}
+                        </dd>
                       </div>
                       <div className="sa-info-row">
-                        <dt>{lang === "hi" ? "भाषा" : "Language"}</dt>
-                        <dd>{lang === "hi" ? "हिंदी" : "English"}</dd>
+                        <dt>{tx("languageLabel")}</dt>
+                        <dd>{tx("currentLangValue")}</dd>
                       </div>
                     </dl>
                   </section>
@@ -2029,42 +1943,24 @@ export default function SuperAdminDashboard() {
                   <section className="sa-panel">
                     <div className="sa-panel-heading">
                       <div>
-                        <h2>
-                          {lang === "hi"
-                            ? "Permission denied कैसे ठीक करें"
-                            : "How to fix permission-denied errors"}
-                        </h2>
-                        <p>
-                          {lang === "hi"
-                            ? "Firebase Console में ये दो जाँच करें:"
-                            : "Complete these two steps in your Firebase project:"}
-                        </p>
+                        <h2>{tx("fixPermTitle")}</h2>
+                        <p>{tx("fixPermSub")}</p>
                       </div>
                     </div>
                     <ol className="sa-steps">
                       <li>
-                        {lang === "hi" ? (
-                          <>
-                            नवीनतम <code>firestore.rules</code> प्रकाशित करें:{" "}
-                            <code>firebase deploy --only firestore:rules</code> या Firebase Console → Firestore Database → Rules → Publish।
-                          </>
-                        ) : (
-                          <>
-                            Publish the latest <code>firestore.rules</code> via{" "}
-                            <code>firebase deploy --only firestore:rules</code> or Firebase Console → Firestore Database → Rules → Publish.
-                          </>
-                        )}
+                        {tx("fixPermStep1a")}
+                        <code>firestore.rules</code>
+                        {tx("fixPermStep1b")}
+                        <code>firebase deploy --only firestore:rules</code>
+                        {tx("fixPermStep1c")}
                       </li>
                       <li>
-                        {lang === "hi" ? (
-                          <>
-                            Firestore Data में पुष्टि करें कि <code>platformAdmins/{adminUid}</code> दस्तावेज़ मौजूद है और उसमें <code>status: "active"</code> है।
-                          </>
-                        ) : (
-                          <>
-                            Confirm <code>platformAdmins/{adminUid}</code> exists in Firestore Data with <code>status: "active"</code>, then refresh this page.
-                          </>
-                        )}
+                        {tx("fixPermStep2a")}
+                        <code>platformAdmins/{adminUid}</code>
+                        {tx("fixPermStep2b")}
+                        <code>status: "active"</code>
+                        {tx("fixPermStep2c")}
                       </li>
                     </ol>
                   </section>
@@ -2073,12 +1969,8 @@ export default function SuperAdminDashboard() {
                 <section className="sa-panel">
                   <div className="sa-panel-heading">
                     <div>
-                      <h2>{lang === "hi" ? "दिखावट और सत्र" : "Preferences & session"}</h2>
-                      <p>
-                        {lang === "hi"
-                          ? "सभी डिवाइस पर तुरंत लागू होता है।"
-                          : "Theme and language preferences apply instantly across devices."}
-                      </p>
+                      <h2>{tx("prefsTitle")}</h2>
+                      <p>{tx("prefsSub")}</p>
                     </div>
                   </div>
                   <div className="sa-modal-body" style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
@@ -2088,7 +1980,7 @@ export default function SuperAdminDashboard() {
                       onClick={() => handleThemeChange("light")}
                     >
                       <Sun size={15} aria-hidden="true" />
-                      Light
+                      {tx("themeLight")}
                     </button>
                     <button
                       type="button"
@@ -2096,7 +1988,7 @@ export default function SuperAdminDashboard() {
                       onClick={() => handleThemeChange("dark")}
                     >
                       <Moon size={15} aria-hidden="true" />
-                      Dark
+                      {tx("themeDark")}
                     </button>
                     <button
                       type="button"
@@ -2104,11 +1996,11 @@ export default function SuperAdminDashboard() {
                       onClick={() => handleThemeChange("system")}
                     >
                       <Monitor size={15} aria-hidden="true" />
-                      System
+                      {tx("themeSystem")}
                     </button>
                     <button type="button" className="sa-btn" onClick={handleToggleLang}>
                       <Languages size={15} aria-hidden="true" />
-                      {lang === "en" ? "Switch to हिंदी" : "Switch to English"}
+                      {tx("switchToHindiBtn")}
                     </button>
                     <button type="button" className="sa-btn danger" onClick={handleSignOut}>
                       <LogOut size={15} aria-hidden="true" />
@@ -2147,11 +2039,7 @@ export default function SuperAdminDashboard() {
             <div className="sa-modal-head">
               <div>
                 <h2 id="sa-store-modal-title">{selectedStore.name}</h2>
-                <p>
-                  {lang === "hi"
-                    ? "पंजीकृत स्टोर विवरण"
-                    : "Registered store details"}
-                </p>
+                <p>{tx("storeModalSub")}</p>
               </div>
               <button
                 type="button"
@@ -2165,7 +2053,7 @@ export default function SuperAdminDashboard() {
             <div className="sa-modal-body">
               <dl className="sa-detail-grid">
                 <div className="sa-detail-item">
-                  <dt>{lang === "hi" ? "स्थिति" : "Status"}</dt>
+                  <dt>{tx("thStatus")}</dt>
                   <dd>
                     <span className={`sa-status-text ${selectedStore.status}`}>
                       {statusTextLabel(selectedStore.status)}
@@ -2173,42 +2061,44 @@ export default function SuperAdminDashboard() {
                   </dd>
                 </div>
                 <div className="sa-detail-item">
-                  <dt>{lang === "hi" ? "पंजीकरण तिथि" : "Registration date"}</dt>
+                  <dt>{tx("dtRegDate")}</dt>
                   <dd>{formatDate(selectedStore.createdAt, lang)}</dd>
                 </div>
                 <div className="sa-detail-item full">
-                  <dt>{lang === "hi" ? "स्टोर आईडी" : "Store ID"}</dt>
+                  <dt>{tx("thStoreId")}</dt>
                   <dd>
                     <span>{selectedStore.id}</span>
                     <CopyIdButton
                       value={selectedStore.id}
                       copiedKey={copiedKey}
                       onCopy={(txt) => void copyToClipboard(txt)}
-                      label="Store ID"
+                      label={tx("labelStoreId")}
+                      lang={lang}
                     />
                   </dd>
                 </div>
                 <div className="sa-detail-item">
-                  <dt>{lang === "hi" ? "मालिक का नाम" : "Owner name"}</dt>
+                  <dt>{tx("dtOwnerName")}</dt>
                   <dd>{selectedStore.ownerName || "—"}</dd>
                 </div>
                 <div className="sa-detail-item">
-                  <dt>{lang === "hi" ? "फ़ोन" : "Owner phone"}</dt>
+                  <dt>{tx("dtOwnerPhone")}</dt>
                   <dd>{selectedStore.ownerPhone || "—"}</dd>
                 </div>
                 <div className="sa-detail-item full">
-                  <dt>{lang === "hi" ? "मालिक का ईमेल" : "Owner email"}</dt>
+                  <dt>{tx("dtOwnerEmail")}</dt>
                   <dd>{selectedStore.ownerEmail || "—"}</dd>
                 </div>
                 <div className="sa-detail-item full">
-                  <dt>{lang === "hi" ? "मालिक UID" : "Owner UID"}</dt>
+                  <dt>{tx("dtOwnerUid")}</dt>
                   <dd>
                     <span>{selectedStore.ownerId || "—"}</span>
                     <CopyIdButton
                       value={selectedStore.ownerId}
                       copiedKey={copiedKey}
                       onCopy={(txt) => void copyToClipboard(txt)}
-                      label="Owner UID"
+                      label={tx("labelOwnerUid")}
+                      lang={lang}
                     />
                   </dd>
                 </div>
@@ -2270,11 +2160,7 @@ export default function SuperAdminDashboard() {
             <div className="sa-modal-head">
               <div>
                 <h2 id="sa-app-modal-title">{selectedApplication.storeName}</h2>
-                <p>
-                  {lang === "hi"
-                    ? "स्टोर पंजीकरण आवेदन विवरण"
-                    : "Store registration application"}
-                </p>
+                <p>{tx("appModalSub")}</p>
               </div>
               <button
                 type="button"
@@ -2288,7 +2174,7 @@ export default function SuperAdminDashboard() {
             <div className="sa-modal-body">
               <dl className="sa-detail-grid">
                 <div className="sa-detail-item">
-                  <dt>{lang === "hi" ? "स्थिति" : "Status"}</dt>
+                  <dt>{tx("thStatus")}</dt>
                   <dd>
                     <span className={`sa-status-text ${selectedApplication.status}`}>
                       {statusTextLabel(selectedApplication.status)}
@@ -2296,50 +2182,52 @@ export default function SuperAdminDashboard() {
                   </dd>
                 </div>
                 <div className="sa-detail-item">
-                  <dt>{lang === "hi" ? "आवेदन तिथि" : "Submitted"}</dt>
+                  <dt>{tx("thSubmitted")}</dt>
                   <dd>{formatDate(selectedApplication.createdAt, lang)}</dd>
                 </div>
                 <div className="sa-detail-item">
-                  <dt>{lang === "hi" ? "मालिक" : "Owner"}</dt>
+                  <dt>{tx("thOwner")}</dt>
                   <dd>{selectedApplication.ownerName}</dd>
                 </div>
                 <div className="sa-detail-item">
-                  <dt>{lang === "hi" ? "फ़ोन" : "Phone"}</dt>
+                  <dt>{tx("dtPhone")}</dt>
                   <dd>{selectedApplication.phone}</dd>
                 </div>
                 <div className="sa-detail-item full">
-                  <dt>{lang === "hi" ? "ईमेल" : "Email"}</dt>
+                  <dt>{tx("dtEmail")}</dt>
                   <dd>{selectedApplication.ownerEmail}</dd>
                 </div>
                 <div className="sa-detail-item full">
-                  <dt>{lang === "hi" ? "पता" : "Address"}</dt>
+                  <dt>{tx("dtAddress")}</dt>
                   <dd>
                     {selectedApplication.address}, {selectedApplication.city},{" "}
                     {selectedApplication.state} – {selectedApplication.postalCode}
                   </dd>
                 </div>
                 <div className="sa-detail-item full">
-                  <dt>{lang === "hi" ? "आवेदन आईडी / UID" : "Application ID / UID"}</dt>
+                  <dt>{tx("dtAppIdUid")}</dt>
                   <dd>
                     <span>{selectedApplication.id}</span>
                     <CopyIdButton
                       value={selectedApplication.id}
                       copiedKey={copiedKey}
                       onCopy={(txt) => void copyToClipboard(txt)}
-                      label="Application ID"
+                      label={tx("labelApplicationId")}
+                      lang={lang}
                     />
                   </dd>
                 </div>
                 {selectedApplication.tenantId && (
                   <div className="sa-detail-item full">
-                    <dt>{lang === "hi" ? "स्टोर आईडी" : "Linked Store ID"}</dt>
+                    <dt>{tx("dtLinkedStoreId")}</dt>
                     <dd>
                       <span>{selectedApplication.tenantId}</span>
                       <CopyIdButton
                         value={selectedApplication.tenantId}
                         copiedKey={copiedKey}
                         onCopy={(txt) => void copyToClipboard(txt)}
-                        label="Store ID"
+                        label={tx("labelStoreId")}
+                        lang={lang}
                       />
                     </dd>
                   </div>
@@ -2411,14 +2299,10 @@ export default function SuperAdminDashboard() {
             <div className="sa-modal-head">
               <div>
                 <h2 id="sa-confirm-title">
-                  {confirmAction.kind === "approve" &&
-                    (lang === "hi" ? "आवेदन स्वीकृत करें?" : "Approve store application?")}
-                  {confirmAction.kind === "reject" &&
-                    (lang === "hi" ? "आवेदन अस्वीकार करें?" : "Reject store application?")}
-                  {confirmAction.kind === "suspend" &&
-                    (lang === "hi" ? "स्टोर निलंबित करें?" : "Suspend store access?")}
-                  {confirmAction.kind === "activate" &&
-                    (lang === "hi" ? "स्टोर सक्रिय करें?" : "Activate store access?")}
+                  {confirmAction.kind === "approve" && tx("confirmApproveTitle")}
+                  {confirmAction.kind === "reject" && tx("confirmRejectTitle")}
+                  {confirmAction.kind === "suspend" && tx("confirmSuspendTitle")}
+                  {confirmAction.kind === "activate" && tx("confirmActivateTitle")}
                 </h2>
               </div>
               <button
@@ -2434,39 +2318,24 @@ export default function SuperAdminDashboard() {
             <div className="sa-modal-body">
               <p className="sa-confirm-text">
                 {confirmAction.kind === "approve" &&
-                  (lang === "hi"
-                    ? `क्या आप "${confirmAction.application.storeName}" (${confirmAction.application.ownerName}) को स्वीकृत करना चाहते हैं?`
-                    : `Approve "${confirmAction.application.storeName}" owned by ${confirmAction.application.ownerName}?`)}
+                  tx("confirmApproveBody", {
+                    store: confirmAction.application.storeName,
+                    owner: confirmAction.application.ownerName,
+                  })}
                 {confirmAction.kind === "reject" &&
-                  (lang === "hi"
-                    ? `क्या आप "${confirmAction.application.storeName}" का आवेदन अस्वीकार करना चाहते हैं?`
-                    : `Reject the registration application from "${confirmAction.application.storeName}"?`)}
+                  tx("confirmRejectBody", {
+                    store: confirmAction.application.storeName,
+                  })}
                 {confirmAction.kind === "suspend" &&
-                  (lang === "hi"
-                    ? `क्या आप "${confirmAction.store.name}" को निलंबित करना चाहते हैं?`
-                    : `Suspend access for "${confirmAction.store.name}"?`)}
+                  tx("confirmSuspendBody", { store: confirmAction.store.name })}
                 {confirmAction.kind === "activate" &&
-                  (lang === "hi"
-                    ? `क्या आप "${confirmAction.store.name}" को पुनः सक्रिय करना चाहते हैं?`
-                    : `Restore active access for "${confirmAction.store.name}"?`)}
+                  tx("confirmActivateBody", { store: confirmAction.store.name })}
               </p>
               <p className="sa-confirm-note">
-                {confirmAction.kind === "approve" &&
-                  (lang === "hi"
-                    ? "यह नया स्टोर टेनेंट बनाएगा और मालिक का खाता सक्रिय करेगा।"
-                    : "This atomically creates the store tenant, assigns owner access, and activates the user profile.")}
-                {confirmAction.kind === "reject" &&
-                  (lang === "hi"
-                    ? "आवेदक का खाता अस्वीकृत के रूप में चिह्नित किया जाएगा।"
-                    : "The applicant's pending account will be marked rejected.")}
-                {confirmAction.kind === "suspend" &&
-                  (lang === "hi"
-                    ? "जब तक आप इसे पुनः सक्रिय नहीं करते, इस स्टोर के सभी सदस्य लॉग-इन नहीं कर पाएंगे।"
-                    : "All members of this store will see the suspended screen until reactivated.")}
-                {confirmAction.kind === "activate" &&
-                  (lang === "hi"
-                    ? "सक्रिय सदस्य तुरंत अपने स्टोर कार्यक्षेत्र में प्रवेश कर पाएंगे।"
-                    : "Active members will regain access to their store workspace immediately.")}
+                {confirmAction.kind === "approve" && tx("confirmApproveNote")}
+                {confirmAction.kind === "reject" && tx("confirmRejectNote")}
+                {confirmAction.kind === "suspend" && tx("confirmSuspendNote")}
+                {confirmAction.kind === "activate" && tx("confirmActivateNote")}
               </p>
             </div>
             <div className="sa-modal-foot">
@@ -2485,9 +2354,7 @@ export default function SuperAdminDashboard() {
                 onClick={() => void executeConfirmedAction()}
               >
                 {processingId
-                  ? lang === "hi"
-                    ? "प्रोसेस हो रहा है…"
-                    : "Processing…"
+                  ? tx("processing")
                   : confirmAction.kind === "approve"
                     ? labels.approve
                     : confirmAction.kind === "reject"

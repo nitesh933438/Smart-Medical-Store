@@ -1,6 +1,12 @@
-import { useId } from "react";
+import { useEffect, useId, useState } from "react";
 import { X } from "lucide-react";
 
+import {
+  APP_LANG_CHANGE_EVENT,
+  readAppLang,
+  t,
+  type AppLang,
+} from "../utils/i18n";
 import { useAccessibleDialog } from "./useAccessibleDialog";
 
 export interface ConfirmDialogProps {
@@ -23,13 +29,14 @@ export function ConfirmDialog({
   open,
   title,
   message,
-  confirmLabel = "Confirm",
-  cancelLabel = "Cancel",
+  confirmLabel,
+  cancelLabel,
   tone = "danger",
   busy = false,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  const [lang, setLang] = useState<AppLang>(readAppLang);
   const titleId = useId();
   const descriptionId = useId();
   const dialogRef = useAccessibleDialog<HTMLDivElement>({
@@ -38,7 +45,19 @@ export function ConfirmDialog({
     onClose: onCancel,
   });
 
+  useEffect(() => {
+    const handleLang = (event: Event) => {
+      const next = (event as CustomEvent<AppLang>).detail;
+      if (next === "en" || next === "hi") setLang(next);
+    };
+    window.addEventListener(APP_LANG_CHANGE_EVENT, handleLang);
+    return () => window.removeEventListener(APP_LANG_CHANGE_EVENT, handleLang);
+  }, []);
+
   if (!open) return null;
+
+  const resolvedConfirmLabel = confirmLabel ?? t("confirm", lang);
+  const resolvedCancelLabel = cancelLabel ?? t("cancel", lang);
 
   return (
     <div
@@ -65,7 +84,7 @@ export function ConfirmDialog({
             className="sms-icon-dismiss"
             onClick={onCancel}
             disabled={busy}
-            aria-label="Close dialog"
+            aria-label={t("closeDialog", lang)}
           >
             <X size={18} />
           </button>
@@ -82,7 +101,7 @@ export function ConfirmDialog({
             onClick={onCancel}
             disabled={busy}
           >
-            {cancelLabel}
+            {resolvedCancelLabel}
           </button>
           <button
             type="button"
@@ -90,7 +109,7 @@ export function ConfirmDialog({
             onClick={onConfirm}
             disabled={busy}
           >
-            {busy ? "Please wait..." : confirmLabel}
+            {busy ? t("pleaseWait", lang) : resolvedConfirmLabel}
           </button>
         </div>
       </div>

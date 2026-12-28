@@ -34,6 +34,9 @@ import {
 } from "../database/cloud/staffManagement";
 
 import { addAuditLog } from "../database/local/auditService";
+import { useModuleT } from "../utils/useAppLang";
+import { logAndLocalizeError } from "../utils/errorLocalization";
+import { STAFF_DICT } from "../utils/i18nFinanceAdmin";
 
 const roles: InvitationRole[] = [
   "manager",
@@ -43,7 +46,7 @@ const roles: InvitationRole[] = [
   "staff",
 ];
 
-const roleLabels: Record<string, string> = {
+const canonicalRoleLabels: Record<string, string> = {
   owner: "Owner",
   manager: "Manager",
   pharmacist: "Pharmacist",
@@ -54,63 +57,73 @@ const roleLabels: Record<string, string> = {
 
 const isProtectedOwnerRole = (role: string): boolean => role === "owner";
 
-const ROLE_GUIDE: Array<{
-  role: string;
-  badge: "owner" | "manager" | "pharmacist" | "cashier" | "accountant" | "staff";
-  manage: string;
-  viewOnly: string;
-  restrictions: string;
-}> = [
-  {
-    role: "Owner",
-    badge: "owner",
-    manage: "All 19 modules (Sales, Purchases, Stock, Ledger, Accounting, Staff, Backup, Compliance, Settings)",
-    viewOnly: "None — full store control",
-    restrictions: "Tenant-isolated; immutable audit/accounting records preserved.",
-  },
-  {
-    role: "Manager",
-    badge: "manager",
-    manage: "Sales, Medicines, Inventory, Purchases, Returns, Ledger, Expenses, Customers, Suppliers, Reports, Accounting, Bank Recon, Compliance",
-    viewOnly: "Overview, Staff & Permissions, Audit Logs, Settings",
-    restrictions: "No Backup & Restore; cannot change Owner or staff roles.",
-  },
-  {
-    role: "Pharmacist",
-    badge: "pharmacist",
-    manage: "Medicines, Inventory, New Sale, Purchases, Sales/Purchase Returns, Suppliers, Compliance (Rx & H/H1/X dispensing)",
-    viewOnly: "Overview, Customers, Reports, Accounting",
-    restrictions: "No Payment Ledger, Expenses, Bank Recon, Staff, Audit Logs, Backup, or Settings.",
-  },
-  {
-    role: "Cashier",
-    badge: "cashier",
-    manage: "New Sale (OTC / approved non-Rx only), Sales Returns, Customers, Customer Payment Ledger",
-    viewOnly: "Overview, Medicines, Inventory, Reports, Compliance",
-    restrictions: "Blocked from Schedule H/H1/X/Rx dispensing, Supplier Ledger, Purchases, Expenses, and Accounting.",
-  },
-  {
-    role: "Accountant",
-    badge: "accountant",
-    manage: "Payment Ledger, Expenses, Reports, Accounting, Bank Reconciliation",
-    viewOnly: "Overview, Medicines, Inventory, Sales, Purchases, Returns, Customers, Suppliers, Compliance",
-    restrictions: "Cannot dispense, edit stock/sales, reopen closed reconciliations, or manage Staff/Backup/Settings.",
-  },
-  {
-    role: "Staff",
-    badge: "staff",
-    manage: "None (view-only role)",
-    viewOnly: "Overview, Medicines, Inventory & Batches",
-    restrictions: "Read-only lookup access only; no billing, compliance, finance, or admin actions.",
-  },
-];
-
 export default function StaffPage() {
+  const { lang, tx } = useModuleT(STAFF_DICT);
   const { access } = useStoreAccess();
   const tenantId = access.tenantId;
   const userId = access.userId;
   const canView = canAccessPage(access.role, "Staff & Permissions");
   const canManage = canManagePage(access.role, "Staff & Permissions");
+
+  const roleLabels: Record<string, string> = {
+    owner: tx("roleOwner"),
+    manager: tx("roleManager"),
+    pharmacist: tx("rolePharmacist"),
+    cashier: tx("roleCashier"),
+    accountant: tx("roleAccountant"),
+    staff: tx("roleStaff"),
+  };
+
+  const roleGuide: Array<{
+    role: string;
+    badge: "owner" | "manager" | "pharmacist" | "cashier" | "accountant" | "staff";
+    manage: string;
+    viewOnly: string;
+    restrictions: string;
+  }> = [
+    {
+      role: tx("roleOwner"),
+      badge: "owner",
+      manage: tx("guideOwnerManage"),
+      viewOnly: tx("guideOwnerView"),
+      restrictions: tx("guideOwnerRestr"),
+    },
+    {
+      role: tx("roleManager"),
+      badge: "manager",
+      manage: tx("guideManagerManage"),
+      viewOnly: tx("guideManagerView"),
+      restrictions: tx("guideManagerRestr"),
+    },
+    {
+      role: tx("rolePharmacist"),
+      badge: "pharmacist",
+      manage: tx("guidePharmacistManage"),
+      viewOnly: tx("guidePharmacistView"),
+      restrictions: tx("guidePharmacistRestr"),
+    },
+    {
+      role: tx("roleCashier"),
+      badge: "cashier",
+      manage: tx("guideCashierManage"),
+      viewOnly: tx("guideCashierView"),
+      restrictions: tx("guideCashierRestr"),
+    },
+    {
+      role: tx("roleAccountant"),
+      badge: "accountant",
+      manage: tx("guideAccountantManage"),
+      viewOnly: tx("guideAccountantView"),
+      restrictions: tx("guideAccountantRestr"),
+    },
+    {
+      role: tx("roleStaff"),
+      badge: "staff",
+      manage: tx("guideStaffManage"),
+      viewOnly: tx("guideStaffView"),
+      restrictions: tx("guideStaffRestr"),
+    },
+  ];
 
   const [members, setMembers] = useState<StaffMember[]>([]);
   const [invitations, setInvitations] = useState<StaffInvitation[]>([]);
@@ -168,14 +181,12 @@ export default function StaffPage() {
       setInvitations(invitationData);
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to load staff information."
+        logAndLocalizeError("StaffPage.load", err, lang, tx("errLoad"))
       );
     } finally {
       setLoading(false);
     }
-  }, [tenantId, canView]);
+  }, [tenantId, canView, tx]);
 
   useEffect(() => {
     void loadData();
@@ -188,7 +199,7 @@ export default function StaffPage() {
 
     if (!tenantId || !userId || !canManage || creating) {
       if (!tenantId || !userId) {
-        setError("Store information is unavailable.");
+        setError(tx("errStoreUnavailable"));
       }
       return;
     }
@@ -226,16 +237,14 @@ export default function StaffPage() {
       setEmail("");
       setMessage(
         auditFailed
-          ? `Invitation created, but audit logging failed. ID: ${invitationId}`
-          : `Invitation created successfully. ID: ${invitationId}`
+          ? tx("msgInviteCreatedNoAudit", { id: invitationId })
+          : tx("msgInviteCreated", { id: invitationId })
       );
 
       await loadData();
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to create invitation."
+        logAndLocalizeError("StaffPage.createInvite", err, lang, tx("errCreateInvite"))
       );
     } finally {
       setCreating(false);
@@ -272,16 +281,14 @@ export default function StaffPage() {
 
       setMessage(
         auditFailed
-          ? "Invitation cancelled, but audit logging failed."
-          : "Invitation cancelled."
+          ? tx("msgInviteCancelledNoAudit")
+          : tx("msgInviteCancelled")
       );
 
       await loadData();
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to cancel invitation."
+        logAndLocalizeError("StaffPage.cancelInvite", err, lang, tx("errCancelInvite"))
       );
     } finally {
       setBusyAction("");
@@ -317,7 +324,7 @@ export default function StaffPage() {
         await writeAudit(
           member.userId,
           "role_change",
-          `Changed ${member.name || member.email}'s role from ${roleLabels[member.role]} to ${roleLabels[role]}`,
+          `Changed ${member.name || member.email}'s role from ${canonicalRoleLabels[member.role] ?? member.role} to ${canonicalRoleLabels[role] ?? role}`,
           {
             employeeName: member.name,
             employeeEmail: member.email,
@@ -331,16 +338,14 @@ export default function StaffPage() {
 
       setMessage(
         auditFailed
-          ? "Staff role updated, but audit logging failed."
-          : "Staff role updated."
+          ? tx("msgRoleUpdatedNoAudit")
+          : tx("msgRoleUpdated")
       );
 
       await loadData();
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to update staff role."
+        logAndLocalizeError("StaffPage.updateRole", err, lang, tx("errUpdateRole"))
       );
     } finally {
       setBusyAction("");
@@ -393,18 +398,18 @@ export default function StaffPage() {
 
       setMessage(
         auditFailed
-          ? `Staff member ${nextStatus}, but audit logging failed.`
+          ? tx("msgStatusNoAudit", {
+              status: nextStatus === "active" ? tx("statusActive") : tx("statusSuspended"),
+            })
           : nextStatus === "active"
-            ? "Staff member activated."
-            : "Staff member suspended."
+            ? tx("msgStatusActivated")
+            : tx("msgStatusSuspended")
       );
 
       await loadData();
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to update staff status."
+        logAndLocalizeError("StaffPage.updateStatus", err, lang, tx("errUpdateStatus"))
       );
     } finally {
       setBusyAction("");
@@ -413,18 +418,18 @@ export default function StaffPage() {
 
   async function copyInvitation(invitation: StaffInvitation) {
     const shareText =
-      `Smart Medical Store staff invitation\n` +
-      `Store ID: ${invitation.tenantId}\n` +
-      `Invitation ID: ${invitation.id}\n` +
-      `Email: ${invitation.email}\n` +
-      `Role: ${roleLabels[invitation.role]}`;
+      `${tx("shareHeader")}\n` +
+      `${tx("shareStoreId")}: ${invitation.tenantId}\n` +
+      `${tx("shareInviteId")}: ${invitation.id}\n` +
+      `${tx("shareEmail")}: ${invitation.email}\n` +
+      `${tx("shareRole")}: ${roleLabels[invitation.role]}`;
 
     try {
       await navigator.clipboard.writeText(shareText);
       setCopiedId(invitation.id);
       window.setTimeout(() => setCopiedId(""), 2000);
     } catch {
-      setError("Unable to copy invitation details.");
+      setError(tx("errCopy"));
     }
   }
 
@@ -432,10 +437,8 @@ export default function StaffPage() {
     return (
       <section className="panel staff-access-denied">
         <ShieldCheck size={32} />
-        <h2>Restricted access</h2>
-        <p>
-          Only the store owner and manager can view staff information.
-        </p>
+        <h2>{tx("restrictedTitle")}</h2>
+        <p>{tx("restrictedDesc")}</p>
       </section>
     );
   }
@@ -444,9 +447,9 @@ export default function StaffPage() {
     <section className="staff-page">
       <div className="staff-heading">
         <div>
-          <div className="eyebrow">TEAM MANAGEMENT</div>
-          <h1>Staff & Permissions</h1>
-          <p>Invite employees and manage your store team.</p>
+          <div className="eyebrow">{tx("eyebrow")}</div>
+          <h1>{tx("title")}</h1>
+          <p>{tx("subtitle")}</p>
         </div>
 
         <button
@@ -456,7 +459,7 @@ export default function StaffPage() {
           disabled={loading || Boolean(busyAction)}
         >
           <RefreshCw size={16} />
-          Refresh
+          {tx("refresh")}
         </button>
       </div>
 
@@ -479,7 +482,7 @@ export default function StaffPage() {
           <div className="staff-stat-icon">
             <Users size={20} />
           </div>
-          <span>Total staff</span>
+          <span>{tx("statTotal")}</span>
           <strong>{members.length}</strong>
         </article>
 
@@ -487,7 +490,7 @@ export default function StaffPage() {
           <div className="staff-stat-icon">
             <ShieldCheck size={20} />
           </div>
-          <span>Active staff</span>
+          <span>{tx("statActive")}</span>
           <strong>
             {members.filter((item) => item.status === "active").length}
           </strong>
@@ -497,7 +500,7 @@ export default function StaffPage() {
           <div className="staff-stat-icon">
             <Mail size={20} />
           </div>
-          <span>Pending invitations</span>
+          <span>{tx("statPendingInvites")}</span>
           <strong>{invitations.length}</strong>
         </article>
       </div>
@@ -506,10 +509,8 @@ export default function StaffPage() {
         <div className="staff-card">
           <div className="staff-card-heading">
             <div>
-              <h2>Invite a team member</h2>
-              <p>
-                Create an invitation for an employee's email address.
-              </p>
+              <h2>{tx("inviteTitle")}</h2>
+              <p>{tx("inviteSub")}</p>
             </div>
             <div className="staff-heading-icon">
               <Plus size={20} />
@@ -521,18 +522,18 @@ export default function StaffPage() {
             onSubmit={handleCreateInvitation}
           >
             <label>
-              Employee email
+              {tx("labelEmail")}
               <input
                 type="email"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
-                placeholder="employee@example.com"
+                placeholder={tx("phEmail")}
                 required
               />
             </label>
 
             <label>
-              Assign role
+              {tx("labelAssignRole")}
               <select
                 value={selectedRole}
                 onChange={(event) =>
@@ -552,43 +553,40 @@ export default function StaffPage() {
               disabled={creating || !email.trim()}
             >
               <Plus size={17} />
-              {creating ? "Creating..." : "Create invitation"}
+              {creating ? tx("creating") : tx("createInvitation")}
             </button>
           </form>
 
-          <p className="staff-form-note">
-            Share the Store ID and Invitation ID with the employee
-            manually. Automatic email delivery will be added separately.
-          </p>
+          <p className="staff-form-note">{tx("inviteNote")}</p>
         </div>
       )}
 
       <div className="staff-card">
         <div className="staff-card-heading">
           <div>
-            <h2>Pending invitations</h2>
-            <p>Employees who have not accepted their invitations.</p>
+            <h2>{tx("pendingTitle")}</h2>
+            <p>{tx("pendingSub")}</p>
           </div>
           <span className="staff-count">{invitations.length}</span>
         </div>
 
         {loading ? (
-          <div className="staff-empty">Loading invitations...</div>
+          <div className="staff-empty">{tx("loadingInvites")}</div>
         ) : invitations.length === 0 ? (
           <div className="staff-empty">
             <Mail size={26} />
-            <b>No pending invitations</b>
-            <span>New invitations will appear here.</span>
+            <b>{tx("noPendingInvites")}</b>
+            <span>{tx("newInvitesHint")}</span>
           </div>
         ) : (
           <div className="staff-table-wrap">
             <table className="staff-table">
               <thead>
                 <tr>
-                  <th>Email</th>
-                  <th>Role</th>
-                  <th>Invitation ID</th>
-                  <th>Actions</th>
+                  <th>{tx("colEmail")}</th>
+                  <th>{tx("colRole")}</th>
+                  <th>{tx("colInviteId")}</th>
+                  <th>{tx("colActions")}</th>
                 </tr>
               </thead>
 
@@ -604,7 +602,8 @@ export default function StaffPage() {
                       <div className="staff-actions">
                         <button
                           type="button"
-                          title="Copy invitation"
+                          title={tx("copyInvitation")}
+                          aria-label={tx("copyInvitation")}
                           onClick={() => void copyInvitation(invitation)}
                         >
                           {copiedId === invitation.id ? (
@@ -617,7 +616,8 @@ export default function StaffPage() {
                         {canManage && (
                           <button
                             type="button"
-                            title="Cancel invitation"
+                            title={tx("cancelInvitation")}
+                            aria-label={tx("cancelInvitation")}
                             className="danger"
                             disabled={Boolean(busyAction)}
                             onClick={() =>
@@ -640,29 +640,29 @@ export default function StaffPage() {
       <div className="staff-card">
         <div className="staff-card-heading">
           <div>
-            <h2>Store team</h2>
-            <p>Manage employee roles and account access.</p>
+            <h2>{tx("teamTitle")}</h2>
+            <p>{tx("teamSub")}</p>
           </div>
           <span className="staff-count">{members.length}</span>
         </div>
 
         {loading ? (
-          <div className="staff-empty">Loading staff members...</div>
+          <div className="staff-empty">{tx("loadingStaff")}</div>
         ) : members.length === 0 ? (
           <div className="staff-empty">
             <Users size={26} />
-            <b>No staff members yet</b>
-            <span>Invite your first employee to get started.</span>
+            <b>{tx("noStaff")}</b>
+            <span>{tx("inviteFirstHint")}</span>
           </div>
         ) : (
           <div className="staff-table-wrap">
             <table className="staff-table">
               <thead>
                 <tr>
-                  <th>Employee</th>
-                  <th>Role</th>
-                  <th>Status</th>
-                  {canManage && <th>Manage</th>}
+                  <th>{tx("colEmployee")}</th>
+                  <th>{tx("colRole")}</th>
+                  <th>{tx("colStatus")}</th>
+                  {canManage && <th>{tx("colManage")}</th>}
                 </tr>
               </thead>
 
@@ -677,7 +677,7 @@ export default function StaffPage() {
                             .toUpperCase()}
                         </div>
                         <div>
-                          <b>{member.name || "Staff member"}</b>
+                          <b>{member.name || tx("staffMemberFallback")}</b>
                           <small>{member.email}</small>
                         </div>
                       </div>
@@ -686,7 +686,9 @@ export default function StaffPage() {
                     <td>
                       {canManage && !isProtectedOwnerRole(member.role) ? (
                         <select
-                          aria-label={`Role for ${member.name || member.email}`}
+                          aria-label={tx("roleForAria", {
+                            name: member.name || member.email,
+                          })}
                           value={member.role}
                           disabled={Boolean(busyAction) || member.userId === userId}
                           onChange={(event) =>
@@ -711,7 +713,7 @@ export default function StaffPage() {
 
                     <td>
                       <span className={`staff-status ${member.status}`}>
-                        {member.status}
+                        {member.status === "active" ? tx("statusActive") : tx("statusSuspended")}
                       </span>
                     </td>
 
@@ -729,17 +731,17 @@ export default function StaffPage() {
                           }
                           title={
                             isProtectedOwnerRole(member.role)
-                              ? "Store owner account cannot be suspended here"
+                              ? tx("ownerProtectedTitle")
                               : member.userId === userId
-                                ? "You cannot suspend your own account"
+                                ? tx("cannotSuspendSelfTitle")
                                 : undefined
                           }
                           onClick={() => void handleStatusChange(member)}
                         >
                           <UserMinus size={15} />
                           {member.status === "active"
-                            ? "Suspend"
-                            : "Activate"}
+                            ? tx("suspend")
+                            : tx("activate")}
                         </button>
                       </td>
                     )}
@@ -754,10 +756,8 @@ export default function StaffPage() {
       <div className="staff-card">
         <div className="staff-card-heading">
           <div>
-            <h2>Roles &amp; Access Guide</h2>
-            <p>
-              Overview of what each store role can manage, view, or cannot access.
-            </p>
+            <h2>{tx("guideTitle")}</h2>
+            <p>{tx("guideSub")}</p>
           </div>
           <div className="staff-heading-icon">
             <ShieldCheck size={20} />
@@ -765,8 +765,8 @@ export default function StaffPage() {
         </div>
 
         <div className="staff-role-guide-grid">
-          {ROLE_GUIDE.map((entry) => (
-            <article className="staff-role-guide-item" key={entry.role}>
+          {roleGuide.map((entry) => (
+            <article className="staff-role-guide-item" key={entry.badge}>
               <div className="staff-role-guide-head">
                 <span className={`staff-role-pill ${entry.badge}`}>
                   {entry.role}
@@ -774,15 +774,15 @@ export default function StaffPage() {
               </div>
               <dl>
                 <div>
-                  <dt>Can Manage</dt>
+                  <dt>{tx("guideCanManage")}</dt>
                   <dd>{entry.manage}</dd>
                 </div>
                 <div>
-                  <dt>View Only</dt>
+                  <dt>{tx("guideViewOnly")}</dt>
                   <dd>{entry.viewOnly}</dd>
                 </div>
                 <div>
-                  <dt>Restrictions</dt>
+                  <dt>{tx("guideRestrictions")}</dt>
                   <dd>{entry.restrictions}</dd>
                 </div>
               </dl>
@@ -793,14 +793,16 @@ export default function StaffPage() {
 
       <ConfirmDialog
         open={Boolean(pendingCancelInvitation)}
-        title="Cancel invitation"
+        title={tx("confirmCancelTitle")}
         message={
           pendingCancelInvitation
-            ? `Cancel the pending invitation for ${pendingCancelInvitation.email}? They will no longer be able to join using this invitation ID.`
+            ? tx("confirmCancelMessage", {
+                email: pendingCancelInvitation.email,
+              })
             : ""
         }
-        confirmLabel="Cancel invitation"
-        cancelLabel="Keep invitation"
+        confirmLabel={tx("cancelInvitation")}
+        cancelLabel={tx("confirmKeepLabel")}
         tone="danger"
         busy={Boolean(busyAction)}
         onCancel={() => {

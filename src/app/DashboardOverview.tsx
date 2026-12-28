@@ -25,6 +25,10 @@ import { getMedicines } from "../database/local/medicineService";
 import { useStoreAccess } from "./AccessGate";
 import { canAccessPage } from "./permissions";
 import type { AuditLogRecord } from "../types/domain";
+import type { AppLang } from "../utils/i18n";
+import { DASHBOARD_DICT } from "../utils/i18nCore";
+import { useModuleT } from "../utils/useAppLang";
+import { logAndLocalizeError } from "../utils/errorLocalization";
 
 import "./DashboardOverview.css";
 
@@ -70,23 +74,23 @@ const emptyData: DashboardData = {
   dailySales: [],
 };
 
-function formatMoney(paise: number) {
-  return new Intl.NumberFormat("en-IN", {
+function formatMoney(paise: number, lang: AppLang) {
+  return new Intl.NumberFormat(lang === "hi" ? "hi-IN" : "en-IN", {
     style: "currency",
     currency: "INR",
     maximumFractionDigits: 2,
   }).format(paise / 100);
 }
 
-function formatCompactMoney(paise: number) {
-  return new Intl.NumberFormat("en-IN", {
+function formatCompactMoney(paise: number, lang: AppLang) {
+  return new Intl.NumberFormat(lang === "hi" ? "hi-IN" : "en-IN", {
     notation: "compact",
     maximumFractionDigits: 1,
   }).format(paise / 100);
 }
 
-function formatDate(timestamp: number) {
-  return new Intl.DateTimeFormat("en-IN", {
+function formatDate(timestamp: number, lang: AppLang) {
+  return new Intl.DateTimeFormat(lang === "hi" ? "hi-IN" : "en-IN", {
     day: "numeric",
     month: "short",
     hour: "2-digit",
@@ -96,6 +100,7 @@ function formatDate(timestamp: number) {
 
 export default function DashboardOverview({ tenantId }: Props) {
   const { access } = useStoreAccess();
+  const { lang, tx } = useModuleT(DASHBOARD_DICT);
   const role = access.role;
 
   const [data, setData] = useState<DashboardData>(emptyData);
@@ -259,9 +264,7 @@ export default function DashboardOverview({ tenantId }: Props) {
     } catch (err) {
       if (mounted.current) {
         setError(
-          err instanceof Error
-            ? err.message
-            : "Unable to load dashboard data.",
+          logAndLocalizeError("DashboardOverview.load", err, lang, tx("errLoad")),
         );
       }
     } finally {
@@ -271,7 +274,7 @@ export default function DashboardOverview({ tenantId }: Props) {
         setLoading(false);
       }
     }
-  }, [tenantId, role]);
+  }, [tenantId, role, tx]);
 
   useEffect(() => {
     mounted.current = true;
@@ -309,8 +312,8 @@ export default function DashboardOverview({ tenantId }: Props) {
     <div className="dashboard-overview">
       <div className="dashboard-data-heading">
         <div>
-          <h2>Business overview</h2>
-          <p>Live summary from your local store records.</p>
+          <h2>{tx("title")}</h2>
+          <p>{tx("subtitle")}</p>
         </div>
 
         <button
@@ -320,7 +323,7 @@ export default function DashboardOverview({ tenantId }: Props) {
           disabled={loading}
         >
           <RefreshCw size={15} />
-          Refresh
+          {tx("refresh")}
         </button>
       </div>
 
@@ -334,43 +337,53 @@ export default function DashboardOverview({ tenantId }: Props) {
       <section className="stats">
         {[
           {
-            title: "Today's Sales",
-            value: formatMoney(data.todaySalesPaise),
-            note: `${data.todaySalesCount} completed invoices today`,
+            key: "todaySales",
+            title: tx("todaySales"),
+            value: formatMoney(data.todaySalesPaise, lang),
+            note: tx("todaySalesNote", { count: data.todaySalesCount }),
             icon: ChartNoAxesCombined,
             color: "teal",
           },
           {
-            title: "Total Medicines",
-            value: data.totalMedicines.toLocaleString("en-IN"),
-            note: "Active medicine records",
+            key: "totalMedicines",
+            title: tx("totalMedicines"),
+            value: data.totalMedicines.toLocaleString(lang === "hi" ? "hi-IN" : "en-IN"),
+            note: tx("totalMedicinesNote"),
             icon: Pill,
             color: "blue",
           },
           {
-            title: "Low Stock Items",
+            key: "lowStock",
+            title: tx("lowStockItems"),
             value: (
               data.lowStockItems + data.outOfStockItems
-            ).toLocaleString("en-IN"),
-            note: `${data.outOfStockItems} out of stock · ${data.lowStockItems} low stock`,
+            ).toLocaleString(lang === "hi" ? "hi-IN" : "en-IN"),
+            note: tx("lowStockNote", {
+              out: data.outOfStockItems,
+              low: data.lowStockItems,
+            }),
             icon: AlertTriangle,
             color: "amber",
           },
           {
-            title: "Pending Payments",
-            value: formatMoney(pendingPayments),
-            note: `Customer: ${formatMoney(data.customerDuePaise)} · Supplier: ${formatMoney(data.supplierDuePaise)}`,
+            key: "pendingPayments",
+            title: tx("pendingPayments"),
+            value: formatMoney(pendingPayments, lang),
+            note: tx("pendingPaymentsNote", {
+              customer: formatMoney(data.customerDuePaise, lang),
+              supplier: formatMoney(data.supplierDuePaise, lang),
+            }),
             icon: ClipboardList,
             color: "purple",
           },
-        ].map(({ title, value, note, icon: Icon, color }) => (
-          <article className="stat-card" key={title}>
+        ].map(({ key, title, value, note, icon: Icon, color }) => (
+          <article className="stat-card" key={key}>
             <div className={`stat-icon ${color}`}>
               <Icon size={19} />
             </div>
 
             <span>{title}</span>
-            <strong>{loading ? "Loading..." : value}</strong>
+            <strong>{loading ? tx("loading") : value}</strong>
             <small>{note}</small>
           </article>
         ))}
@@ -380,8 +393,8 @@ export default function DashboardOverview({ tenantId }: Props) {
       <section className="panel dashboard-sales-chart">
         <div className="panel-heading">
           <div>
-            <h2>Sales performance</h2>
-            <p>Revenue and payment collection · Last 7 days</p>
+            <h2>{tx("salesPerformance")}</h2>
+            <p>{tx("salesPerformanceSub")}</p>
           </div>
           <ChartNoAxesCombined size={21} />
         </div>
@@ -389,32 +402,32 @@ export default function DashboardOverview({ tenantId }: Props) {
         <div className="dashboard-chart-legend">
           <span>
             <i className="revenue-dot" />
-            Sales revenue
+            {tx("salesRevenue")}
           </span>
           <span>
             <i className="collected-dot" />
-            Collected
+            {tx("collected")}
           </span>
         </div>
 
         {loading ? (
           <div className="dashboard-chart-empty">
             <RefreshCw size={22} />
-            <span>Loading sales chart...</span>
+            <span>{tx("loadingChart")}</span>
           </div>
         ) : data.dailySales.length === 0 ||
           maxDailyValue === 0 ? (
           <div className="dashboard-chart-empty">
             <ChartNoAxesCombined size={25} />
-            <b>No sales data yet</b>
-            <span>Completed sales will appear here.</span>
+            <b>{tx("noSalesTitle")}</b>
+            <span>{tx("noSalesDesc")}</span>
           </div>
         ) : (
           <>
             <div className="dashboard-chart-scale">
-              <span>{formatCompactMoney(maxDailyValue)}</span>
+              <span>{formatCompactMoney(maxDailyValue, lang)}</span>
               <span>
-                {formatCompactMoney(maxDailyValue / 2)}
+                {formatCompactMoney(maxDailyValue / 2, lang)}
               </span>
               <span>₹0</span>
             </div>
@@ -439,21 +452,25 @@ export default function DashboardOverview({ tenantId }: Props) {
                         style={{
                           height: `${revenueHeight}%`,
                         }}
-                        title={`Sales: ${formatMoney(day.revenuePaise)}`}
+                        title={tx("salesTooltip", {
+                          amount: formatMoney(day.revenuePaise, lang),
+                        })}
                       />
                       <div
                         className="dashboard-chart-bar collected"
                         style={{
                           height: `${collectedHeight}%`,
                         }}
-                        title={`Collected: ${formatMoney(day.collectedPaise)}`}
+                        title={tx("collectedTooltip", {
+                          amount: formatMoney(day.collectedPaise, lang),
+                        })}
                       />
                     </div>
 
                     <span className="dashboard-chart-label">
                       {day.label}
                     </span>
-                    <small>{day.salesCount} sales</small>
+                    <small>{tx("salesCount", { count: day.salesCount })}</small>
                   </div>
                 );
               })}
@@ -470,9 +487,9 @@ export default function DashboardOverview({ tenantId }: Props) {
           </div>
 
           <div>
-            <span>Expired Batches</span>
+            <span>{tx("expiredBatches")}</span>
             <strong>{loading ? "..." : data.expiredBatches}</strong>
-            <small>Expired stock — do not sell</small>
+            <small>{tx("expiredNote")}</small>
           </div>
         </article>
 
@@ -482,9 +499,9 @@ export default function DashboardOverview({ tenantId }: Props) {
           </div>
 
           <div>
-            <span>Expiring Soon</span>
+            <span>{tx("expiringSoon")}</span>
             <strong>{loading ? "..." : data.expiringSoon}</strong>
-            <small>Expiry within the next 3 months</small>
+            <small>{tx("expiringSoonNote")}</small>
           </div>
         </article>
       </section>
@@ -493,32 +510,32 @@ export default function DashboardOverview({ tenantId }: Props) {
       <section className="dashboard-payment-grid">
         <article className="dashboard-payment-card">
           <div className="dashboard-payment-heading">
-            <span>Customer Dues</span>
+            <span>{tx("customerDues")}</span>
             <Users size={19} />
           </div>
 
           <strong>
             {loading
-              ? "Loading..."
-              : formatMoney(data.customerDuePaise)}
+              ? tx("loading")
+              : formatMoney(data.customerDuePaise, lang)}
           </strong>
 
-          <small>Amount to collect from customers</small>
+          <small>{tx("customerDuesNote")}</small>
         </article>
 
         <article className="dashboard-payment-card">
           <div className="dashboard-payment-heading">
-            <span>Supplier Dues</span>
+            <span>{tx("supplierDues")}</span>
             <Building2 size={19} />
           </div>
 
           <strong>
             {loading
-              ? "Loading..."
-              : formatMoney(data.supplierDuePaise)}
+              ? tx("loading")
+              : formatMoney(data.supplierDuePaise, lang)}
           </strong>
 
-          <small>Amount payable to suppliers</small>
+          <small>{tx("supplierDuesNote")}</small>
         </article>
       </section>
 
@@ -529,15 +546,15 @@ export default function DashboardOverview({ tenantId }: Props) {
         </div>
 
         <div>
-          <span>Total Inventory Value</span>
+          <span>{tx("inventoryValue")}</span>
 
           <strong>
             {loading
-              ? "Loading..."
-              : formatMoney(data.stockValuePaise)}
+              ? tx("loading")
+              : formatMoney(data.stockValuePaise, lang)}
           </strong>
 
-          <small>Current inventory purchase value</small>
+          <small>{tx("inventoryValueNote")}</small>
         </div>
       </section>
 
@@ -545,15 +562,15 @@ export default function DashboardOverview({ tenantId }: Props) {
       <section className="panel bottom-panel">
         <div className="panel-heading">
           <div>
-            <h2>Recent activity</h2>
-            <p>Latest recorded store activities</p>
+            <h2>{tx("recentActivity")}</h2>
+            <p>{tx("recentActivitySub")}</p>
           </div>
         </div>
 
         {loading ? (
           <div className="empty-state">
             <RefreshCw size={22} />
-            <b>Loading activity...</b>
+            <b>{tx("loadingActivity")}</b>
           </div>
         ) : data.activities.length === 0 ? (
           <div className="empty-state">
@@ -561,8 +578,8 @@ export default function DashboardOverview({ tenantId }: Props) {
               <ClipboardList size={25} />
             </div>
 
-            <b>No recent activity</b>
-            <p>Newly recorded activities will appear here.</p>
+            <b>{tx("noActivityTitle")}</b>
+            <p>{tx("noActivityDesc")}</p>
           </div>
         ) : (
           <div className="dashboard-activity-list">
@@ -580,7 +597,7 @@ export default function DashboardOverview({ tenantId }: Props) {
                   </span>
                 </div>
 
-                <time>{formatDate(activity.createdAt)}</time>
+                <time>{formatDate(activity.createdAt, lang)}</time>
               </div>
             ))}
           </div>

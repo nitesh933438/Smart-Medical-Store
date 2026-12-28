@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b --pretty",
     "lint": "eslint .",
+    "audit:check": "bun scripts/check-bun-audit.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:rules": "firebase emulators:exec --only firestore \"RUN_RULES_TESTS=1 vitest run tests/firestore.rules.test.ts\"",

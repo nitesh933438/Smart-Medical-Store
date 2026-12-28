@@ -28,6 +28,10 @@ import {
   type CreateCustomerInput,
 } from "../database/local/customerService";
 import type { CustomerRecord } from "../types/domain";
+import type { AppLang } from "../utils/i18n";
+import { CUSTOMERS_DICT } from "../utils/i18nMaster";
+import { useModuleT } from "../utils/useAppLang";
+import { logAndLocalizeError } from "../utils/errorLocalization";
 
 import "./CustomersPage.css";
 
@@ -46,8 +50,8 @@ const emptyForm = {
 
 type CustomerForm = typeof emptyForm;
 
-function formatMoney(paise: number): string {
-  return new Intl.NumberFormat("en-IN", {
+function formatMoney(paise: number, lang: AppLang): string {
+  return new Intl.NumberFormat(lang === "hi" ? "hi-IN" : "en-IN", {
     style: "currency",
     currency: "INR",
     maximumFractionDigits: 2,
@@ -56,6 +60,7 @@ function formatMoney(paise: number): string {
 
 export default function CustomersPage() {
   const { access } = useStoreAccess();
+  const { lang, tx } = useModuleT(CUSTOMERS_DICT);
   const tenantId = access?.tenantId;
   const userId = access?.userId;
   const canManage = canManagePage(access.role, "Customers");
@@ -100,11 +105,11 @@ export default function CustomersPage() {
       const result = await getCustomers(tenantId);
       setCustomers(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to load customers.");
+      setError(logAndLocalizeError("CustomersPage.load", err, lang, tx("errLoad")));
     } finally {
       setLoading(false);
     }
-  }, [tenantId]);
+  }, [tenantId, tx]);
 
   useEffect(() => {
     void loadCustomers();
@@ -169,14 +174,14 @@ export default function CustomersPage() {
     event.preventDefault();
 
     if (!tenantId || !userId) {
-      setError("Store access is not available.");
+      setError(tx("errNoAccess"));
       return;
     }
 
     const amount = Number(form.openingBalance);
 
     if (!Number.isFinite(amount) || amount < 0) {
-      setError("Enter a valid opening balance.");
+      setError(tx("errInvalidBalance"));
       return;
     }
 
@@ -218,11 +223,11 @@ export default function CustomersPage() {
           notes: input.notes,
         });
 
-        setNotice("Saved successfully.");
+        setNotice(tx("saved"));
       } else {
         await addCustomer(input);
 
-        setNotice("Saved successfully.");
+        setNotice(tx("saved"));
       }
 
       await loadCustomers();
@@ -230,7 +235,7 @@ export default function CustomersPage() {
       setEditingCustomer(null);
       setForm(emptyForm);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to save customer.");
+      setError(logAndLocalizeError("CustomersPage.save", err, lang, tx("errSave")));
     } finally {
       setSaving(false);
     }
@@ -266,15 +271,18 @@ export default function CustomersPage() {
         await deleteCustomer(tenantId, current.customer.id);
       }
 
-      setNotice("Saved successfully.");
+      setNotice(tx("saved"));
       await loadCustomers();
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : current.kind === "status"
-            ? "Unable to update status."
-            : "Unable to delete customer.",
+        logAndLocalizeError(
+          "CustomersPage.action",
+          err,
+          lang,
+          current.kind === "status"
+            ? tx("errStatus")
+            : tx("errDelete"),
+        ),
       );
     } finally {
       setActionBusy(false);
@@ -290,15 +298,15 @@ export default function CustomersPage() {
     <section className="customers-page">
       <div className="customers-heading">
         <div>
-          <span className="customers-eyebrow">CUSTOMER MANAGEMENT</span>
-          <h1>Customers</h1>
-          <p>Manage customer details and opening balances.</p>
+          <span className="customers-eyebrow">{tx("eyebrow")}</span>
+          <h1>{tx("title")}</h1>
+          <p>{tx("subtitle")}</p>
         </div>
 
         {canManage && (
           <button className="customer-primary-btn" onClick={openAddModal}>
             <Plus size={18} />
-            Add Customer
+            {tx("addCustomer")}
           </button>
         )}
       </div>
@@ -306,7 +314,7 @@ export default function CustomersPage() {
       {notice && !modalOpen && (
         <div className="customer-alert">
           {notice}
-          <button onClick={() => setNotice("")} aria-label="Dismiss notice">
+          <button onClick={() => setNotice("")} aria-label={tx("dismissNotice")}>
             <X size={16} />
           </button>
         </div>
@@ -315,7 +323,7 @@ export default function CustomersPage() {
       {error && !modalOpen && (
         <div className="customer-alert">
           {error}
-          <button onClick={() => setError("")} aria-label="Dismiss error">
+          <button onClick={() => setError("")} aria-label={tx("dismissError")}>
             <X size={16} />
           </button>
         </div>
@@ -325,7 +333,7 @@ export default function CustomersPage() {
         <div className="customer-stat-card">
           <span className="customer-stat-icon"><Users size={20} /></span>
           <div>
-            <span>Total Customers</span>
+            <span>{tx("totalCustomers")}</span>
             <strong>{customers.length}</strong>
           </div>
         </div>
@@ -333,7 +341,7 @@ export default function CustomersPage() {
         <div className="customer-stat-card">
           <span className="customer-stat-icon active"><UserCheck size={20} /></span>
           <div>
-            <span>Active Customers</span>
+            <span>{tx("activeCustomers")}</span>
             <strong>{activeCount}</strong>
           </div>
         </div>
@@ -341,7 +349,7 @@ export default function CustomersPage() {
         <div className="customer-stat-card">
           <span className="customer-stat-icon inactive"><UserX size={20} /></span>
           <div>
-            <span>Inactive Customers</span>
+            <span>{tx("inactiveCustomers")}</span>
             <strong>{inactiveCount}</strong>
           </div>
         </div>
@@ -353,7 +361,7 @@ export default function CustomersPage() {
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search name, mobile, email or city..."
+            placeholder={tx("searchPlaceholder")}
           />
         </div>
 
@@ -363,32 +371,32 @@ export default function CustomersPage() {
             setStatusFilter(event.target.value as "all" | "active" | "inactive")
           }
         >
-          <option value="all">All Customers</option>
-          <option value="active">Active</option>
-          <option value="inactive">Inactive</option>
+          <option value="all">{tx("allCustomers")}</option>
+          <option value="active">{tx("active")}</option>
+          <option value="inactive">{tx("inactive")}</option>
         </select>
       </div>
 
       <div className="customer-table-card">
         {loading ? (
-          <div className="customer-empty">Loading customers...</div>
+          <div className="customer-empty">{tx("loading")}</div>
         ) : filteredCustomers.length === 0 ? (
           <div className="customer-empty">
             <Users size={34} />
-            <h3>No customers found</h3>
-            <p>Add a customer or change your search.</p>
+            <h3>{tx("emptyTitle")}</h3>
+            <p>{tx("emptyDesc")}</p>
           </div>
         ) : (
           <div className="customer-table-wrap">
             <table className="customer-table">
               <thead>
                 <tr>
-                  <th>Customer</th>
-                  <th>Contact</th>
-                  <th>Location</th>
-                  <th>Opening Balance</th>
-                  <th>Status</th>
-                  {canManage && <th>Actions</th>}
+                  <th>{tx("colCustomer")}</th>
+                  <th>{tx("colContact")}</th>
+                  <th>{tx("colLocation")}</th>
+                  <th>{tx("colOpeningBalance")}</th>
+                  <th>{tx("colStatus")}</th>
+                  {canManage && <th>{tx("colActions")}</th>}
                 </tr>
               </thead>
 
@@ -402,7 +410,7 @@ export default function CustomersPage() {
                         </span>
                         <div>
                           <strong>{customer.name}</strong>
-                          <small>{customer.email || "No email added"}</small>
+                          <small>{customer.email || tx("noEmail")}</small>
                         </div>
                       </div>
                     </td>
@@ -427,12 +435,12 @@ export default function CustomersPage() {
                     </td>
 
                     <td className="customer-money">
-                      {formatMoney(customer.openingBalancePaise)}
+                      {formatMoney(customer.openingBalancePaise, lang)}
                     </td>
 
                     <td>
                       <span className={`customer-status ${customer.status}`}>
-                        {customer.status}
+                        {customer.status === "active" ? tx("active") : tx("inactive")}
                       </span>
                     </td>
 
@@ -440,13 +448,13 @@ export default function CustomersPage() {
                       <td>
                         <div className="customer-actions">
                           <button
-                            title="Edit customer"
+                            title={tx("editTitle")}
                             onClick={() => openEditModal(customer)}
                           >
                             <Pencil size={16} />
                           </button>
                           <button
-                            title={customer.status === "active" ? "Deactivate" : "Activate"}
+                            title={customer.status === "active" ? tx("deactivate") : tx("activate")}
                             onClick={() => void toggleStatus(customer)}
                           >
                             {customer.status === "active" ? <UserX size={16} /> : <UserCheck size={16} />}
@@ -454,7 +462,7 @@ export default function CustomersPage() {
                           {canDelete && (
                             <button
                               className="danger"
-                              title="Delete customer"
+                              title={tx("deleteTitle")}
                               onClick={() => void handleDelete(customer)}
                             >
                               <Trash2 size={16} />
@@ -483,10 +491,10 @@ export default function CustomersPage() {
           >
             <div className="customer-modal-header">
               <div>
-                <h2 id="customer-modal-title">{editingCustomer ? "Edit Customer" : "Add Customer"}</h2>
-                <p>Enter customer information below.</p>
+                <h2 id="customer-modal-title">{editingCustomer ? tx("editCustomer") : tx("addCustomer")}</h2>
+                <p>{tx("modalSubtitle")}</p>
               </div>
-              <button onClick={closeModal} aria-label="Close modal">
+              <button onClick={closeModal} aria-label={tx("closeModal")}>
                 <X size={20} />
               </button>
             </div>
@@ -494,17 +502,17 @@ export default function CustomersPage() {
             <form onSubmit={handleSubmit}>
               <div className="customer-form-grid">
                 <label>
-                  Customer Name *
+                  {tx("fieldName")}
                   <input
                     required
                     value={form.name}
                     onChange={(event) => updateField("name", event.target.value)}
-                    placeholder="Enter customer name"
+                    placeholder={tx("phName")}
                   />
                 </label>
 
                 <label>
-                  Mobile Number *
+                  {tx("fieldPhone")}
                   <input
                     required
                     inputMode="numeric"
@@ -514,12 +522,12 @@ export default function CustomersPage() {
                     onChange={(event) =>
                       updateField("phone", event.target.value.replace(/\D/g, "").slice(0, 10))
                     }
-                    placeholder="10-digit mobile number"
+                    placeholder={tx("phPhone")}
                   />
                 </label>
 
                 <label>
-                  Alternate Mobile
+                  {tx("fieldAltPhone")}
                   <input
                     inputMode="numeric"
                     maxLength={10}
@@ -527,12 +535,12 @@ export default function CustomersPage() {
                     onChange={(event) =>
                       updateField("alternatePhone", event.target.value.replace(/\D/g, "").slice(0, 10))
                     }
-                    placeholder="Optional"
+                    placeholder={tx("phOptional")}
                   />
                 </label>
 
                 <label>
-                  Email Address
+                  {tx("fieldEmail")}
                   <span className="customer-input-icon"><Mail size={15} /></span>
                   <input
                     type="email"
@@ -543,34 +551,34 @@ export default function CustomersPage() {
                 </label>
 
                 <label className="customer-full-field">
-                  Address
+                  {tx("fieldAddress")}
                   <input
                     value={form.address}
                     onChange={(event) => updateField("address", event.target.value)}
-                    placeholder="House, street or locality"
+                    placeholder={tx("phAddress")}
                   />
                 </label>
 
                 <label>
-                  City
+                  {tx("fieldCity")}
                   <input
                     value={form.city}
                     onChange={(event) => updateField("city", event.target.value)}
-                    placeholder="City"
+                    placeholder={tx("fieldCity")}
                   />
                 </label>
 
                 <label>
-                  State
+                  {tx("fieldState")}
                   <input
                     value={form.state}
                     onChange={(event) => updateField("state", event.target.value)}
-                    placeholder="State"
+                    placeholder={tx("fieldState")}
                   />
                 </label>
 
                 <label>
-                  Postal Code
+                  {tx("fieldPostal")}
                   <input
                     inputMode="numeric"
                     maxLength={6}
@@ -578,12 +586,12 @@ export default function CustomersPage() {
                     onChange={(event) =>
                       updateField("postalCode", event.target.value.replace(/\D/g, "").slice(0, 6))
                     }
-                    placeholder="PIN code"
+                    placeholder={tx("phPostal")}
                   />
                 </label>
 
                 <label>
-                  Opening Balance (₹)
+                  {tx("fieldOpeningBalance")}
                   <span className="customer-input-icon"><IndianRupee size={15} /></span>
                   <input
                     type="number"
@@ -595,12 +603,12 @@ export default function CustomersPage() {
                 </label>
 
                 <label className="customer-full-field">
-                  Notes
+                  {tx("fieldNotes")}
                   <textarea
                     rows={3}
                     value={form.notes}
                     onChange={(event) => updateField("notes", event.target.value)}
-                    placeholder="Additional customer information..."
+                    placeholder={tx("phNotes")}
                   />
                 </label>
               </div>
@@ -614,14 +622,14 @@ export default function CustomersPage() {
                   onClick={closeModal}
                   disabled={saving}
                 >
-                  Cancel
+                  {tx("cancel")}
                 </button>
                 <button
                   type="submit"
                   className="customer-primary-btn"
                   disabled={saving}
                 >
-                  {saving ? "Saving..." : editingCustomer ? "Update Customer" : "Save Customer"}
+                  {saving ? tx("saving") : editingCustomer ? tx("updateCustomer") : tx("saveCustomer")}
                 </button>
               </div>
             </form>
@@ -633,24 +641,26 @@ export default function CustomersPage() {
         open={Boolean(pendingAction)}
         title={
           pendingAction?.kind === "delete"
-            ? "Delete customer"
+            ? tx("deleteTitle")
             : pendingAction?.nextStatus === "inactive"
-              ? "Deactivate customer"
-              : "Activate customer"
+              ? tx("confirmDeactivateTitle")
+              : tx("confirmActivateTitle")
         }
         message={
           pendingAction?.kind === "delete"
-            ? `Delete customer "${pendingAction.customer.name}"? This action cannot be undone.`
+            ? tx("confirmDeleteMsg", { name: pendingAction.customer.name })
             : pendingAction
-              ? `${pendingAction.nextStatus === "inactive" ? "Deactivate" : "Activate"} ${pendingAction.customer.name}?`
+              ? pendingAction.nextStatus === "inactive"
+                ? tx("confirmDeactivateMsg", { name: pendingAction.customer.name })
+                : tx("confirmActivateMsg", { name: pendingAction.customer.name })
               : ""
         }
         confirmLabel={
           pendingAction?.kind === "delete"
-            ? "Delete customer"
+            ? tx("deleteTitle")
             : pendingAction?.nextStatus === "inactive"
-              ? "Deactivate"
-              : "Activate"
+              ? tx("deactivate")
+              : tx("activate")
         }
         tone={
           pendingAction?.kind === "status" && pendingAction.nextStatus === "active"

@@ -46,6 +46,9 @@ import type {
 import type { DrugLicenceRecord, GstSupplyType } from "../types/complianceTypes";
 
 import { formatLocalDateKey } from "../utils/format";
+import { useModuleT } from "../utils/useAppLang";
+import { logAndLocalizeError } from "../utils/errorLocalization";
+import { PURCHASES_DICT } from "../utils/i18nOps";
 
 import "./PurchasesPage.css";
 
@@ -81,27 +84,28 @@ const emptyItem: DraftItem = {
   hsnCode: "",
 };
 
-function toPaise(value: string): number {
+function toPaise(value: string, errMsg: string): number {
   const parsed = parseRupeesToPaise(value);
   if (parsed === null) {
-    throw new Error("Enter a valid non-negative rupee amount (up to 2 decimals).");
+    throw new Error(errMsg);
   }
   return parsed;
 }
 
-function formatMoney(paise: number): string {
-  return (paise / 100).toLocaleString("en-IN", {
+function formatMoney(paise: number, lang: "en" | "hi" = "en"): string {
+  return (paise / 100).toLocaleString(lang === "hi" ? "hi-IN" : "en-IN", {
     style: "currency",
     currency: "INR",
     maximumFractionDigits: 2,
   });
 }
 
-function formatDate(timestamp: number): string {
-  return new Date(timestamp).toLocaleDateString("en-IN");
+function formatDate(timestamp: number, lang: "en" | "hi" = "en"): string {
+  return new Date(timestamp).toLocaleDateString(lang === "hi" ? "hi-IN" : "en-IN");
 }
 
 export default function PurchasesPage() {
+  const { lang, tx } = useModuleT(PURCHASES_DICT);
   const { access } = useStoreAccess();
 
   const tenantId = access.tenantId;
@@ -186,13 +190,13 @@ export default function PurchasesPage() {
             .then((data) => ({ data, error: "" }))
             .catch((err) => ({
               data: [] as DrugLicenceRecord[],
-              error: err instanceof Error ? err.message : "Could not load drug licences.",
+              error: logAndLocalizeError("PurchasesPage.loadLicences", err, lang, tx("errLoadLicences")),
             })),
           getStoreSettings(tenantId)
             .then((data) => ({ data, error: "" }))
             .catch((err) => ({
               data: null as StoreSettings | null,
-              error: err instanceof Error ? err.message : "Could not load store settings.",
+              error: logAndLocalizeError("PurchasesPage.loadSettings", err, lang, tx("errLoadSettings")),
             })),
         ]);
 
@@ -207,12 +211,12 @@ export default function PurchasesPage() {
       }
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Unable to load purchases.",
+        logAndLocalizeError("PurchasesPage.loadPurchases", err, lang, tx("errLoadPurchases")),
       );
     } finally {
       setLoading(false);
     }
-  }, [tenantId]);
+  }, [tenantId, tx]);
 
   useEffect(() => {
     void loadData();
@@ -348,7 +352,7 @@ export default function PurchasesPage() {
     event.preventDefault();
 
     if (!tenantId || !userId) {
-      setError("Store access is not available.");
+      setError(tx("errNoAccess"));
       return;
     }
 
@@ -357,7 +361,7 @@ export default function PurchasesPage() {
     );
 
     if (!selectedSupplier) {
-      setError("Please select an active supplier.");
+      setError(tx("errSelectSupplier"));
       return;
     }
 
@@ -366,6 +370,7 @@ export default function PurchasesPage() {
       setError("");
       setNotice("");
 
+      const errAmt = tx("errAmount");
       const items: CreatePurchaseItemInput[] = draftItems.map(
         (item) => {
           if (
@@ -374,9 +379,7 @@ export default function PurchasesPage() {
             !item.expiryMonth ||
             !item.expiryYear
           ) {
-            throw new Error(
-              "Complete all medicine and batch details.",
-            );
+            throw new Error(tx("errCompleteItem"));
           }
 
           const hasManualTax = item.tax.trim() !== "";
@@ -390,10 +393,10 @@ export default function PurchasesPage() {
             expiryMonth: Number(item.expiryMonth),
             expiryYear: Number(item.expiryYear),
             quantity: Number(item.quantity),
-            purchasePricePaise: toPaise(item.purchasePrice),
-            mrpPaise: toPaise(item.mrp),
-            discountPaise: toPaise(item.discount || "0"),
-            taxPaise: hasManualTax ? toPaise(item.tax) : undefined,
+            purchasePricePaise: toPaise(item.purchasePrice, errAmt),
+            mrpPaise: toPaise(item.mrp, errAmt),
+            discountPaise: toPaise(item.discount || "0", errAmt),
+            taxPaise: hasManualTax ? toPaise(item.tax, errAmt) : undefined,
             manualTaxOverride: hasManualTax || undefined,
             gstRateBps,
             gstInclusive: item.gstInclusive,
@@ -402,7 +405,7 @@ export default function PurchasesPage() {
         },
       );
 
-      const paidPaise = toPaise(paidAmount || "0");
+      const paidPaise = toPaise(paidAmount || "0", errAmt);
       const createdPurchase = await createPurchase({
         tenantId,
         supplierId: selectedSupplier.id,
@@ -437,11 +440,9 @@ export default function PurchasesPage() {
           },
         });
 
-        setNotice("Purchase saved and activity recorded successfully.");
+        setNotice(tx("noticeSaved"));
       } catch {
-        setNotice(
-          "Purchase saved, but audit logging failed. Please review later.",
-        );
+        setNotice(tx("noticeSavedNoAudit"));
       }
 
       setShowForm(false);
@@ -449,7 +450,7 @@ export default function PurchasesPage() {
       await loadData();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Purchase could not be saved.",
+        logAndLocalizeError("PurchasesPage.save", err, lang, tx("errSave")),
       );
     } finally {
       setSaving(false);
@@ -460,9 +461,9 @@ export default function PurchasesPage() {
     <section className="purchases-page">
       <div className="purchases-heading">
         <div>
-          <span className="purchases-eyebrow">INVENTORY MANAGEMENT</span>
-          <h1>Purchases</h1>
-          <p>Manage supplier invoices and incoming medicine stock.</p>
+          <span className="purchases-eyebrow">{tx("eyebrow")}</span>
+          <h1>{tx("title")}</h1>
+          <p>{tx("subtitle")}</p>
         </div>
 
         {canManage && (
@@ -474,7 +475,7 @@ export default function PurchasesPage() {
             }}
           >
             <Plus size={18} />
-            New Purchase
+            {tx("newPurchase")}
           </button>
         )}
       </div>
@@ -490,29 +491,29 @@ export default function PurchasesPage() {
 
       <div className="purchase-stats">
         <article>
-          <span><ShoppingBag size={19} /> Total Purchases</span>
+          <span><ShoppingBag size={19} /> {tx("totalPurchases")}</span>
           <strong>{purchases.length}</strong>
-          <small>Recorded invoices</small>
+          <small>{tx("recordedInvoices")}</small>
         </article>
 
         <article>
-          <span><IndianRupee size={19} /> Purchase Value</span>
-          <strong>{formatMoney(totalPurchaseValue)}</strong>
-          <small>Total invoice value</small>
+          <span><IndianRupee size={19} /> {tx("purchaseValue")}</span>
+          <strong>{formatMoney(totalPurchaseValue, lang)}</strong>
+          <small>{tx("totalInvoiceValue")}</small>
         </article>
 
         <article>
-          <span><Receipt size={19} /> Outstanding Due</span>
-          <strong>{formatMoney(totalDue)}</strong>
-          <small>Pending supplier payments</small>
+          <span><Receipt size={19} /> {tx("outstandingDue")}</span>
+          <strong>{formatMoney(totalDue, lang)}</strong>
+          <small>{tx("pendingSupplierPayments")}</small>
         </article>
       </div>
 
       <div className="purchase-list-card">
         <div className="purchase-list-heading">
           <div>
-            <h2>Purchase History</h2>
-            <p>All purchase invoices for this store.</p>
+            <h2>{tx("historyTitle")}</h2>
+            <p>{tx("historySub")}</p>
           </div>
 
           <div className="purchase-search">
@@ -520,31 +521,31 @@ export default function PurchasesPage() {
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search invoice or supplier..."
+              placeholder={tx("searchPlaceholder")}
             />
           </div>
         </div>
 
         {loading ? (
-          <div className="purchase-empty">Loading purchases...</div>
+          <div className="purchase-empty">{tx("loading")}</div>
         ) : filteredPurchases.length === 0 ? (
           <div className="purchase-empty">
             <ShoppingBag size={32} />
-            <strong>No purchases found</strong>
-            <span>Create your first supplier purchase invoice.</span>
+            <strong>{tx("noPurchases")}</strong>
+            <span>{tx("createFirst")}</span>
           </div>
         ) : (
           <div className="purchase-table-wrap">
             <table className="purchase-table">
               <thead>
                 <tr>
-                  <th>Invoice</th>
-                  <th>Supplier</th>
-                  <th>Date</th>
-                  <th>Items</th>
-                  <th>Total</th>
-                  <th>Due</th>
-                  <th>Action</th>
+                  <th>{tx("colInvoice")}</th>
+                  <th>{tx("colSupplier")}</th>
+                  <th>{tx("colDate")}</th>
+                  <th>{tx("colItems")}</th>
+                  <th>{tx("colTotal")}</th>
+                  <th>{tx("colDue")}</th>
+                  <th>{tx("colAction")}</th>
                 </tr>
               </thead>
 
@@ -553,9 +554,9 @@ export default function PurchasesPage() {
                   <tr key={purchase.id}>
                     <td><strong>{purchase.invoiceNumber}</strong></td>
                     <td>{purchase.supplierName}</td>
-                    <td>{formatDate(purchase.purchaseDate)}</td>
+                    <td>{formatDate(purchase.purchaseDate, lang)}</td>
                     <td>{purchase.items.length}</td>
-                    <td>{formatMoney(purchase.totalPaise)}</td>
+                    <td>{formatMoney(purchase.totalPaise, lang)}</td>
                     <td>
                       <span
                         className={
@@ -564,13 +565,14 @@ export default function PurchasesPage() {
                             : "purchase-paid"
                         }
                       >
-                        {formatMoney(purchase.duePaise)}
+                        {formatMoney(purchase.duePaise, lang)}
                       </span>
                     </td>
                     <td>
                       <button
                         className="purchase-icon-btn"
-                        title="View purchase"
+                        title={tx("viewPurchase")}
+                        aria-label={tx("viewPurchase")}
                         onClick={() => setSelectedPurchase(purchase)}
                       >
                         <Eye size={17} />
@@ -595,12 +597,12 @@ export default function PurchasesPage() {
           >
             <div className="purchase-modal-heading">
               <div>
-                <h2 id="purchase-form-modal-title">New Purchase Invoice</h2>
-                <p>Enter supplier invoice and batch details.</p>
+                <h2 id="purchase-form-modal-title">{tx("modalNewTitle")}</h2>
+                <p>{tx("modalNewSub")}</p>
               </div>
               <button
                 className="purchase-icon-btn"
-                aria-label="Close new purchase invoice modal"
+                aria-label={tx("closeNewModal")}
                 onClick={() => setShowForm(false)}
                 type="button"
               >
@@ -611,13 +613,13 @@ export default function PurchasesPage() {
             <form onSubmit={submitPurchase}>
               <div className="purchase-form-grid">
                 <label>
-                  Supplier *
+                  {tx("labelSupplier")}
                   <select
                     required
                     value={supplierId}
                     onChange={(event) => setSupplierId(event.target.value)}
                   >
-                    <option value="">Select active supplier</option>
+                    <option value="">{tx("selectActiveSupplier")}</option>
                     {activeSuppliers.map((supplier) => (
                       <option key={supplier.id} value={supplier.id}>
                         {supplier.name}
@@ -630,19 +632,19 @@ export default function PurchasesPage() {
                 </label>
 
                 <label>
-                  Invoice Number *
+                  {tx("labelInvoiceNumber")}
                   <input
                     required
                     value={invoiceNumber}
                     onChange={(event) =>
                       setInvoiceNumber(event.target.value)
                     }
-                    placeholder="e.g. INV-1001"
+                    placeholder={tx("phInvoiceNumber")}
                   />
                 </label>
 
                 <label>
-                  Purchase Date *
+                  {tx("labelPurchaseDate")}
                   <input
                     required
                     type="date"
@@ -654,20 +656,20 @@ export default function PurchasesPage() {
                 </label>
 
                 <label>
-                  Supply Type
+                  {tx("labelSupplyType")}
                   <select
                     value={supplyType}
                     onChange={(event) =>
                       setSupplyType(event.target.value as GstSupplyType)
                     }
                   >
-                    <option value="intra_state">Intra-State (CGST + SGST)</option>
-                    <option value="inter_state">Inter-State (IGST)</option>
+                    <option value="intra_state">{tx("intraState")}</option>
+                    <option value="inter_state">{tx("interState")}</option>
                   </select>
                 </label>
 
                 <label>
-                  Paid Amount (₹)
+                  {tx("labelPaidAmount")}
                   <input
                     type="number"
                     min="0"
@@ -680,58 +682,55 @@ export default function PurchasesPage() {
                 </label>
 
                 <label>
-                  Payment Mode
+                  {tx("labelPaymentMode")}
                   <select
                     value={paymentMethod}
                     onChange={(event) =>
                       setPaymentMethod(event.target.value as PaymentMethod)
                     }
                   >
-                    <option value="cash">Cash</option>
-                    <option value="upi">UPI</option>
-                    <option value="bank_transfer">Bank Transfer</option>
-                    <option value="card">Card</option>
-                    <option value="other">Other (Bank)</option>
+                    <option value="cash">{tx("modeCash")}</option>
+                    <option value="upi">{tx("modeUpi")}</option>
+                    <option value="bank_transfer">{tx("modeBankTransfer")}</option>
+                    <option value="card">{tx("modeCard")}</option>
+                    <option value="other">{tx("modeOtherBank")}</option>
                   </select>
                 </label>
               </div>
 
               {activeSuppliers.length === 0 && (
-                <p className="purchase-error">
-                  No active suppliers found. Add or activate a supplier in
-                  the Suppliers section before creating a purchase.
-                </p>
+                <p className="purchase-error">{tx("noActiveSuppliers")}</p>
               )}
 
               <div className="purchase-items-heading">
-                <h3>Medicine Items</h3>
+                <h3>{tx("medicineItems")}</h3>
                 <button
                   type="button"
                   className="purchase-secondary-btn"
                   onClick={addItem}
                 >
-                  <Plus size={16} /> Add Item
+                  <Plus size={16} /> {tx("addItem")}
                 </button>
               </div>
 
               {draftItems.map((item, index) => (
                 <div className="purchase-draft-item" key={index}>
                   <div className="purchase-draft-title">
-                    <strong>Item {index + 1}</strong>
+                    <strong>{tx("itemNumber", { num: index + 1 })}</strong>
                     {draftItems.length > 1 && (
                       <button
                         type="button"
                         className="purchase-remove-btn"
                         onClick={() => removeItem(index)}
                       >
-                        <X size={15} /> Remove
+                        <X size={15} /> {tx("remove")}
                       </button>
                     )}
                   </div>
 
                   <div className="purchase-form-grid">
                     <label className="purchase-wide-field">
-                      Medicine *
+                      {tx("labelMedicine")}
                       <select
                         required
                         value={item.medicineId}
@@ -739,7 +738,7 @@ export default function PurchasesPage() {
                           updateItem(index, "medicineId", event.target.value)
                         }
                       >
-                        <option value="">Select medicine</option>
+                        <option value="">{tx("selectMedicine")}</option>
                         {activeMedicines.map((medicine) => (
                           <option key={medicine.id} value={medicine.id}>
                             {medicine.name}
@@ -750,19 +749,19 @@ export default function PurchasesPage() {
                     </label>
 
                     <label>
-                      Batch Number *
+                      {tx("labelBatchNumber")}
                       <input
                         required
                         value={item.batchNumber}
                         onChange={(event) =>
                           updateItem(index, "batchNumber", event.target.value)
                         }
-                        placeholder="Batch number"
+                        placeholder={tx("phBatchNumber")}
                       />
                     </label>
 
                     <label>
-                      Expiry Month *
+                      {tx("labelExpiryMonth")}
                       <select
                         required
                         value={item.expiryMonth}
@@ -770,10 +769,10 @@ export default function PurchasesPage() {
                           updateItem(index, "expiryMonth", event.target.value)
                         }
                       >
-                        <option value="">Month</option>
+                        <option value="">{tx("monthPlaceholder")}</option>
                         {Array.from({ length: 12 }, (_, i) => (
                           <option key={i + 1} value={i + 1}>
-                            {new Date(2000, i).toLocaleString("en-IN", {
+                            {new Date(2000, i).toLocaleString(lang === "hi" ? "hi-IN" : "en-IN", {
                               month: "long",
                             })}
                           </option>
@@ -782,7 +781,7 @@ export default function PurchasesPage() {
                     </label>
 
                     <label>
-                      Expiry Year *
+                      {tx("labelExpiryYear")}
                       <input
                         required
                         type="number"
@@ -796,7 +795,7 @@ export default function PurchasesPage() {
                     </label>
 
                     <label>
-                      Quantity *
+                      {tx("labelQuantity")}
                       <input
                         required
                         type="number"
@@ -810,7 +809,7 @@ export default function PurchasesPage() {
                     </label>
 
                     <label>
-                      Purchase Price (₹) *
+                      {tx("labelPurchasePrice")}
                       <input
                         required
                         type="number"
@@ -824,7 +823,7 @@ export default function PurchasesPage() {
                     </label>
 
                     <label>
-                      MRP (₹) *
+                      {tx("labelMrp")}
                       <input
                         required
                         type="number"
@@ -838,7 +837,7 @@ export default function PurchasesPage() {
                     </label>
 
                     <label>
-                      Discount (₹)
+                      {tx("labelDiscount")}
                       <input
                         type="number"
                         min="0"
@@ -851,37 +850,37 @@ export default function PurchasesPage() {
                     </label>
 
                     <label>
-                      Batch Barcode
+                      {tx("labelBatchBarcode")}
                       <input
                         value={item.batchBarcode}
                         onChange={(event) =>
                           updateItem(index, "batchBarcode", event.target.value)
                         }
-                        placeholder="Optional scan code"
+                        placeholder={tx("phBarcode")}
                       />
                     </label>
 
                     <label>
-                      HSN Code
+                      {tx("labelHsnCode")}
                       <input
                         value={item.hsnCode}
                         onChange={(event) =>
                           updateItem(index, "hsnCode", event.target.value)
                         }
-                        placeholder="e.g. 3004"
+                        placeholder={tx("phHsnCode")}
                         maxLength={8}
                       />
                     </label>
 
                     <label>
-                      GST Rate
+                      {tx("labelGstRate")}
                       <select
                         value={item.gstRateBps}
                         onChange={(event) =>
                           updateItem(index, "gstRateBps", event.target.value)
                         }
                       >
-                        <option value="">Manual / None</option>
+                        <option value="">{tx("manualNone")}</option>
                         {COMMON_GST_RATE_BPS.map((slab) => (
                           <option key={slab.bps} value={String(slab.bps)}>
                             {slab.label}
@@ -891,7 +890,7 @@ export default function PurchasesPage() {
                     </label>
 
                     <label>
-                      Rate Basis
+                      {tx("labelRateBasis")}
                       <select
                         value={item.gstInclusive ? "incl" : "excl"}
                         onChange={(event) =>
@@ -902,13 +901,13 @@ export default function PurchasesPage() {
                           )
                         }
                       >
-                        <option value="excl">GST-Exclusive (Rate + GST)</option>
-                        <option value="incl">GST-Inclusive</option>
+                        <option value="excl">{tx("gstExclusive")}</option>
+                        <option value="incl">{tx("gstInclusive")}</option>
                       </select>
                     </label>
 
                     <label>
-                      Tax Override (₹)
+                      {tx("labelTaxOverride")}
                       <input
                         type="number"
                         min="0"
@@ -917,7 +916,7 @@ export default function PurchasesPage() {
                         onChange={(event) =>
                           updateItem(index, "tax", event.target.value)
                         }
-                        placeholder="Auto from GST %"
+                        placeholder={tx("phTaxOverride")}
                       />
                     </label>
                   </div>
@@ -926,30 +925,30 @@ export default function PurchasesPage() {
 
               <div className="purchase-detail-total">
                 <p>
-                  Taxable Value
-                  <strong>{formatMoney(estimatedTotals.taxablePaise)}</strong>
+                  {tx("taxableValue")}
+                  <strong>{formatMoney(estimatedTotals.taxablePaise, lang)}</strong>
                 </p>
                 <p>
                   GST ({supplyType === "inter_state" ? "IGST" : "CGST + SGST"})
-                  <strong>{formatMoney(estimatedTotals.totalTaxPaise)}</strong>
+                  <strong>{formatMoney(estimatedTotals.totalTaxPaise, lang)}</strong>
                 </p>
                 <p>
-                  Estimated Total (Exact)
-                  <strong>{formatMoney(estimatedTotals.exactTotalPaise)}</strong>
+                  {tx("estimatedTotalExact")}
+                  <strong>{formatMoney(estimatedTotals.exactTotalPaise, lang)}</strong>
                 </p>
                 <p>
-                  Round Off (Sec. 170)
-                  <strong>{formatMoney(estimatedTotals.roundOffPaise)}</strong>
+                  {tx("roundOffSec170")}
+                  <strong>{formatMoney(estimatedTotals.roundOffPaise, lang)}</strong>
                 </p>
               </div>
 
               <label className="purchase-notes-field">
-                Notes
+                {tx("labelNotes")}
                 <textarea
                   rows={2}
                   value={notes}
                   onChange={(event) => setNotes(event.target.value)}
-                  placeholder="Optional purchase notes"
+                  placeholder={tx("phNotes")}
                 />
               </label>
 
@@ -962,14 +961,14 @@ export default function PurchasesPage() {
                   onClick={() => setShowForm(false)}
                   disabled={saving}
                 >
-                  Cancel
+                  {tx("cancel")}
                 </button>
                 <button
                   type="submit"
                   className="purchase-primary-btn"
                   disabled={saving || activeSuppliers.length === 0}
                 >
-                  {saving ? "Saving..." : "Save Purchase"}
+                  {saving ? tx("saving") : tx("savePurchase")}
                 </button>
               </div>
             </form>
@@ -988,13 +987,13 @@ export default function PurchasesPage() {
           >
             <div className="purchase-modal-heading">
               <div>
-                <h2 id="purchase-detail-modal-title">Purchase Details</h2>
-                <p>Invoice: {selectedPurchase.invoiceNumber}</p>
+                <h2 id="purchase-detail-modal-title">{tx("detailTitle")}</h2>
+                <p>{tx("invoicePrefix", { num: selectedPurchase.invoiceNumber })}</p>
               </div>
               <button
                 className="purchase-icon-btn"
                 type="button"
-                aria-label="Close purchase details"
+                aria-label={tx("closeDetails")}
                 onClick={() => setSelectedPurchase(null)}
               >
                 <X size={19} />
@@ -1002,9 +1001,9 @@ export default function PurchasesPage() {
             </div>
 
             <div className="purchase-detail-meta">
-              <p><strong>Supplier:</strong> {selectedPurchase.supplierName}</p>
-              <p><strong>Date:</strong> {formatDate(selectedPurchase.purchaseDate)}</p>
-              <p><strong>Status:</strong> {selectedPurchase.status}</p>
+              <p><strong>{tx("metaSupplier")}</strong> {selectedPurchase.supplierName}</p>
+              <p><strong>{tx("metaDate")}</strong> {formatDate(selectedPurchase.purchaseDate, lang)}</p>
+              <p><strong>{tx("metaStatus")}</strong> {selectedPurchase.status}</p>
             </div>
 
             <div className="purchase-detail-items">
@@ -1013,27 +1012,31 @@ export default function PurchasesPage() {
                   <div>
                     <strong>{item.medicineName}</strong>
                     <small>
-                      Batch {item.batchNumber} · Expiry {item.expiryMonth}/{item.expiryYear}
+                      {tx("batchExpiryMeta", {
+                        batch: item.batchNumber,
+                        month: item.expiryMonth,
+                        year: item.expiryYear,
+                      })}
                     </small>
                     <small>
-                      {item.quantity} × {formatMoney(item.purchasePricePaise)}
+                      {item.quantity} × {formatMoney(item.purchasePricePaise, lang)}
                     </small>
                   </div>
-                  <strong>{formatMoney(item.lineTotalPaise)}</strong>
+                  <strong>{formatMoney(item.lineTotalPaise, lang)}</strong>
                 </article>
               ))}
             </div>
 
             <div className="purchase-detail-total">
-              <p>Subtotal <strong>{formatMoney(selectedPurchase.subtotalPaise)}</strong></p>
-              <p>Discount <strong>{formatMoney(selectedPurchase.discountPaise)}</strong></p>
-              <p>Tax <strong>{formatMoney(selectedPurchase.taxPaise)}</strong></p>
-              <p>Total (Exact) <strong>{formatMoney(selectedPurchase.totalPaise)}</strong></p>
+              <p>{tx("subtotal")} <strong>{formatMoney(selectedPurchase.subtotalPaise, lang)}</strong></p>
+              <p>{tx("discount")} <strong>{formatMoney(selectedPurchase.discountPaise, lang)}</strong></p>
+              <p>{tx("tax")} <strong>{formatMoney(selectedPurchase.taxPaise, lang)}</strong></p>
+              <p>{tx("totalExact")} <strong>{formatMoney(selectedPurchase.totalPaise, lang)}</strong></p>
               {selectedPurchase.roundOffPaise !== undefined && (
-                <p>Round Off (Sec. 170) <strong>{formatMoney(selectedPurchase.roundOffPaise)}</strong></p>
+                <p>{tx("roundOffSec170")} <strong>{formatMoney(selectedPurchase.roundOffPaise, lang)}</strong></p>
               )}
-              <p>Paid <strong>{formatMoney(selectedPurchase.paidPaise)}</strong></p>
-              <p>Due <strong>{formatMoney(selectedPurchase.duePaise)}</strong></p>
+              <p>{tx("paid")} <strong>{formatMoney(selectedPurchase.paidPaise, lang)}</strong></p>
+              <p>{tx("due")} <strong>{formatMoney(selectedPurchase.duePaise, lang)}</strong></p>
             </div>
 
             <div className="purchase-form-actions">
@@ -1042,7 +1045,7 @@ export default function PurchasesPage() {
                 className="purchase-primary-btn"
                 onClick={() => setPrintPurchase(selectedPurchase)}
               >
-                <Printer size={16} /> GST Invoice / Print
+                <Printer size={16} /> {tx("printGstInvoice")}
               </button>
             </div>
           </div>

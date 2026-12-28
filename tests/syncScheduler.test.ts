@@ -15,6 +15,10 @@ import {
   formatSyncTimestamp,
   type SyncSchedulerSnapshot,
 } from "../src/database/cloud/syncScheduler";
+import {
+  requeueStrandedFinancialOperations,
+  syncPendingOperations,
+} from "../src/database/cloud/syncEngine";
 import type { CloudSyncAdapter } from "../src/database/cloud/syncAdapter";
 import { addMedicine } from "../src/database/local/medicineService";
 import { addBatch } from "../src/database/local/inventoryService";
@@ -681,4 +685,185 @@ describe("Phase 2 Background Sync Scheduler & Recovery", () => {
 
     scheduler.stop();
   });
+
+  it("halts sync work and preserves pending queue when authorization is revoked", async () => {
+    const cloud = createMockCloudAdapter();
+    let authorized = true;
+
+    await enqueueSyncOperation({
+      tenantId: TENANT_A,
+      entity: "expense",
+      recordId: "exp-revoked-1",
+      operation: "create",
+      payload: { id: "exp-revoked-1", tenantId: TENANT_A, amountPaise: 4200 },
+    });
+
+    const scheduler = createSyncScheduler({
+      tenantId: TENANT_A,
+      userId: OWNER_A,
+      intervalMs: 60_000,
+      isOnlineFn: () => true,
+      isConfiguredFn: () => true,
+      isAuthorizedFn: () => authorized,
+      syncOptions: { adapter: cloud.adapter, skipSessionCheck: true },
+    });
+
+    // Simulate suspension/role downgrade/session lock before sync executes.
+    authorized = false;
+    const runResult = await scheduler.triggerNow("manual");
+    expect(runResult).toBeNull();
+
+    const snap = scheduler.getSnapshot();
+    expect(snap.isAuthorized).toBe(false);
+    expect(snap.state).toBe("paused");
+    expect(cloud.docs.size).toBe(0);
+
+    const summary = await getSyncSummary(TENANT_A);
+    expect(summary.pending).toBe(1);
+
+    scheduler.stop();
+  });
+
+  it("DEF-03: keeps financial ops pending for pharmacist, safely recovers stranded permission-denied ops once for authorized roles, and halts on role downgrade", async () => {
+    const cloud = createMockCloudAdapter();
+    setServiceAccess({ userId: "pharm-1", tenantId: TENANT_A, role: "pharmacist" });
+
+    const ledOp = await enqueueSyncOperation({
+      tenantId: TENANT_A,
+      entity: "paymentLedger",
+      recordId: "led-pharm-1",
+      operation: "create",
+      payload: {
+        id: "led-pharm-1",
+        tenantId: TENANT_A,
+        partyType: "customer",
+        amountPaise: 5000,
+      },
+    });
+    const allocOp = await enqueueSyncOperation({
+      tenantId: TENANT_A,
+      entity: "paymentAllocations",
+      recordId: "alloc-pharm-1",
+      operation: "create",
+      payload: {
+        id: "alloc-pharm-1",
+        tenantId: TENANT_A,
+        partyType: "customer",
+        amountPaise: 5000,
+      },
+    });
+
+    // 1. Pharmacist sync leaves financial ops safely pending without cloud writes or failure.
+    const pharmResult = await syncPendingOperations(TENANT_A, {
+      adapter: cloud.adapter,
+      actorRole: "pharmacist",
+    });
+    expect(pharmResult.skippedUnauthorized).toBe(2);
+    expect(pharmResult.failed).toBe(0);
+    expect(cloud.docs.size).toBe(0);
+    expect((await localDb.syncQueue.get(ledOp.id))?.status).toBe("pending");
+    expect((await localDb.syncQueue.get(allocOp.id))?.status).toBe("pending");
+
+    // 2. Simulate previously stranded failed ops with permission-denied from old bug.
+    const strandedOp = await enqueueSyncOperation({
+      tenantId: TENANT_A,
+      entity: "paymentLedger",
+      recordId: "led-stranded-1",
+      operation: "create",
+      payload: {
+        id: "led-stranded-1",
+        tenantId: TENANT_A,
+        partyType: "supplier",
+        amountPaise: 9000,
+      },
+    });
+    const originalOperationId = strandedOp.operationId;
+    await localDb.syncQueue.put({
+      ...strandedOp,
+      status: "failed",
+      attempts: 1,
+      lastError: "Missing or insufficient permissions.",
+      lastErrorCode: "permission-denied",
+    });
+
+    // Pharmacist and cashier (for supplier op) must NOT requeue it.
+    expect(await requeueStrandedFinancialOperations(TENANT_A, "pharmacist")).toBe(0);
+    expect(await requeueStrandedFinancialOperations(TENANT_A, "cashier")).toBe(0);
+    expect((await localDb.syncQueue.get(strandedOp.id))?.status).toBe("failed");
+
+    // Accountant sync safely requeues once (preserving operationId) and syncs all 3.
+    setServiceAccess({ userId: "acct-1", tenantId: TENANT_A, role: "accountant" });
+    const acctResult = await syncPendingOperations(TENANT_A, {
+      adapter: cloud.adapter,
+      actorRole: "accountant",
+    });
+    expect(acctResult.synced).toBe(3);
+    expect(acctResult.failed).toBe(0);
+    const recoveredAfter = await localDb.syncQueue.get(strandedOp.id);
+    expect(recoveredAfter?.status).toBe("synced");
+    expect(recoveredAfter?.operationId).toBe(originalOperationId);
+    expect(recoveredAfter?.permissionRecoveryAttempted).toBe(true);
+
+    // 3. Stranded op that fails permission-denied again for an authorized role does NOT auto-loop.
+    const loopGuardOp = await enqueueSyncOperation({
+      tenantId: TENANT_A,
+      entity: "paymentLedger",
+      recordId: "led-loop-1",
+      operation: "create",
+      payload: {
+        id: "led-loop-1",
+        tenantId: TENANT_A,
+        partyType: "supplier",
+        amountPaise: 1200,
+      },
+    });
+    await localDb.syncQueue.put({
+      ...loopGuardOp,
+      status: "failed",
+      attempts: 1,
+      lastError: "Permission denied",
+      lastErrorCode: "permission-denied",
+      permissionRecoveryAttempted: true,
+    });
+    expect(await requeueStrandedFinancialOperations(TENANT_A, "owner")).toBe(0);
+
+    // 4. Mid-run role downgrade stops sync cleanly leaving remaining ops pending.
+    setServiceAccess({ userId: OWNER_A, tenantId: TENANT_A, role: "owner" });
+    await enqueueSyncOperation({
+      tenantId: TENANT_A,
+      entity: "paymentLedger",
+      recordId: "led-dg-1",
+      operation: "create",
+      payload: { id: "led-dg-1", tenantId: TENANT_A, partyType: "supplier", amountPaise: 100 },
+    });
+    await enqueueSyncOperation({
+      tenantId: TENANT_A,
+      entity: "paymentLedger",
+      recordId: "led-dg-2",
+      operation: "create",
+      payload: { id: "led-dg-2", tenantId: TENANT_A, partyType: "supplier", amountPaise: 200 },
+    });
+
+    const baseAdapter = cloud.adapter;
+    let writes = 0;
+    const downgradingAdapter: CloudSyncAdapter = {
+      ...baseAdapter,
+      createDocumentIfAbsent: async (...args) => {
+        const res = await baseAdapter.createDocumentIfAbsent(...args);
+        writes += 1;
+        if (writes === 1) {
+          setServiceAccess({ userId: OWNER_A, tenantId: TENANT_A, role: "staff" });
+        }
+        return res;
+      },
+    };
+    const dgResult = await syncPendingOperations(TENANT_A, {
+      adapter: downgradingAdapter,
+    });
+    expect(dgResult.stoppedEarly).toBe(true);
+    expect(dgResult.synced).toBe(1);
+    const remaining = await listSyncOperations(TENANT_A, "pending");
+    expect(remaining).toHaveLength(1);
+  });
 });
+

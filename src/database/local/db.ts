@@ -13,6 +13,8 @@ import type {
   SaleRecord,
   StockMovementRecord,
   SupplierRecord,
+  SyncCheckpointRecord,
+  SyncConflictRecord,
   SyncOperation,
   TenantRecord,
 } from "../../types/domain";
@@ -70,6 +72,12 @@ export const BANK_STATEMENT_LINES_INDEXES_V15 =
 export const RECONCILIATION_HISTORY_INDEXES_V15 =
   "id, tenantId, reconciliationId, action, createdAt, [tenantId+reconciliationId], [tenantId+createdAt]";
 
+export const SYNC_CHECKPOINTS_INDEXES_V16 =
+  "id, tenantId, collection, lastPulledAt, [tenantId+collection]";
+
+export const SYNC_CONFLICTS_INDEXES_V16 =
+  "id, tenantId, collection, recordId, status, reason, createdAt, [tenantId+status], [tenantId+collection+recordId]";
+
 export class SmartMedicalDB extends Dexie {
   tenants!: Table<TenantRecord, string>;
   medicines!: Table<MedicineRecord, string>;
@@ -94,6 +102,8 @@ export class SmartMedicalDB extends Dexie {
   reconciliations!: Table<ReconciliationRecord, string>;
   bankStatementLines!: Table<BankStatementLineRecord, string>;
   reconciliationHistory!: Table<ReconciliationHistoryRecord, string>;
+  syncCheckpoints!: Table<SyncCheckpointRecord, string>;
+  syncConflicts!: Table<SyncConflictRecord, string>;
 
   constructor(databaseName = "SmartMedicalStoreDB") {
     super(databaseName);
@@ -332,6 +342,13 @@ this.version(15).stores({
   reconciliations: RECONCILIATIONS_INDEXES_V15,
   bankStatementLines: BANK_STATEMENT_LINES_INDEXES_V15,
   reconciliationHistory: RECONCILIATION_HISTORY_INDEXES_V15,
+});
+
+// Version 16 adds per-device inbound sync checkpoints and explicit conflict
+// records for multi-device reconciliation. All v1-v15 data is preserved unchanged.
+this.version(16).stores({
+  syncCheckpoints: SYNC_CHECKPOINTS_INDEXES_V16,
+  syncConflicts: SYNC_CONFLICTS_INDEXES_V16,
 });
 
 

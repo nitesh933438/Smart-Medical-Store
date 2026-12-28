@@ -343,24 +343,38 @@ export async function getPendingRecoveryTerminalState(
   };
 }
 
+export type SignOutRecoveryReasonCode =
+  | "RECOVERY_VOLATILE_BLOCKED"
+  | "RECOVERY_STORE_UNAVAILABLE"
+  | "RECOVERY_LOCAL_PENDING"
+  | "RECOVERY_OTHER_USER_PENDING"
+  | "RECOVERY_CONTEXT_MISSING_PENDING";
+
+export interface SignOutRecoveryCheckResult {
+  blocked: boolean;
+  warningOnly: boolean;
+  reason?: string;
+  reasonCode?: SignOutRecoveryReasonCode;
+  reasonParams?: Record<string, string | number>;
+  volatileCount: number;
+  recoverableCount: number;
+  otherUserCount: number;
+}
+
 export async function hasBlockingPendingRecoveryForSignOut(opts?: {
   tenantId?: string;
   userId?: string;
   role?: StoreRole | null;
-}): Promise<{
-  blocked: boolean;
-  warningOnly: boolean;
-  reason?: string;
-  volatileCount: number;
-  recoverableCount: number;
-  otherUserCount: number;
-}> {
+}): Promise<SignOutRecoveryCheckResult> {
   const allVolatile = getVolatileRestrictedRecoveries();
   if (allVolatile.length > 0) {
+    const invoices = allVolatile.map((v) => v.invoiceNumber).join(", ");
     return {
       blocked: true,
       warningOnly: false,
-      reason: `CLOUD COMMITTED — LOCAL RECOVERY REQUIRED: ${allVolatile.length} restricted sale(s) (${allVolatile.map((v) => v.invoiceNumber).join(", ")}) exist only in memory because IndexedDB recovery storage failed. Recover locally before signing out or closing this tab.`,
+      reason: `CLOUD COMMITTED — LOCAL RECOVERY REQUIRED: ${allVolatile.length} restricted sale(s) (${invoices}) exist only in memory because IndexedDB recovery storage failed. Recover locally before signing out or closing this tab.`,
+      reasonCode: "RECOVERY_VOLATILE_BLOCKED",
+      reasonParams: { count: allVolatile.length, invoices },
       volatileCount: allVolatile.length,
       recoverableCount: allVolatile.length,
       otherUserCount: 0,
@@ -373,11 +387,13 @@ export async function hasBlockingPendingRecoveryForSignOut(opts?: {
       ? await getPendingRestrictedRecoveries(opts.tenantId)
       : await recoveryDb.pendingRestrictedRecoveries.toArray();
   } catch (err) {
+    console.error("[restrictedRecoveryStore.signOutCheck]", err);
     const msg = err instanceof Error ? err.message : "Recovery store unavailable";
     return {
       blocked: true,
       warningOnly: false,
       reason: `Unable to verify local recovery queue (${msg}). Resolve recovery status before signing out.`,
+      reasonCode: "RECOVERY_STORE_UNAVAILABLE",
       volatileCount: 0,
       recoverableCount: 0,
       otherUserCount: 0,
@@ -410,6 +426,8 @@ export async function hasBlockingPendingRecoveryForSignOut(opts?: {
         blocked: true,
         warningOnly: false,
         reason: `Complete local save recovery for cloud-committed invoice ${recoverable[0].invoiceNumber} before signing out.`,
+        reasonCode: "RECOVERY_LOCAL_PENDING",
+        reasonParams: { invoice: recoverable[0].invoiceNumber },
         volatileCount: 0,
         recoverableCount: recoverable.length,
         otherUserCount,
@@ -419,6 +437,8 @@ export async function hasBlockingPendingRecoveryForSignOut(opts?: {
       blocked: false,
       warningOnly: true,
       reason: `${otherUserCount} unresolved cloud-committed sale recovery record(s) belong to another user on this terminal. Sign out to let the original pharmacist or an owner/manager sign in and recover them?`,
+      reasonCode: "RECOVERY_OTHER_USER_PENDING",
+      reasonParams: { count: otherUserCount },
       volatileCount: 0,
       recoverableCount: 0,
       otherUserCount,
@@ -431,6 +451,8 @@ export async function hasBlockingPendingRecoveryForSignOut(opts?: {
     blocked: false,
     warningOnly: true,
     reason: `${allDurable.length} pending cloud-committed sale recovery record(s) exist on this device. Make sure an owner/manager or the original pharmacist signs in next to complete local recovery.`,
+    reasonCode: "RECOVERY_CONTEXT_MISSING_PENDING",
+    reasonParams: { count: allDurable.length },
     volatileCount: 0,
     recoverableCount: 0,
     otherUserCount: allDurable.length,

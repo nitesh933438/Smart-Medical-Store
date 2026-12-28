@@ -35,17 +35,22 @@ import { addAuditLog } from "../database/local/auditService";
 import { COMMON_GST_RATE_BPS, formatGstRatePercent } from "../utils/gst";
 import type { MedicineRecord } from "../types/domain";
 import type { DrugSchedule } from "../types/complianceTypes";
+import { MEDICINES_DICT } from "../utils/i18nMaster";
+import { useModuleT } from "../utils/useAppLang";
+import { logAndLocalizeError } from "../utils/errorLocalization";
 import "./MedicinesPage.css";
 
-const SCHEDULE_OPTIONS: Array<{ value: DrugSchedule; label: string }> = [
-  { value: "OTC", label: "OTC / Non-scheduled" },
-  { value: "G", label: "Schedule G (Medical supervision)" },
-  { value: "C", label: "Schedule C (Biological / Special)" },
-  { value: "C1", label: "Schedule C1 (Special products)" },
-  { value: "H", label: "Schedule H (Rx only, 2-yr register)" },
-  { value: "H1", label: "Schedule H1 (Restricted, 3-yr register)" },
-  { value: "X", label: "Schedule X (Controlled, duplicate Rx)" },
-];
+const SCHEDULE_KEY_MAP: Record<DrugSchedule, keyof typeof MEDICINES_DICT> = {
+  OTC: "schOtc",
+  G: "schG",
+  C: "schC",
+  C1: "schC1",
+  H: "schH",
+  H1: "schH1",
+  X: "schX",
+};
+
+const SCHEDULE_VALUES: DrugSchedule[] = ["OTC", "G", "C", "C1", "H", "H1", "X"];
 
 const emptyForm = {
   name: "",
@@ -71,6 +76,7 @@ type MedicineForm = typeof emptyForm;
 
 export default function MedicinesPage() {
   const { access } = useStoreAccess();
+  const { lang, tx } = useModuleT(MEDICINES_DICT);
   const tenantId = access.tenantId;
 
   const [medicines, setMedicines] = useState<MedicineRecord[]>([]);
@@ -111,7 +117,7 @@ export default function MedicinesPage() {
       setMedicines(result.sort((a, b) => a.name.localeCompare(b.name)));
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Unable to load medicines.",
+        logAndLocalizeError("MedicinesPage.load", err, lang, tx("errLoad")),
       );
     } finally {
       setLoading(false);
@@ -246,11 +252,9 @@ export default function MedicinesPage() {
             },
           });
 
-          setNotice("Medicine updated and activity recorded.");
+          setNotice(tx("updatedOk"));
         } catch {
-          setNotice(
-            "Medicine updated, but audit logging failed. Please review later.",
-          );
+          setNotice(tx("updatedNoAudit"));
         }
       } else {
         const input: CreateMedicineInput = {
@@ -277,11 +281,9 @@ export default function MedicinesPage() {
             },
           });
 
-          setNotice("Medicine added and activity recorded.");
+          setNotice(tx("addedOk"));
         } catch {
-          setNotice(
-            "Medicine added, but audit logging failed. Please review later.",
-          );
+          setNotice(tx("addedNoAudit"));
         }
       }
 
@@ -291,7 +293,7 @@ export default function MedicinesPage() {
       await loadMedicines(search);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Unable to save medicine.",
+        logAndLocalizeError("MedicinesPage.save", err, lang, tx("errSave")),
       );
     } finally {
       setSaving(false);
@@ -331,17 +333,15 @@ export default function MedicinesPage() {
           },
         });
 
-        setNotice("Medicine deleted and activity recorded.");
+        setNotice(tx("deletedOk"));
       } catch {
-        setNotice(
-          "Medicine deleted, but audit logging failed. Please review later.",
-        );
+        setNotice(tx("deletedNoAudit"));
       }
 
       await loadMedicines(search);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Unable to delete medicine.",
+        logAndLocalizeError("MedicinesPage.delete", err, lang, tx("errDelete")),
       );
     } finally {
       setDeleting(false);
@@ -352,8 +352,8 @@ export default function MedicinesPage() {
   if (!tenantId) {
     return (
       <div className="panel">
-        <h2>Store access unavailable</h2>
-        <p>A verified store membership is required.</p>
+        <h2>{tx("noAccessTitle")}</h2>
+        <p>{tx("noAccessDesc")}</p>
       </div>
     );
   }
@@ -362,14 +362,14 @@ export default function MedicinesPage() {
     <div className="medicines-page">
       <section className="medicines-heading">
         <div>
-          <div className="medicines-eyebrow">INVENTORY MANAGEMENT</div>
-          <h1>Medicines</h1>
-          <p>Manage your pharmacy medicine catalog.</p>
+          <div className="medicines-eyebrow">{tx("eyebrow")}</div>
+          <h1>{tx("title")}</h1>
+          <p>{tx("subtitle")}</p>
         </div>
 
         {canManage && (
           <button className="primary-btn" onClick={openAddForm}>
-            <Plus size={17} /> Add medicine
+            <Plus size={17} /> {tx("addMedicine")}
           </button>
         )}
       </section>
@@ -378,7 +378,7 @@ export default function MedicinesPage() {
         <article className="medicine-summary-card">
           <div className="medicine-summary-icon teal"><Pill /></div>
           <div>
-            <small>Total medicines</small>
+            <small>{tx("totalMedicines")}</small>
             <strong>{medicines.length}</strong>
           </div>
         </article>
@@ -386,7 +386,7 @@ export default function MedicinesPage() {
         <article className="medicine-summary-card">
           <div className="medicine-summary-icon green"><Activity /></div>
           <div>
-            <small>Active medicines</small>
+            <small>{tx("activeMedicines")}</small>
             <strong>{activeCount}</strong>
           </div>
         </article>
@@ -394,7 +394,7 @@ export default function MedicinesPage() {
         <article className="medicine-summary-card">
           <div className="medicine-summary-icon amber"><PackagePlus /></div>
           <div>
-            <small>Inactive medicines</small>
+            <small>{tx("inactiveMedicines")}</small>
             <strong>{inactiveCount}</strong>
           </div>
         </article>
@@ -406,8 +406,8 @@ export default function MedicinesPage() {
       <section className="panel medicine-list-panel">
         <div className="medicine-toolbar">
           <div>
-            <h2>Medicine catalog</h2>
-            <p>Search and manage your registered medicines.</p>
+            <h2>{tx("catalogTitle")}</h2>
+            <p>{tx("catalogSub")}</p>
           </div>
 
           <div className="medicine-search">
@@ -415,25 +415,25 @@ export default function MedicinesPage() {
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search medicine, SKU, barcode..."
+              placeholder={tx("searchPlaceholder")}
             />
           </div>
         </div>
 
         {loading ? (
-          <div className="medicine-empty">Loading medicines...</div>
+          <div className="medicine-empty">{tx("loading")}</div>
         ) : medicines.length === 0 ? (
           <div className="medicine-empty">
             <div><Pill size={27} /></div>
-            <b>No medicines found</b>
+            <b>{tx("emptyTitle")}</b>
             <p>
               {search
-                ? "Try another search term."
-                : "Add your first medicine to build the catalog."}
+                ? tx("emptySearch")
+                : tx("emptyDefault")}
             </p>
             {canManage && !search && (
               <button className="primary-btn" onClick={openAddForm}>
-                <Plus size={16} /> Add first medicine
+                <Plus size={16} /> {tx("addFirst")}
               </button>
             )}
           </div>
@@ -442,12 +442,12 @@ export default function MedicinesPage() {
             <table className="medicine-table">
               <thead>
                 <tr>
-                  <th>Medicine</th>
-                  <th>Manufacturer</th>
-                  <th>Category</th>
-                  <th>SKU</th>
-                  <th>Status</th>
-                  {canManage && <th>Actions</th>}
+                  <th>{tx("colMedicine")}</th>
+                  <th>{tx("colManufacturer")}</th>
+                  <th>{tx("colCategory")}</th>
+                  <th>{tx("colSku")}</th>
+                  <th>{tx("colStatus")}</th>
+                  {canManage && <th>{tx("colActions")}</th>}
                 </tr>
               </thead>
 
@@ -467,20 +467,20 @@ export default function MedicinesPage() {
                                 ? `Sch. ${medicine.schedule}`
                                 : "",
                               isMedicinePrescriptionRequired(medicine)
-                                ? "Rx Required"
+                                ? tx("rxRequired")
                                 : medicine.schedule &&
                                     requiresExplicitScheduleClassification(
                                       medicine.schedule,
                                     )
-                                  ? "Non-Rx Approved"
+                                  ? tx("nonRxApproved")
                                   : "",
                               medicine.hsnCode ? `HSN ${medicine.hsnCode}` : "",
                               medicine.gstRateBps !== undefined
-                                ? `GST ${formatGstRatePercent(medicine.gstRateBps)}${medicine.gstInclusive ? " incl." : " excl."}`
+                                ? `GST ${formatGstRatePercent(medicine.gstRateBps)} ${medicine.gstInclusive ? tx("gstIncl") : tx("gstExcl")}`
                                 : "",
                             ]
                               .filter(Boolean)
-                              .join(" · ") || "No additional details"}
+                              .join(" · ") || tx("noExtraDetails")}
                           </small>
                         </div>
                       </div>
@@ -490,23 +490,23 @@ export default function MedicinesPage() {
                     <td>{medicine.sku || "—"}</td>
                     <td>
                       <span className={`medicine-status ${medicine.status === "inactive" ? "inactive" : "active"}`}>
-                        {medicine.status === "inactive" ? "Inactive" : "Active"}
+                        {medicine.status === "inactive" ? tx("inactive") : tx("active")}
                       </span>
                     </td>
                     {canManage && (
                       <td>
                         <div className="medicine-actions">
                           <button
-                            title="Edit medicine"
-                            aria-label={`Edit ${medicine.name}`}
+                            title={tx("editMedicine")}
+                            aria-label={`${tx("editMedicine")}: ${medicine.name}`}
                             onClick={() => openEditForm(medicine)}
                           >
                             <Edit3 size={16} />
                           </button>
                           {canDelete && (
                             <button
-                              title="Delete medicine"
-                              aria-label={`Delete ${medicine.name}`}
+                              title={tx("deleteMedicine")}
+                              aria-label={`${tx("deleteMedicine")}: ${medicine.name}`}
                               onClick={() => void handleDelete(medicine)}
                             >
                               <Trash2 size={16} />
@@ -535,14 +535,14 @@ export default function MedicinesPage() {
             <div className="medicine-modal-heading">
               <div>
                 <h2 id="medicine-form-title">
-                  {editingId ? "Edit medicine" : "Add new medicine"}
+                  {editingId ? tx("editMedicine") : tx("addNewTitle")}
                 </h2>
-                <p>Enter the medicine details below.</p>
+                <p>{tx("modalSubtitle")}</p>
               </div>
 
               <button
                 className="medicine-close"
-                aria-label="Close form"
+                aria-label={tx("closeForm")}
                 onClick={() => setShowForm(false)}
               >
                 <X size={19} />
@@ -552,133 +552,133 @@ export default function MedicinesPage() {
             <form onSubmit={handleSave}>
               <div className="medicine-form-grid">
                 <label>
-                  Medicine name *
+                  {tx("fieldName")}
                   <input
                     required
                     value={form.name}
                     onChange={(e) => changeField("name", e.target.value)}
-                    placeholder="e.g. Paracetamol"
+                    placeholder={tx("phName")}
                   />
                 </label>
 
                 <label>
-                  Generic name
+                  {tx("fieldGeneric")}
                   <input
                     value={form.genericName}
                     onChange={(e) => changeField("genericName", e.target.value)}
-                    placeholder="e.g. Acetaminophen"
+                    placeholder={tx("phGeneric")}
                   />
                 </label>
 
                 <label>
-                  Manufacturer
+                  {tx("fieldManufacturer")}
                   <input
                     value={form.manufacturer}
                     onChange={(e) => changeField("manufacturer", e.target.value)}
-                    placeholder="Manufacturer name"
+                    placeholder={tx("phManufacturer")}
                   />
                 </label>
 
                 <label>
-                  Category
+                  {tx("fieldCategory")}
                   <input
                     value={form.category}
                     onChange={(e) => changeField("category", e.target.value)}
-                    placeholder="e.g. Analgesic"
+                    placeholder={tx("phCategory")}
                   />
                 </label>
 
                 <label>
-                  Dosage form
+                  {tx("fieldDosage")}
                   <input
                     value={form.dosageForm}
                     onChange={(e) => changeField("dosageForm", e.target.value)}
-                    placeholder="Tablet, syrup, capsule..."
+                    placeholder={tx("phDosage")}
                   />
                 </label>
 
                 <label>
-                  Strength
+                  {tx("fieldStrength")}
                   <input
                     value={form.strength}
                     onChange={(e) => changeField("strength", e.target.value)}
-                    placeholder="e.g. 500 mg"
+                    placeholder={tx("phStrength")}
                   />
                 </label>
 
                 <label>
-                  Pack size
+                  {tx("fieldPackSize")}
                   <input
                     value={form.packSize}
                     onChange={(e) => changeField("packSize", e.target.value)}
-                    placeholder="e.g. 10 tablets"
+                    placeholder={tx("phPackSize")}
                   />
                 </label>
 
                 <label>
-                  SKU / Medicine code
+                  {tx("fieldSku")}
                   <input
                     value={form.sku}
                     onChange={(e) => changeField("sku", e.target.value)}
-                    placeholder="Unique medicine code"
+                    placeholder={tx("phSku")}
                   />
                 </label>
 
                 <label>
-                  Barcode
+                  {tx("fieldBarcode")}
                   <input
                     value={form.barcode}
                     onChange={(e) => changeField("barcode", e.target.value)}
-                    placeholder="Barcode number"
+                    placeholder={tx("phBarcode")}
                   />
                 </label>
 
                 <label>
-                  Status
+                  {tx("fieldStatus")}
                   <select
                     value={form.status}
                     onChange={(e) =>
                       changeField("status", e.target.value as "active" | "inactive")
                     }
                   >
-                    <option value="active">Active</option>
-                    <option value="inactive">Inactive</option>
+                    <option value="active">{tx("active")}</option>
+                    <option value="inactive">{tx("inactive")}</option>
                   </select>
                 </label>
 
                 <label>
-                  Drug Schedule
+                  {tx("fieldSchedule")}
                   <select
                     value={form.schedule}
                     onChange={(e) =>
                       changeField("schedule", e.target.value as DrugSchedule)
                     }
                   >
-                    {SCHEDULE_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
+                    {SCHEDULE_VALUES.map((value) => (
+                      <option key={value} value={value}>
+                        {tx(SCHEDULE_KEY_MAP[value])}
                       </option>
                     ))}
                   </select>
                 </label>
 
                 <label>
-                  HSN Code
+                  {tx("fieldHsn")}
                   <input
                     value={form.hsnCode}
                     onChange={(e) => changeField("hsnCode", e.target.value)}
-                    placeholder="e.g. 3004 or 300490"
+                    placeholder={tx("phHsn")}
                     maxLength={8}
                   />
                 </label>
 
                 <label>
-                  GST Rate
+                  {tx("fieldGstRate")}
                   <select
                     value={form.gstRateBps}
                     onChange={(e) => changeField("gstRateBps", e.target.value)}
                   >
-                    <option value="">Not configured</option>
+                    <option value="">{tx("notConfigured")}</option>
                     {COMMON_GST_RATE_BPS.map((slab) => (
                       <option key={slab.bps} value={String(slab.bps)}>
                         {slab.label}
@@ -695,7 +695,7 @@ export default function MedicinesPage() {
                       changeField("gstInclusive", e.target.checked)
                     }
                   />
-                  Price / MRP is GST-inclusive
+                  {tx("gstInclusiveLabel")}
                 </label>
 
                 <label className="medicine-checkbox">
@@ -715,22 +715,19 @@ export default function MedicinesPage() {
                       changeField("prescriptionRequired", e.target.checked)
                     }
                   />
-                  Prescription required
+                  {tx("rxRequiredLabel")}
                   {isMandatoryPrescriptionSchedule(form.schedule) &&
-                    ` (mandatory for Schedule ${form.schedule})`}
+                    tx("rxMandatoryNote", { schedule: form.schedule })}
                   {requiresExplicitScheduleClassification(form.schedule) &&
                     form.prescriptionRequired &&
                     !canApproveClassificationExemption &&
-                    " (owner/manager review required to mark non-Rx)"}
+                    tx("rxReviewNote")}
                 </label>
 
                 {requiresExplicitScheduleClassification(form.schedule) && (
                   <div className="medicine-policy-banner">
-                    <strong>Schedule {form.schedule} Fail-Closed Policy:</strong>{" "}
-                    Prescription is required by default. Only a store{" "}
-                    <strong>Owner or Manager</strong> can classify Schedule{" "}
-                    {form.schedule} as non-prescription (OTC) with a documented
-                    reason.
+                    <strong>{tx("policyTitle", { schedule: form.schedule })}</strong>
+                    {tx("policyBody", { schedule: form.schedule })}
                   </div>
                 )}
 
@@ -753,7 +750,7 @@ export default function MedicinesPage() {
 
                   return needsReason ? (
                     <label className="medicine-description">
-                      Classification / Downgrade Reason *
+                      {tx("fieldClassificationReason")}
                       <input
                         required
                         value={form.classificationDecisionReason}
@@ -763,19 +760,19 @@ export default function MedicinesPage() {
                             e.target.value,
                           )
                         }
-                        placeholder="Document formulation / supervisor justification for non-Rx classification or schedule downgrade"
+                        placeholder={tx("phClassificationReason")}
                       />
                     </label>
                   ) : null;
                 })()}
 
                 <label className="medicine-description">
-                  Description
+                  {tx("fieldDesc")}
                   <textarea
                     rows={3}
                     value={form.description}
                     onChange={(e) => changeField("description", e.target.value)}
-                    placeholder="Additional medicine information"
+                    placeholder={tx("phDesc")}
                   />
                 </label>
               </div>
@@ -788,7 +785,7 @@ export default function MedicinesPage() {
                   className="medicine-cancel"
                   onClick={() => setShowForm(false)}
                 >
-                  Cancel
+                  {tx("cancel")}
                 </button>
                 <button
                   type="submit"
@@ -796,10 +793,10 @@ export default function MedicinesPage() {
                   disabled={saving}
                 >
                   {saving
-                    ? "Saving..."
+                    ? tx("saving")
                     : editingId
-                      ? "Save changes"
-                      : "Add medicine"}
+                      ? tx("saveChanges")
+                      : tx("addMedicine")}
                 </button>
               </div>
             </form>
@@ -809,13 +806,13 @@ export default function MedicinesPage() {
 
       <ConfirmDialog
         open={Boolean(pendingDeleteMedicine)}
-        title="Delete medicine"
+        title={tx("deleteMedicine")}
         message={
           pendingDeleteMedicine
-            ? `Delete ${pendingDeleteMedicine.name}? This action cannot be undone.`
+            ? tx("confirmDeleteMsg", { name: pendingDeleteMedicine.name })
             : ""
         }
-        confirmLabel="Delete medicine"
+        confirmLabel={tx("deleteMedicine")}
         tone="danger"
         busy={deleting}
         onCancel={() => {

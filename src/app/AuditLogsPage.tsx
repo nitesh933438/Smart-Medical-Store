@@ -12,10 +12,14 @@ import { useStoreAccess } from "./AccessGate";
 import { canAccessPage } from "./permissions";
 import { getAuditLogs } from "../database/local/auditService";
 import type { AuditLogRecord } from "../types/domain";
+import { AUDIT_LOGS_DICT } from "../utils/i18nCore";
+import { useModuleT } from "../utils/useAppLang";
+import { logAndLocalizeError } from "../utils/errorLocalization";
 import "./AuditLogsPage.css";
 
 export default function AuditLogsPage() {
   const { access } = useStoreAccess();
+  const { lang, tx } = useModuleT(AUDIT_LOGS_DICT);
 
   const [logs, setLogs] = useState<AuditLogRecord[]>([]);
   const [search, setSearch] = useState("");
@@ -38,9 +42,7 @@ export default function AuditLogsPage() {
       setLogs(result);
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Audit logs could not be loaded."
+        logAndLocalizeError("AuditLogsPage.load", err, lang, tx("errLoad"))
       );
     } finally {
       setLoading(false);
@@ -76,8 +78,8 @@ export default function AuditLogsPage() {
       <section className="audit-page">
         <div className="audit-empty">
           <ShieldCheck size={34} />
-          <h2>Access restricted</h2>
-          <p>Only the store owner and manager can view audit logs.</p>
+          <h2>{tx("accessRestricted")}</h2>
+          <p>{tx("accessRestrictedDesc")}</p>
         </div>
       </section>
     );
@@ -89,10 +91,10 @@ export default function AuditLogsPage() {
         <div>
           <div className="audit-eyebrow">
             <ShieldCheck size={15} />
-            SECURITY & ACTIVITY
+            {tx("eyebrow")}
           </div>
-          <h1>Audit Logs</h1>
-          <p>Track important activities performed in your store.</p>
+          <h1>{tx("title")}</h1>
+          <p>{tx("subtitle")}</p>
         </div>
 
         <button
@@ -102,7 +104,7 @@ export default function AuditLogsPage() {
           disabled={loading}
         >
           <RefreshCw size={16} />
-          Refresh
+          {tx("refresh")}
         </button>
       </div>
 
@@ -111,7 +113,7 @@ export default function AuditLogsPage() {
           <Activity size={21} />
         </div>
         <div>
-          <span>Total recorded activities</span>
+          <span>{tx("totalActivities")}</span>
           <strong>{logs.length}</strong>
         </div>
       </div>
@@ -122,12 +124,12 @@ export default function AuditLogsPage() {
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search activity, user, action..."
+            placeholder={tx("searchPlaceholder")}
           />
         </div>
 
         <span className="audit-result-count">
-          {filteredLogs.length} records
+          {tx("recordsCount", { count: filteredLogs.length })}
         </span>
       </div>
 
@@ -141,16 +143,16 @@ export default function AuditLogsPage() {
       {loading ? (
         <div className="audit-empty">
           <RefreshCw className="audit-loading-icon" size={25} />
-          <p>Loading audit logs...</p>
+          <p>{tx("loading")}</p>
         </div>
       ) : filteredLogs.length === 0 ? (
         <div className="audit-empty">
           <Activity size={32} />
-          <h3>No activity found</h3>
+          <h3>{tx("emptyTitle")}</h3>
           <p>
             {search
-              ? "Try another search term."
-              : "Recorded store activities will appear here."}
+              ? tx("emptySearch")
+              : tx("emptyDefault")}
           </p>
         </div>
       ) : (
@@ -173,16 +175,19 @@ export default function AuditLogsPage() {
                   <span>{log.performedByName}</span>
                   <span>{log.entity}</span>
                   <span>
-                    {new Date(log.createdAt).toLocaleString("en-IN", {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                    })}
+                    {new Date(log.createdAt).toLocaleString(
+                      lang === "hi" ? "hi-IN" : "en-IN",
+                      {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      },
+                    )}
                   </span>
                 </div>
 
                 {log.metadata && (
                   <details className="audit-details">
-                    <summary>View details</summary>
+                    <summary>{tx("viewDetails")}</summary>
                     <pre>
                       {JSON.stringify(log.metadata, null, 2)}
                     </pre>

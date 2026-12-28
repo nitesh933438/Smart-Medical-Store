@@ -922,8 +922,11 @@ async function buildValidatedSaleBundle(
 
       const { roundOffPaise, roundedTotalPaise } = calculateSection170RoundOff(totalPaise);
 
-      // Permit legitimate CGST Sec. 170 rounded-up cash settlement (e.g., ₹11.00 paid on ₹10.50).
-      const maxSettleablePaise = Math.max(totalPaise, roundedTotalPaise);
+      // Permit legitimate CGST Sec. 170 rounded-up cash settlement only (e.g., ₹11.00 paid on ₹10.50).
+      const maxSettleablePaise =
+        input.paymentMethod === "cash"
+          ? Math.max(totalPaise, roundedTotalPaise)
+          : totalPaise;
       if (input.paidPaise > maxSettleablePaise) {
         throw new Error("Paid amount cannot exceed the payable sale total.");
       }

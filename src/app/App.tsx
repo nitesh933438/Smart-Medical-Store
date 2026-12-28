@@ -50,6 +50,7 @@ import { SyncHealthRows, SyncStatusButton } from "./SyncStatusPanel";
 import { useAccessibleDialog } from "./useAccessibleDialog";
 
 import { firebaseConfigured } from "../database/cloud/firebase";
+import { localizeError, logAndLocalizeError } from "../utils/errorLocalization";
 import { getStoreSettings } from "../database/cloud/storeSettings";
 import {
   startTenantSyncScheduler,
@@ -75,6 +76,8 @@ import {
   tRole,
   type AppLang,
 } from "../utils/i18n";
+import { APP_SHELL_DICT } from "../utils/i18nShellAdmin";
+import { translateDict, useAppLang } from "../utils/useAppLang";
 import {
   applyResolvedThemeToDocument,
   getSystemPrefersDark,
@@ -152,6 +155,11 @@ function Dashboard() {
   );
   const [systemDark, setSystemDark] = useState<boolean>(getSystemPrefersDark);
   const [lang, setLang] = useState<AppLang>(readAppLang);
+  const tx = useCallback(
+    (key: keyof typeof APP_SHELL_DICT, vars?: Record<string, string | number>) =>
+      translateDict(APP_SHELL_DICT, key, lang, vars),
+    [lang],
+  );
 
   const resolvedTheme = resolveTheme(themePreference, systemDark);
   const dark = resolvedTheme === "dark";
@@ -312,7 +320,9 @@ function Dashboard() {
       return;
     }
 
-    const controller = startTenantSyncScheduler(tenantId, userId);
+    const controller = startTenantSyncScheduler(tenantId, userId, {
+      role: access.role,
+    });
     return () => {
       stopTenantSyncScheduler(controller);
     };
@@ -342,18 +352,25 @@ function Dashboard() {
         : [];
       setPendingRecoveries(recoverable);
       setOtherUserLocks(state.summaries.filter((s) => !s.canCurrentUserRecover));
-      setRecoveryDbError(state.recoveryDbError ?? "");
+      setRecoveryDbError(
+        state.recoveryDbError
+          ? localizeError(state.recoveryDbError, lang, tx("errReadRecoveryStore"))
+          : "",
+      );
       if (recoverable.length === 0 && !state.recoveryDbError) {
         setRecoveryError("");
       }
     } catch (err) {
       setRecoveryDbError(
-        err instanceof Error
-          ? err.message
-          : "Unable to read local recovery store.",
+        logAndLocalizeError(
+          "App.loadPendingRecoveries",
+          err,
+          lang,
+          tx("errReadRecoveryStore"),
+        ),
       );
     }
-  }, [access.tenantId, access.userId, access.isSuperAdmin, access.role]);
+  }, [access.tenantId, access.userId, access.isSuperAdmin, access.role, lang, tx]);
 
   useEffect(() => {
     void loadPendingRecoveries();
@@ -455,7 +472,7 @@ function Dashboard() {
         ? t("greetingAfternoon", lang)
         : t("greetingEvening", lang);
 
-  const storeName = access.tenantName || "My Medical Store";
+  const storeName = access.tenantName || tx("fallbackStoreName");
   const role = tRole(access.role, lang);
 
   function openPage(page: StorePage) {
@@ -469,7 +486,7 @@ function Dashboard() {
       pendingRecoveries.some((r) => "recoveryError" in r)
     ) {
       setRecoveryError(
-        `CLOUD COMMITTED — LOCAL RECOVERY REQUIRED for invoice ${pendingRecoveries[0].invoiceNumber}. Complete local recovery before switching pages.`,
+        tx("navBlockedRecovery", { invoice: pendingRecoveries[0].invoiceNumber }),
       );
       setMenuOpen(false);
       return;
@@ -481,7 +498,7 @@ function Dashboard() {
       pendingRecoveries.length > 0
     ) {
       setRecoveryError(
-        `Complete local save recovery for cloud-committed invoice ${pendingRecoveries[0].invoiceNumber} before navigating away from New Sale.`,
+        tx("navBlockedRecoveryShort", { invoice: pendingRecoveries[0].invoiceNumber }),
       );
       setMenuOpen(false);
       return;
@@ -506,15 +523,21 @@ function Dashboard() {
       await loadPendingRecoveries();
       setRecoveryNotice(
         result.alreadySavedLocally
-          ? `Cloud-committed invoice ${result.sale.invoiceNumber} was already saved and verified locally.`
-          : `Cloud-committed invoice ${result.sale.invoiceNumber} saved and verified locally.`,
+          ? tx("recoveryAlreadyVerified", { invoice: result.sale.invoiceNumber })
+          : tx("recoverySavedVerified", { invoice: result.sale.invoiceNumber }),
       );
     } catch (err) {
       await loadPendingRecoveries();
       setRecoveryError(
-        err instanceof Error
-          ? `CLOUD COMMITTED — LOCAL RECOVERY REQUIRED (${recovery.invoiceNumber}): ${err.message}`
-          : `Local recovery failed for ${recovery.invoiceNumber}. Do not create a duplicate sale.`,
+        tx("recoveryFailedBanner", {
+          invoice: recovery.invoiceNumber,
+          detail: logAndLocalizeError(
+            "App.retryLocalSave",
+            err,
+            lang,
+            tx("recoveryFailedDefault", { invoice: recovery.invoiceNumber }),
+          ),
+        }),
       );
     } finally {
       setRecoveringSaleId(null);
@@ -568,7 +591,7 @@ function Dashboard() {
                         <ShoppingCart />
                       </span>
                       <b>{tNav("New Sale", lang)}</b>
-                      <small>{lang === "hi" ? "बिक्री कार्यक्षेत्र खोलें" : "Open sales workspace"}</small>
+                      <small>{tx("qaOpenSalesSub")}</small>
                     </button>
                   )}
 
@@ -578,7 +601,7 @@ function Dashboard() {
                         <PackagePlus />
                       </span>
                       <b>{tNav("Medicines", lang)}</b>
-                      <small>{lang === "hi" ? "दवा सूची खोलें" : "Open medicine catalog"}</small>
+                      <small>{tx("qaOpenMedicinesSub")}</small>
                     </button>
                   )}
 
@@ -588,7 +611,7 @@ function Dashboard() {
                         <Boxes />
                       </span>
                       <b>{tNav("Purchases", lang)}</b>
-                      <small>{lang === "hi" ? "खरीद दर्ज करें" : "Open purchase workspace"}</small>
+                      <small>{tx("qaOpenPurchasesSub")}</small>
                     </button>
                   )}
 
@@ -598,7 +621,7 @@ function Dashboard() {
                         <Users />
                       </span>
                       <b>{tNav("Customers", lang)}</b>
-                      <small>{lang === "hi" ? "ग्राहक रिकॉर्ड खोलें" : "Open customer records"}</small>
+                      <small>{tx("qaOpenCustomersSub")}</small>
                     </button>
                   )}
 
@@ -609,7 +632,7 @@ function Dashboard() {
                           <BookOpen />
                         </span>
                         <b>{tNav("Payment Ledger", lang)}</b>
-                        <small>{lang === "hi" ? "भुगतान खाता देखें" : "Record & review payments"}</small>
+                        <small>{tx("qaOpenPaymentsSub")}</small>
                       </button>
                     )}
 
@@ -621,7 +644,7 @@ function Dashboard() {
                             <Calculator />
                           </span>
                           <b>{tNav("Accounting", lang)}</b>
-                          <small>{lang === "hi" ? "बही-खाता खोलें" : "Open ledgers & journals"}</small>
+                          <small>{tx("qaOpenAccountingSub")}</small>
                         </button>
 
                         <button type="button" onClick={() => openPage("Bank Reconciliation")}>
@@ -629,7 +652,7 @@ function Dashboard() {
                             <Landmark />
                           </span>
                           <b>{tNav("Bank Reconciliation", lang)}</b>
-                          <small>{lang === "hi" ? "बैंक मिलान खोलें" : "Reconcile bank statements"}</small>
+                          <small>{tx("qaOpenBankSub")}</small>
                         </button>
 
                         <button type="button" onClick={() => openPage("Expenses")}>
@@ -637,7 +660,7 @@ function Dashboard() {
                             <ReceiptText />
                           </span>
                           <b>{tNav("Expenses", lang)}</b>
-                          <small>{lang === "hi" ? "खर्च दर्ज करें" : "Track store expenses"}</small>
+                          <small>{tx("qaOpenExpensesSub")}</small>
                         </button>
                       </>
                     )}
@@ -655,7 +678,7 @@ function Dashboard() {
                               <Pill />
                             </span>
                             <b>{tNav("Medicines", lang)}</b>
-                            <small>{lang === "hi" ? "दवा सूची देखें (केवल पढ़ने हेतु)" : "View medicine catalog"}</small>
+                            <small>{tx("qaViewMedicinesSub")}</small>
                           </button>
                         )}
                         {canAccessPage(access.role, "Inventory & Batches") && (
@@ -664,7 +687,7 @@ function Dashboard() {
                               <Boxes />
                             </span>
                             <b>{tNav("Inventory & Batches", lang)}</b>
-                            <small>{lang === "hi" ? "स्टॉक और बैच देखें" : "View stock & batches"}</small>
+                            <small>{tx("qaViewInventorySub")}</small>
                           </button>
                         )}
                       </>
@@ -684,29 +707,25 @@ function Dashboard() {
                 </div>
 
                 <div className="health-row">
-                  <span>{lang === "hi" ? "नेटवर्क कनेक्शन" : "Network connection"}</span>
+                  <span>{tx("healthNetwork")}</span>
                   <b className={online ? "good" : "pending"}>
                     {online ? t("online", lang) : t("offline", lang)}
                   </b>
                 </div>
 
                 <div className="health-row">
-                  <span>{lang === "hi" ? "फायरबेस कॉन्फ़िगरेशन" : "Firebase configuration"}</span>
+                  <span>{tx("healthFirebaseConfig")}</span>
                   <b className={firebaseConfigured ? "good" : "pending"}>
                     {firebaseConfigured
-                      ? lang === "hi"
-                        ? "कॉन्फ़िगर किया गया"
-                        : "Configured"
-                      : lang === "hi"
-                        ? "कॉन्फ़िगर नहीं"
-                        : "Not configured"}
+                      ? tx("healthConfigured")
+                      : tx("healthNotConfigured")}
                   </b>
                 </div>
 
                 <div className="health-row">
-                  <span>{lang === "hi" ? "स्टोर पहुँच" : "Store access"}</span>
+                  <span>{tx("healthStoreAccess")}</span>
                   <b className="good">
-                    {lang === "hi" ? "सत्यापित" : "Verified"}
+                    {tx("healthVerified")}
                   </b>
                 </div>
 
@@ -714,11 +733,7 @@ function Dashboard() {
 
                 <div className="health-foot">
                   <ShieldCheck size={16} aria-hidden="true" />
-                  <span>
-                    {lang === "hi"
-                      ? "एक्सेस कंट्रोल लेयर द्वारा स्टोर पहुँच सत्यापित है।"
-                      : "Store access is verified through the access control layer."}
-                  </span>
+                  <span>{tx("healthFooter")}</span>
                 </div>
               </article>
             </section>
@@ -741,7 +756,9 @@ function Dashboard() {
                 noteType: "credit_note",
                 referenceId: ret.saleId,
                 returnId: ret.id,
-                reason: ret.reason || `Sales return for ${ret.invoiceNumber}`,
+                reason:
+                  ret.reason ||
+                  tx("salesReturnReasonDefault", { invoice: ret.invoiceNumber }),
               });
               setActivePage("Compliance");
             }}
@@ -755,7 +772,9 @@ function Dashboard() {
                 noteType: "debit_note",
                 referenceId: ret.purchaseId,
                 returnId: ret.id,
-                reason: ret.reason || `Purchase return for ${ret.invoiceNumber}`,
+                reason:
+                  ret.reason ||
+                  tx("purchaseReturnReasonDefault", { invoice: ret.invoiceNumber }),
               });
               setActivePage("Compliance");
             }}
@@ -810,7 +829,7 @@ function Dashboard() {
       <aside
         ref={mobileDrawerRef}
         className={`sidebar ${menuOpen ? "open" : ""}`}
-        aria-label={lang === "hi" ? "मुख्य नेविगेशन" : "Primary navigation"}
+        aria-label={tx("ariaPrimaryNav")}
         aria-hidden={isMobileViewport && !menuOpen ? true : undefined}
       >
         <div className="brand">
@@ -835,7 +854,7 @@ function Dashboard() {
 
         <div className="nav-caption">{t("workspace", lang)}</div>
 
-        <nav aria-label={lang === "hi" ? "स्टोर मॉड्यूल" : "Store modules"}>
+        <nav aria-label={tx("ariaStoreModules")}>
           {visibleNav.map(({ label, icon: Icon }) => {
             const isActive = activePage === label;
             return (
@@ -925,15 +944,7 @@ function Dashboard() {
             <button
               ref={menuToggleRef}
               type="button"
-              aria-label={
-                menuOpen
-                  ? lang === "hi"
-                    ? "मेनू बंद करें"
-                    : "Close navigation menu"
-                  : lang === "hi"
-                    ? "मेनू खोलें"
-                    : "Open navigation menu"
-              }
+              aria-label={menuOpen ? tx("ariaCloseMenu") : tx("ariaOpenMenu")}
               aria-expanded={menuOpen}
               className="icon-btn mobile-menu"
               onClick={() => setMenuOpen((value) => !value)}
@@ -941,7 +952,7 @@ function Dashboard() {
               <Menu size={20} aria-hidden="true" />
             </button>
 
-            <div className="crumb" aria-label="Breadcrumb">
+            <div className="crumb" aria-label={tx("ariaBreadcrumb")}>
               {t("workspace", lang)} <span>/</span>{" "}
               <strong>{tNav(activePage, lang)}</strong>
             </div>
@@ -967,7 +978,7 @@ function Dashboard() {
               type="button"
               className="sms-lang-toggle"
               aria-label={
-                lang === "en" ? "Switch language to Hindi" : "भाषा अंग्रेजी में बदलें"
+                lang === "en" ? tx("ariaSwitchToHi") : tx("ariaSwitchToEn")
               }
               title={t("languageLabel", lang)}
               onClick={toggleLang}
@@ -979,10 +990,22 @@ function Dashboard() {
               <button
                 type="button"
                 className="icon-btn"
-                aria-label={`${t("themeLabel", lang)}: ${themePreference}`}
+                aria-label={`${t("themeLabel", lang)}: ${
+                  themePreference === "light"
+                    ? t("themeLight", lang)
+                    : themePreference === "dark"
+                      ? t("themeDark", lang)
+                      : t("themeSystem", lang)
+                }`}
                 aria-haspopup="menu"
                 aria-expanded={themeMenuOpen}
-                title={`${t("themeLabel", lang)}: ${themePreference}`}
+                title={`${t("themeLabel", lang)}: ${
+                  themePreference === "light"
+                    ? t("themeLight", lang)
+                    : themePreference === "dark"
+                      ? t("themeDark", lang)
+                      : t("themeSystem", lang)
+                }`}
                 onClick={() => setThemeMenuOpen((value) => !value)}
               >
                 {themePreference === "system" ? (
@@ -1036,7 +1059,7 @@ function Dashboard() {
 
         <main id="main-content" className="content" tabIndex={-1}>
           {recoveryDbError && (
-            <StatusBanner tone="error" title="Recovery store warning">
+            <StatusBanner tone="error" title={tx("recoveryStoreWarningTitle")}>
               {recoveryDbError}
             </StatusBanner>
           )}
@@ -1046,8 +1069,12 @@ function Dashboard() {
               tone="error"
               title={
                 "recoveryError" in pendingRecoveries[0]
-                  ? `CLOUD COMMITTED — LOCAL RECOVERY REQUIRED (${pendingRecoveries.length})`
-                  : `Pending Cloud-Committed Sale Recovery (${pendingRecoveries.length})`
+                  ? tx("recoveryBannerStrictTitle", {
+                      count: pendingRecoveries.length,
+                    })
+                  : tx("recoveryBannerPendingTitle", {
+                      count: pendingRecoveries.length,
+                    })
               }
               actions={
                 <>
@@ -1077,12 +1104,13 @@ function Dashboard() {
               }
             >
               <p>
-                Invoice <strong>{pendingRecoveries[0].invoiceNumber}</strong> was
-                committed in Firestore but still needs verified local persistence.
-                {pendingRecoveries[0].userId !== access.userId
-                  ? " Supervisor recovery preserves original dispenser attribution."
-                  : ""}{" "}
-                Do not re-bill.
+                {tx("recoveryBannerBody", {
+                  invoice: pendingRecoveries[0].invoiceNumber,
+                  supervisorNote:
+                    pendingRecoveries[0].userId !== access.userId
+                      ? tx("recoverySupervisorNote")
+                      : "",
+                })}
                 {recoveryError ? ` ${recoveryError}` : ""}
               </p>
             </StatusBanner>
@@ -1091,15 +1119,11 @@ function Dashboard() {
           {otherUserLocks.length > 0 && (
             <StatusBanner
               tone="warning"
-              title={`Terminal Local Recovery Lock (${otherUserLocks.length})`}
+              title={tx("terminalLockTitle", { count: otherUserLocks.length })}
             >
-              Invoice{" "}
-              <strong>
-                {otherUserLocks.map((s) => s.invoiceNumber).join(", ")}
-              </strong>{" "}
-              was committed in Firestore by another user and still awaits local
-              save. Have the original pharmacist or a store owner/manager sign in
-              to recover it (patient/Rx details hidden).
+              {tx("terminalLockBody", {
+                invoices: otherUserLocks.map((s) => s.invoiceNumber).join(", "),
+              })}
             </StatusBanner>
           )}
 
@@ -1171,22 +1195,16 @@ function Dashboard() {
             </div>
             <ul className="sms-help-list">
               <li>
-                <strong>{lang === "hi" ? "कीबोर्ड नेविगेशन" : "Keyboard navigation"}</strong>
-                {lang === "hi"
-                  ? "सभी नियंत्रणों के लिए Tab / Shift+Tab, मेनू व डायलॉग बंद करने के लिए Escape का उपयोग करें।"
-                  : "Use Tab / Shift+Tab to move between controls, Enter/Space to activate, and Escape to close drawers or dialogs."}
+                <strong>{tx("helpKeyboardTitle")}</strong>
+                {tx("helpKeyboardBody")}
               </li>
               <li>
-                <strong>{lang === "hi" ? "ऑफ़लाइन सुरक्षा" : "Offline safety"}</strong>
-                {lang === "hi"
-                  ? "स्थानीय कार्य सुरक्षित रहते हैं। शेड्यूल H/H1/X और प्रिस्क्रिप्शन दवाओं की बिक्री के लिए सक्रिय इंटरनेट आवश्यक है।"
-                  : "Local OTC records remain stored safely on this device and sync when online. Schedule H/H1/X and Rx dispensing requires an active online connection."}
+                <strong>{tx("helpOfflineTitle")}</strong>
+                {tx("helpOfflineBody")}
               </li>
               <li>
-                <strong>{lang === "hi" ? "बैकअप और रीस्टोर" : "Backup & Restore"}</strong>
-                {lang === "hi"
-                  ? "नियमित रूप से SHA-256 सत्यापित बैकअप डाउनलोड करें।"
-                  : "Download SHA-256 verified Backups regularly before changing devices or clearing browser storage."}
+                <strong>{tx("helpBackupTitle")}</strong>
+                {tx("helpBackupBody")}
               </li>
             </ul>
             <div className="sms-modal-foot">
@@ -1208,18 +1226,29 @@ function Dashboard() {
 
 function AuthenticatedRouter() {
   const { access } = useStoreAccess();
+  const lang = useAppLang();
 
   if (access.isSuperAdmin) {
     return (
       <ModuleErrorBoundary resetKey="super-admin">
-        <Suspense fallback={<LoadingState label="Loading platform console…" />}>
+        <Suspense
+          fallback={
+            <LoadingState
+              label={translateDict(APP_SHELL_DICT, "loadingPlatformConsole", lang)}
+            />
+          }
+        >
           <SuperAdminDashboard />
         </Suspense>
       </ModuleErrorBoundary>
     );
   }
 
-  return <Dashboard />;
+  return (
+    <Dashboard
+      key={`${access.tenantId ?? "none"}:${access.userId}:${access.role ?? "none"}`}
+    />
+  );
 }
 
 export default function App() {

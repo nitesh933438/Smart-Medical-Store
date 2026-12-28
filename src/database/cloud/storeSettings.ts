@@ -1,11 +1,14 @@
 
 import {
+  deleteField,
   doc,
   getDoc,
   serverTimestamp,
   setDoc,
+  type FieldValue,
 } from "firebase/firestore";
 
+import { validateGstin } from "../../utils/gst";
 import { auth, firestore } from "./firebase";
 
 export type StoreTheme = "light" | "dark" | "system";
@@ -73,6 +76,52 @@ function validateSettings(settings: SaveStoreSettingsInput): void {
   if (fields.some((field) => typeof field !== "string")) {
     throw new Error("Invalid store settings.");
   }
+
+  if (settings.gstin !== undefined && typeof settings.gstin !== "string") {
+    throw new Error("Invalid store settings.");
+  }
+
+  const normalizedGstin = (settings.gstin ?? "").trim().toUpperCase();
+  if (normalizedGstin) {
+    const gstinCheck = validateGstin(normalizedGstin);
+    if (!gstinCheck.valid) {
+      throw new Error(
+        gstinCheck.error ||
+          "GSTIN must be 15 characters matching Indian format (e.g. 27ABCDE1234F1Z5).",
+      );
+    }
+  }
+}
+
+export function buildStoreSettingsWriteData(
+  settings: SaveStoreSettingsInput,
+  userId: string,
+  updatedAt: FieldValue = serverTimestamp(),
+  clearFieldValue: FieldValue = deleteField(),
+): Record<string, string | StoreTheme | FieldValue> {
+  const normalizedGstin = (settings.gstin ?? "").trim().toUpperCase();
+  const payload: Record<string, string | StoreTheme | FieldValue> = {
+    storeName: settings.storeName.trim(),
+    ownerName: settings.ownerName.trim(),
+    phone: settings.phone.trim(),
+    email: settings.email.trim(),
+    address: settings.address.trim(),
+    city: settings.city.trim(),
+    state: settings.state.trim(),
+    postalCode: settings.postalCode.trim(),
+    theme: settings.theme,
+    updatedAt,
+    updatedBy: userId,
+  };
+
+  if (normalizedGstin) {
+    payload.gstin = normalizedGstin;
+  } else {
+    // Remove previously stored GSTIN without persisting an empty string field.
+    payload.gstin = clearFieldValue;
+  }
+
+  return payload;
 }
 
 export async function getStoreSettings(
@@ -146,18 +195,9 @@ export async function saveStoreSettings(
 
   const settingsRef = getSettingsRef(tenantId);
 
-  await setDoc(settingsRef, {
-    storeName: settings.storeName.trim(),
-    ownerName: settings.ownerName.trim(),
-    phone: settings.phone.trim(),
-    email: settings.email.trim(),
-    gstin: (settings.gstin ?? "").trim().toUpperCase(),
-    address: settings.address.trim(),
-    city: settings.city.trim(),
-    state: settings.state.trim(),
-    postalCode: settings.postalCode.trim(),
-    theme: settings.theme,
-    updatedAt: serverTimestamp(),
-    updatedBy: currentUser.uid,
-  }, { merge: true });
+  await setDoc(
+    settingsRef,
+    buildStoreSettingsWriteData(settings, currentUser.uid),
+    { merge: true },
+  );
 }

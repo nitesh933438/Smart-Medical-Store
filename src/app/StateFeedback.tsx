@@ -7,6 +7,8 @@ import {
   X,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { STATE_FEEDBACK_DICT } from "../utils/i18nCore";
+import { useModuleT } from "../utils/useAppLang";
 
 interface LoadingStateProps {
   label?: string;
@@ -14,9 +16,11 @@ interface LoadingStateProps {
 }
 
 export function LoadingState({
-  label = "Loading…",
+  label,
   compact = false,
 }: LoadingStateProps) {
+  const { tx } = useModuleT(STATE_FEEDBACK_DICT);
+  const resolvedLabel = label ?? tx("loading");
   return (
     <div
       className={`sms-state-loading ${compact ? "is-compact" : ""}`}
@@ -32,7 +36,7 @@ export function LoadingState({
           <div className="sms-skeleton-card" />
         </div>
       )}
-      <span className="sms-loading-label">{label}</span>
+      <span className="sms-loading-label">{resolvedLabel}</span>
     </div>
   );
 }
@@ -86,11 +90,14 @@ export function StatusBanner({
   title,
   children,
   onRetry,
-  retryLabel = "Retry",
+  retryLabel,
   onDismiss,
-  dismissLabel = "Dismiss",
+  dismissLabel,
   actions,
 }: StatusBannerProps) {
+  const { tx } = useModuleT(STATE_FEEDBACK_DICT);
+  const resolvedRetry = retryLabel ?? tx("retry");
+  const resolvedDismiss = dismissLabel ?? tx("dismiss");
   const Icon =
     tone === "success"
       ? CheckCircle2
@@ -121,14 +128,14 @@ export function StatusBanner({
               onClick={onRetry}
             >
               <RefreshCw size={14} aria-hidden="true" />
-              {retryLabel}
+              {resolvedRetry}
             </button>
           )}
           {onDismiss && (
             <button
               type="button"
               className="sms-icon-dismiss"
-              aria-label={dismissLabel}
+              aria-label={resolvedDismiss}
               onClick={onDismiss}
             >
               <X size={15} aria-hidden="true" />
@@ -147,23 +154,27 @@ interface PermissionDeniedCardProps {
 }
 
 export function PermissionDeniedCard({
-  title = "Access Restricted",
-  subtitle = "You do not have permission to open this module.",
-  body = "Contact your store owner or administrator if you need access to this module.",
+  title,
+  subtitle,
+  body,
 }: PermissionDeniedCardProps) {
+  const { tx } = useModuleT(STATE_FEEDBACK_DICT);
+  const resolvedTitle = title ?? tx("accessRestrictedTitle");
+  const resolvedSubtitle = subtitle ?? tx("accessRestrictedSub");
+  const resolvedBody = body ?? tx("accessRestrictedBody");
   return (
-    <section className="panel" role="region" aria-label={title}>
+    <section className="panel" role="region" aria-label={resolvedTitle}>
       <div className="panel-heading">
         <div>
-          <h2>{title}</h2>
-          <p>{subtitle}</p>
+          <h2>{resolvedTitle}</h2>
+          <p>{resolvedSubtitle}</p>
         </div>
       </div>
 
       <EmptyState
         icon={<ShieldCheck size={24} />}
-        title={title}
-        description={body}
+        title={resolvedTitle}
+        description={resolvedBody}
       />
     </section>
   );

@@ -1,0 +1,71 @@
+import type { BilingualDict } from "./useAppLang";
+import {
+  AUDIT_LOGS_DICT,
+  DASHBOARD_DICT,
+  ERROR_BOUNDARY_DICT,
+  GST_INVOICE_DICT,
+  STATE_FEEDBACK_DICT,
+  STORE_REG_DICT,
+} from "./i18nCore";
+import {
+  CUSTOMERS_DICT,
+  EXPENSES_DICT,
+  MEDICINES_DICT,
+  SUPPLIERS_DICT,
+} from "./i18nMaster";
+import {
+  INVENTORY_DICT,
+  PURCHASES_DICT,
+  PURCHASE_RETURNS_DICT,
+  SALES_DICT,
+  SALES_RETURNS_DICT,
+} from "./i18nOps";
+import {
+  BACKUP_RESTORE_DICT,
+  PAYMENT_LEDGER_DICT,
+  RECONCILIATION_DICT,
+  STAFF_DICT,
+} from "./i18nFinanceAdmin";
+import { ACCOUNTING_DICT, REPORTS_DICT } from "./i18nFinanceReports";
+import {
+  ACCESS_GATE_DICT,
+  APP_SHELL_DICT,
+  AUTH_GATE_DICT,
+  SETTINGS_DICT,
+  SUPER_ADMIN_DICT,
+} from "./i18nShellAdmin";
+import { COMPLIANCE_DICT } from "./i18nCompliance";
+
+/**
+ * Registry of all 27 module-level bilingual dictionaries verified by
+ * tests/i18nParity.test.ts for non-empty en/hi entries and placeholder parity.
+ */
+export const MODULE_DICTIONARIES: Readonly<Record<string, BilingualDict>> = {
+  STATE_FEEDBACK_DICT,
+  ERROR_BOUNDARY_DICT,
+  STORE_REG_DICT,
+  AUDIT_LOGS_DICT,
+  DASHBOARD_DICT,
+  GST_INVOICE_DICT,
+  CUSTOMERS_DICT,
+  SUPPLIERS_DICT,
+  EXPENSES_DICT,
+  MEDICINES_DICT,
+  INVENTORY_DICT,
+  PURCHASES_DICT,
+  PURCHASE_RETURNS_DICT,
+  SALES_RETURNS_DICT,
+  SALES_DICT,
+  PAYMENT_LEDGER_DICT,
+  STAFF_DICT,
+  BACKUP_RESTORE_DICT,
+  RECONCILIATION_DICT,
+  ACCOUNTING_DICT,
+  REPORTS_DICT,
+  APP_SHELL_DICT,
+  AUTH_GATE_DICT,
+  ACCESS_GATE_DICT,
+  SETTINGS_DICT,
+  SUPER_ADMIN_DICT,
+  COMPLIANCE_DICT,
+};

@@ -10,9 +10,10 @@ export default defineConfig({
       // Icons in public/ are already matched once by workbox.globPatterns; omitting
       // includeAssets and disabling includeManifestIcons prevents duplicate precache entries.
       includeManifestIcons: false,
+      // Keep SW disabled in dev so Workbox never caches raw index.html without Vite's
+      // @vitejs/plugin-react preamble script. Production builds still generate dist/sw.js.
       devOptions: {
-        enabled: true,
-        type: "module",
+        enabled: false,
       },
       manifest: {
         id: "/",

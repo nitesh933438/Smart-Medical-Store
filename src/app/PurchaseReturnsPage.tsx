@@ -13,6 +13,10 @@ import {
 import type { PurchaseRecord } from "../types/domain";
 import type { PurchaseReturnRecord } from "../types/returnsTypes";
 
+import { useModuleT } from "../utils/useAppLang";
+import { logAndLocalizeError } from "../utils/errorLocalization";
+import { PURCHASE_RETURNS_DICT } from "../utils/i18nOps";
+
 import "./ReturnsLedgerPage.css";
 
 function today(): string {
@@ -24,8 +28,8 @@ function today(): string {
   return `${year}-${month}-${day}`;
 }
 
-function formatMoney(paise: number): string {
-  return new Intl.NumberFormat("en-IN", {
+function formatMoney(paise: number, lang: "en" | "hi" = "en"): string {
+  return new Intl.NumberFormat(lang === "hi" ? "hi-IN" : "en-IN", {
     style: "currency",
     currency: "INR",
     maximumFractionDigits: 2,
@@ -37,6 +41,7 @@ export default function PurchaseReturnsPage({
 }: {
   onIssueDebitNote?: (record: PurchaseReturnRecord) => void;
 } = {}) {
+  const { lang, tx } = useModuleT(PURCHASE_RETURNS_DICT);
   const { access } = useStoreAccess();
   const tenantId = access?.tenantId;
   const canManage = canManagePage(access.role, "Purchase Returns");
@@ -90,9 +95,7 @@ export default function PurchaseReturnsPage({
       setReturns(returnData);
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Could not load purchase returns.",
+        logAndLocalizeError("PurchaseReturnsPage.load", err, lang, tx("errLoad")),
       );
     } finally {
       setLoading(false);
@@ -107,12 +110,12 @@ export default function PurchaseReturnsPage({
     event.preventDefault();
 
     if (!tenantId || !access?.userId) {
-      setError("Store access is not available. Please sign in again.");
+      setError(tx("errSignIn"));
       return;
     }
 
     if (!selectedPurchase || !selectedItem) {
-      setError("Please select a purchase and its item.");
+      setError(tx("errSelectItem"));
       return;
     }
 
@@ -122,12 +125,12 @@ export default function PurchaseReturnsPage({
       !Number.isSafeInteger(parsedQuantity) ||
       parsedQuantity <= 0
     ) {
-      setError("Please enter a valid whole-number return quantity.");
+      setError(tx("errValidQty"));
       return;
     }
 
     if (!returnDate) {
-      setError("Please select the return date.");
+      setError(tx("errSelectDate"));
       return;
     }
 
@@ -152,7 +155,9 @@ export default function PurchaseReturnsPage({
       });
 
       setSuccess(
-        `Purchase return saved. Supplier credit: ${formatMoney(record.totalReturnPaise)}. This is recorded as supplier credit, not as a cash refund.`,
+        tx("successSaved", {
+          amount: formatMoney(record.totalReturnPaise, lang),
+        }),
       );
 
       setPurchaseId("");
@@ -165,9 +170,7 @@ export default function PurchaseReturnsPage({
       await loadData();
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Could not save purchase return.",
+        logAndLocalizeError("PurchaseReturnsPage.save", err, lang, tx("errSave")),
       );
     } finally {
       setSaving(false);
@@ -187,16 +190,16 @@ export default function PurchaseReturnsPage({
   });
 
   if (!tenantId) {
-    return <div className="rl-page">Store access is not available.</div>;
+    return <div className="rl-page">{tx("noAccess")}</div>;
   }
 
   return (
     <div className="rl-page">
       <div className="rl-heading">
         <div>
-          <span className="rl-eyebrow">PURCHASE MANAGEMENT</span>
-          <h1>Purchase Returns</h1>
-          <p>Return stock to suppliers and maintain supplier credit records.</p>
+          <span className="rl-eyebrow">{tx("eyebrow")}</span>
+          <h1>{tx("title")}</h1>
+          <p>{tx("subtitle")}</p>
         </div>
 
         <button
@@ -206,7 +209,7 @@ export default function PurchaseReturnsPage({
           disabled={loading || saving}
         >
           <RefreshCw size={16} />
-          Refresh
+          {tx("refresh")}
         </button>
       </div>
 
@@ -222,14 +225,14 @@ export default function PurchaseReturnsPage({
             </div>
 
             <div>
-              <h2>Create purchase return</h2>
-              <p>Select the original supplier invoice and item.</p>
+              <h2>{tx("createTitle")}</h2>
+              <p>{tx("createSub")}</p>
             </div>
           </div>
 
           <form className="rl-form" onSubmit={handleSubmit}>
             <label className="rl-field">
-              <span>Original purchase invoice</span>
+              <span>{tx("labelInvoice")}</span>
 
               <select
                 required
@@ -239,19 +242,19 @@ export default function PurchaseReturnsPage({
                   setPurchaseItemId("");
                 }}
               >
-                <option value="">Select completed purchase</option>
+                <option value="">{tx("selectCompletedPurchase")}</option>
 
                 {purchases.map((purchase) => (
                   <option key={purchase.id} value={purchase.id}>
                     {purchase.invoiceNumber} — {purchase.supplierName} —{" "}
-                    {formatMoney(purchase.totalPaise)}
+                    {formatMoney(purchase.totalPaise, lang)}
                   </option>
                 ))}
               </select>
             </label>
 
             <label className="rl-field">
-              <span>Medicine / purchase item</span>
+              <span>{tx("labelItem")}</span>
 
               <select
                 required
@@ -259,12 +262,15 @@ export default function PurchaseReturnsPage({
                 disabled={!selectedPurchase}
                 onChange={(event) => setPurchaseItemId(event.target.value)}
               >
-                <option value="">Select item</option>
+                <option value="">{tx("selectItem")}</option>
 
                 {selectedPurchase?.items.map((item) => (
                   <option key={item.id} value={item.id}>
-                    {item.medicineName} — Batch {item.batchNumber} — Purchased{" "}
-                    {item.quantity}
+                    {tx("itemOptionMeta", {
+                      name: item.medicineName,
+                      batch: item.batchNumber,
+                      qty: item.quantity,
+                    })}
                   </option>
                 ))}
               </select>
@@ -272,17 +278,17 @@ export default function PurchaseReturnsPage({
 
             {selectedItem && (
               <div className="rl-info-panel">
-                <span>Original purchased quantity</span>
+                <span>{tx("originalQty")}</span>
                 <strong>{selectedItem.quantity}</strong>
 
-                <span>Original item total</span>
-                <strong>{formatMoney(selectedItem.lineTotalPaise)}</strong>
+                <span>{tx("originalTotal")}</span>
+                <strong>{formatMoney(selectedItem.lineTotalPaise, lang)}</strong>
               </div>
             )}
 
             <div className="rl-two-columns">
               <label className="rl-field">
-                <span>Return quantity</span>
+                <span>{tx("labelReturnQty")}</span>
 
                 <input
                   type="number"
@@ -295,7 +301,7 @@ export default function PurchaseReturnsPage({
               </label>
 
               <label className="rl-field">
-                <span>Return date</span>
+                <span>{tx("labelReturnDate")}</span>
 
                 <input
                   type="date"
@@ -307,29 +313,27 @@ export default function PurchaseReturnsPage({
             </div>
 
             <div className="rl-info-panel rl-info-note">
-              The returned quantity will be deducted from the original batch.
-              The return amount is recorded as supplier credit. No cash payment
-              or refund is assumed.
+              {tx("infoNote")}
             </div>
 
             <label className="rl-field">
-              <span>Return reason</span>
+              <span>{tx("labelReason")}</span>
 
               <input
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}
-                placeholder="Damaged, expired, wrong item..."
+                placeholder={tx("phReason")}
               />
             </label>
 
             <label className="rl-field">
-              <span>Notes</span>
+              <span>{tx("labelNotes")}</span>
 
               <textarea
                 rows={3}
                 value={notes}
                 onChange={(event) => setNotes(event.target.value)}
-                placeholder="Additional details (optional)"
+                placeholder={tx("phNotes")}
               />
             </label>
 
@@ -338,7 +342,7 @@ export default function PurchaseReturnsPage({
               type="submit"
               disabled={saving || loading}
             >
-              {saving ? "Saving return..." : "Save purchase return"}
+              {saving ? tx("saving") : tx("saveReturn")}
             </button>
           </form>
         </section>
@@ -347,8 +351,8 @@ export default function PurchaseReturnsPage({
         <section className="rl-card">
           <div className="rl-card-heading rl-history-heading">
             <div>
-              <h2>Return history</h2>
-              <p>{returns.length} recorded returns</p>
+              <h2>{tx("historyTitle")}</h2>
+              <p>{tx("recordedCount", { count: returns.length })}</p>
             </div>
 
             <label className="rl-search">
@@ -357,26 +361,26 @@ export default function PurchaseReturnsPage({
               <input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search invoice or supplier"
+                placeholder={tx("searchPlaceholder")}
               />
             </label>
           </div>
 
           {loading ? (
-            <div className="rl-empty">Loading purchase returns...</div>
+            <div className="rl-empty">{tx("loading")}</div>
           ) : filteredReturns.length === 0 ? (
-            <div className="rl-empty">No purchase returns found.</div>
+            <div className="rl-empty">{tx("empty")}</div>
           ) : (
             <div className="rl-table-wrap">
               <table className="rl-table">
                 <thead>
                   <tr>
-                    <th>Invoice</th>
-                    <th>Supplier</th>
-                    <th>Date</th>
-                    <th>Credit amount</th>
-                    <th>Status</th>
-                    {onIssueDebitNote && <th>GST Note</th>}
+                    <th>{tx("colInvoice")}</th>
+                    <th>{tx("colSupplier")}</th>
+                    <th>{tx("colDate")}</th>
+                    <th>{tx("colCreditAmount")}</th>
+                    <th>{tx("colStatus")}</th>
+                    {onIssueDebitNote && <th>{tx("colGstNote")}</th>}
                   </tr>
                 </thead>
 
@@ -386,7 +390,7 @@ export default function PurchaseReturnsPage({
                       <td>{record.invoiceNumber}</td>
                       <td>{record.supplierName}</td>
                       <td>{record.returnDate}</td>
-                      <td>{formatMoney(record.totalReturnPaise)}</td>
+                      <td>{formatMoney(record.totalReturnPaise, lang)}</td>
                       <td>
                         <span className="rl-status">{record.status}</span>
                       </td>
@@ -398,7 +402,7 @@ export default function PurchaseReturnsPage({
                               className="rl-secondary-btn"
                               onClick={() => onIssueDebitNote(record)}
                             >
-                              Issue Debit Note
+                              {tx("issueDebitNote")}
                             </button>
                           )}
                         </td>

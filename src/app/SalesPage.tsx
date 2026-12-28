@@ -79,6 +79,9 @@ import type {
 } from "../types/complianceTypes";
 
 import { formatLocalDateKey } from "../utils/format";
+import { useModuleT } from "../utils/useAppLang";
+import { localizeError, logAndLocalizeError } from "../utils/errorLocalization";
+import { SALES_DICT } from "../utils/i18nOps";
 
 import "./PurchasesPage.css";
 
@@ -104,40 +107,44 @@ const emptyItem: DraftSaleItem = {
   hsnCode: "",
 };
 
-function toPaise(value: string): number {
+function toPaise(value: string, errMsg: string): number {
   const parsed = parseRupeesToPaise(value);
   if (parsed === null) {
-    throw new Error("Enter a valid non-negative rupee amount (up to 2 decimals).");
+    throw new Error(errMsg);
   }
   return parsed;
 }
 
-function formatMoney(paise: number): string {
-  return (paise / 100).toLocaleString("en-IN", {
+function formatMoney(paise: number, lang: "en" | "hi" = "en"): string {
+  return (paise / 100).toLocaleString(lang === "hi" ? "hi-IN" : "en-IN", {
     style: "currency",
     currency: "INR",
     maximumFractionDigits: 2,
   });
 }
 
-function formatDate(timestamp: number): string {
-  return new Date(timestamp).toLocaleDateString("en-IN");
+function formatDate(timestamp: number, lang: "en" | "hi" = "en"): string {
+  return new Date(timestamp).toLocaleDateString(lang === "hi" ? "hi-IN" : "en-IN");
 }
 
-function getCloudStatusBadge(sale: SaleRecord): {
+function getCloudStatusBadge(
+  sale: SaleRecord,
+  tx: (key: keyof typeof SALES_DICT) => string,
+): {
   label: string;
   className: string;
 } {
   if (sale.cloudAuthStatus === "cloud_verified") {
-    return { label: "Cloud Verified", className: "purchase-paid" };
+    return { label: tx("badgeCloudVerified"), className: "purchase-paid" };
   }
   if (sale.cloudAuthStatus === "pending_cloud_verification") {
-    return { label: "Pending Verification", className: "purchase-due" };
+    return { label: tx("badgePendingVerification"), className: "purchase-due" };
   }
-  return { label: "Local OTC", className: "" };
+  return { label: tx("badgeLocalOtc"), className: "" };
 }
 
 export default function SalesPage() {
+  const { lang, tx } = useModuleT(SALES_DICT);
   const { access } = useStoreAccess();
 
   const tenantId = access.tenantId;
@@ -305,12 +312,15 @@ export default function SalesPage() {
     const warnings: string[] = [];
     if (saleDate && selectedPrescription.prescriptionDate && saleDate < selectedPrescription.prescriptionDate) {
       warnings.push(
-        `Sale date (${saleDate}) is before prescription date (${selectedPrescription.prescriptionDate}).`,
+        tx("warnSaleBeforeRx", {
+          saleDate,
+          rxDate: selectedPrescription.prescriptionDate,
+        }),
       );
     }
     if (saleDate && selectedPrescription.validUntil && saleDate > selectedPrescription.validUntil) {
       warnings.push(
-        `Prescription expired on ${selectedPrescription.validUntil}.`,
+        tx("warnRxExpired", { date: selectedPrescription.validUntil }),
       );
     }
     if (
@@ -318,10 +328,10 @@ export default function SalesPage() {
       customerId &&
       customerId !== selectedPrescription.customerId
     ) {
-      warnings.push("Selected customer does not match the customer bound to this prescription.");
+      warnings.push(tx("warnCustomerMismatch"));
     }
     return warnings;
-  }, [selectedPrescription, saleDate, customerId]);
+  }, [selectedPrescription, saleDate, customerId, tx]);
 
   const loadData = useCallback(async () => {
     if (!tenantId) {
@@ -362,19 +372,19 @@ export default function SalesPage() {
       if (rxRes.status === "fulfilled") {
         rxData = rxRes.value;
       } else {
-        warnings.push("Could not load prescriptions. Restricted dispensing may be blocked.");
+        warnings.push(tx("warnLoadRx"));
       }
 
       if (licRes.status === "fulfilled") {
         licData = licRes.value;
       } else {
-        warnings.push("Could not load drug licences. Restricted dispensing may be blocked.");
+        warnings.push(tx("warnLoadLicences"));
       }
 
       if (settingsRes.status === "fulfilled") {
         settingsData = settingsRes.value;
       } else {
-        warnings.push("Store settings unavailable offline; GST invoice header may omit GSTIN/address.");
+        warnings.push(tx("warnLoadSettings"));
       }
 
       setSales(saleData);
@@ -387,12 +397,12 @@ export default function SalesPage() {
       setLoadWarning(warnings.join(" "));
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Unable to load sales.",
+        logAndLocalizeError("SalesPage.loadSales", err, lang, tx("errLoadSales")),
       );
     } finally {
       setLoading(false);
     }
-  }, [tenantId]);
+  }, [tenantId, tx]);
 
   const loadPendingRecoveries = useCallback(async () => {
     if (!tenantId || !userId) {
@@ -414,19 +424,21 @@ export default function SalesPage() {
       setOtherUserLocks(
         state.summaries.filter((s) => !s.canCurrentUserRecover),
       );
-      setRecoveryDbError(state.recoveryDbError ?? "");
+      setRecoveryDbError(
+        state.recoveryDbError
+          ? localizeError(state.recoveryDbError, lang, tx("errReadRecovery"))
+          : "",
+      );
       if (recoverable.length > 0) {
         setSaleFlowStatus("cloud_committed_local_pending");
         setRetryStableIds(recoverable[0].stableIds);
       }
     } catch (err) {
       setRecoveryDbError(
-        err instanceof Error
-          ? err.message
-          : "Unable to read local recovery store.",
+        logAndLocalizeError("SalesPage.loadRecoveries", err, lang, tx("errReadRecovery")),
       );
     }
-  }, [tenantId, userId, canManage, access.role]);
+  }, [tenantId, userId, canManage, access.role, lang, tx]);
 
   useEffect(() => {
     void loadData();
@@ -456,17 +468,18 @@ export default function SalesPage() {
       .catch(() => {
         if (!cancelled) {
           setRxUsage([]);
+          const msg = tx("warnLoadRxUsage");
           setLoadWarning((prev) =>
-            prev.includes("prescription usage")
+            prev.includes(msg)
               ? prev
-              : [prev, "Could not load remaining prescription usage."].filter(Boolean).join(" "),
+              : [prev, msg].filter(Boolean).join(" "),
           );
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [tenantId, prescriptionId]);
+  }, [tenantId, prescriptionId, tx]);
 
   const filteredSales = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -609,7 +622,7 @@ export default function SalesPage() {
   const resetForm = (force = false) => {
     if (!force && activeRecovery) {
       setError(
-        `Complete local recovery for cloud-committed invoice ${activeRecovery.invoiceNumber} before clearing or starting a new sale.`,
+        tx("errCompleteRecoveryFirst", { invoice: activeRecovery.invoiceNumber }),
       );
       return;
     }
@@ -632,7 +645,7 @@ export default function SalesPage() {
     recovery: PendingRestrictedRecoveryRecord | VolatileRestrictedRecoveryRecord,
   ) => {
     if (!tenantId || !userId) {
-      setError("Store access is not available.");
+      setError(tx("errNoAccess"));
       return;
     }
     try {
@@ -655,7 +668,11 @@ export default function SalesPage() {
       setOtherUserLocks(
         state.summaries.filter((s) => !s.canCurrentUserRecover),
       );
-      setRecoveryDbError(state.recoveryDbError ?? "");
+      setRecoveryDbError(
+        state.recoveryDbError
+          ? localizeError(state.recoveryDbError, lang, tx("errReadRecovery"))
+          : "",
+      );
       if (remaining.length === 0) {
         setRetryStableIds(null);
         setSaleFlowStatus("cloud_verified");
@@ -667,17 +684,23 @@ export default function SalesPage() {
       }
       setNotice(
         result.alreadySavedLocally
-          ? `Cloud-authorized sale ${result.sale.invoiceNumber} was already verified locally; pending recovery cleared.`
-          : `Cloud-authorized sale ${result.sale.invoiceNumber} recovered and saved locally (status: Cloud Verified).`,
+          ? tx("noticeRecoveryCleared", { invoice: result.sale.invoiceNumber })
+          : tx("noticeRecoverySaved", { invoice: result.sale.invoiceNumber }),
       );
       await loadData();
     } catch (err) {
       setSaleFlowStatus("cloud_committed_local_pending");
       await loadPendingRecoveries();
       setError(
-        err instanceof Error
-          ? `CLOUD COMMITTED — LOCAL RECOVERY REQUIRED (${recovery.invoiceNumber}): ${err.message}`
-          : "Local save failed again. Do not re-bill; retry saving locally.",
+        tx("errCloudCommittedRecoveryPrefix", {
+          invoice: recovery.invoiceNumber,
+          message: logAndLocalizeError(
+            "SalesPage.retryRecovery",
+            err,
+            lang,
+            tx("errLocalSaveFailedAgain"),
+          ),
+        }),
       );
     } finally {
       setRecoveringSaleId(null);
@@ -689,7 +712,7 @@ export default function SalesPage() {
     event.preventDefault();
 
     if (!tenantId || !userId) {
-      setError("Store access is not available.");
+      setError(tx("errNoAccess"));
       return;
     }
 
@@ -704,15 +727,13 @@ export default function SalesPage() {
     );
 
     if (customerId && !selectedCustomer) {
-      setError("Please select an active customer.");
+      setError(tx("errSelectCustomer"));
       return;
     }
 
     if (requiresCloudAuth && !isOnline) {
       setSaleFlowStatus("rejected");
-      setError(
-        "Offline mode: Schedule H/H1/X and prescription-required sales cannot be completed offline in this pilot. Reconnect online and retry.",
-      );
+      setError(tx("errOfflineRestricted"));
       return;
     }
 
@@ -722,19 +743,20 @@ export default function SalesPage() {
       setNotice("");
       setSaleFlowStatus(requiresCloudAuth ? "authorizing" : "idle");
 
+      const errAmt = tx("errAmount");
       const items = draftItems.map((item) => {
         if (!item.medicineId) {
-          throw new Error("Please select a medicine for every item.");
+          throw new Error(tx("errSelectMedicineEach"));
         }
 
         const quantity = Number(item.quantity);
 
         if (!Number.isSafeInteger(quantity) || quantity < 1) {
-          throw new Error("Quantity must be a positive whole number.");
+          throw new Error(tx("errPositiveQty"));
         }
 
         if (item.unitPrice.trim() === "") {
-          throw new Error("Enter the selling price for every medicine.");
+          throw new Error(tx("errEnterPriceEach"));
         }
 
         const hasManualTax = item.tax.trim() !== "";
@@ -744,9 +766,9 @@ export default function SalesPage() {
         return {
           medicineId: item.medicineId,
           quantity,
-          unitPricePaise: toPaise(item.unitPrice),
-          discountPaise: toPaise(item.discount || "0"),
-          taxPaise: hasManualTax ? toPaise(item.tax) : undefined,
+          unitPricePaise: toPaise(item.unitPrice, errAmt),
+          discountPaise: toPaise(item.discount || "0", errAmt),
+          taxPaise: hasManualTax ? toPaise(item.tax, errAmt) : undefined,
           manualTaxOverride: hasManualTax || undefined,
           gstRateBps,
           gstInclusive: item.gstInclusive,
@@ -758,7 +780,7 @@ export default function SalesPage() {
         tenantId,
         invoiceNumber: invoiceNumber.trim(),
         customerId: selectedCustomer?.id,
-        customerName: selectedCustomer?.name ?? "Walk-in Customer",
+        customerName: selectedCustomer?.name ?? tx("walkInCustomer"),
         customerPhone: selectedCustomer?.phone,
         customerGstin: customerGstin.trim() || undefined,
         supplyType,
@@ -766,13 +788,13 @@ export default function SalesPage() {
         saleDate: new Date(`${saleDate}T12:00:00`).getTime(),
         items,
         paymentMethod,
-        paidPaise: toPaise(paidAmount || "0"),
+        paidPaise: toPaise(paidAmount || "0", errAmt),
         notes,
         createdBy: userId,
       };
 
       let createdSale: SaleRecord;
-      let noticePrefix = "Sale completed and activity recorded (Local OTC — queued for sync).";
+      let noticePrefix = tx("noticeOtcSaved");
 
       if (requiresCloudAuth) {
         const stableIds = retryStableIds ?? createStableSaleIds();
@@ -787,8 +809,8 @@ export default function SalesPage() {
         await loadPendingRecoveries();
         noticePrefix =
           onlineResult.commitStatus === "already_committed"
-            ? `Restricted sale ${createdSale.invoiceNumber} confirmed in cloud (idempotent retry) — Cloud Verified.`
-            : `Restricted sale ${createdSale.invoiceNumber} atomically committed — Cloud Verified.`;
+            ? tx("noticeRestrictedRetry", { invoice: createdSale.invoiceNumber })
+            : tx("noticeRestrictedCommitted", { invoice: createdSale.invoiceNumber });
       } else {
         createdSale = await createSale(salePayload);
         try {
@@ -813,8 +835,7 @@ export default function SalesPage() {
             },
           });
         } catch {
-          noticePrefix =
-            "OTC sale completed, but audit logging failed. Please review later.";
+          noticePrefix = tx("noticeOtcNoAudit");
         }
       }
 
@@ -835,7 +856,7 @@ export default function SalesPage() {
         setSaleFlowStatus(requiresCloudAuth ? "rejected" : "idle");
       }
       setError(
-        err instanceof Error ? err.message : "Sale could not be saved.",
+        logAndLocalizeError("SalesPage.saveSale", err, lang, tx("errSaveSale")),
       );
     } finally {
       setSaving(false);
@@ -846,9 +867,9 @@ export default function SalesPage() {
     <section className="purchases-page">
       <div className="purchases-heading">
         <div>
-          <span className="purchases-eyebrow">SALES MANAGEMENT</span>
-          <h1>Sales & Billing</h1>
-          <p>Create customer sales and manage your sales invoices.</p>
+          <span className="purchases-eyebrow">{tx("eyebrow")}</span>
+          <h1>{tx("title")}</h1>
+          <p>{tx("subtitle")}</p>
         </div>
 
         {canManage && (
@@ -857,7 +878,7 @@ export default function SalesPage() {
             disabled={Boolean(activeRecovery)}
             title={
               activeRecovery
-                ? `Complete local recovery for ${activeRecovery.invoiceNumber} first`
+                ? tx("completeRecoveryFirst", { invoice: activeRecovery.invoiceNumber })
                 : undefined
             }
             onClick={() => {
@@ -868,7 +889,7 @@ export default function SalesPage() {
             }}
           >
             <Plus size={18} />
-            New Sale
+            {tx("newSale")}
           </button>
         )}
       </div>
@@ -878,14 +899,14 @@ export default function SalesPage() {
         role="status"
       >
         {isOnline
-          ? "Online (Controlled Single-Device Pilot): Schedule H/H1/X and prescription-required sales commit atomically to cloud. OTC sales also work offline."
-          : "Offline: Ordinary OTC sales remain available offline. Schedule H/H1/X and prescription-required dispensing is blocked until connectivity returns."}
+          ? tx("modeOnlineBanner")
+          : tx("modeOfflineBanner")}
       </p>
 
       {recoveryDbError && (
         <div className="purchase-error" role="alert">
           <AlertTriangle size={16} style={{ marginRight: 8, verticalAlign: "text-bottom" }} />
-          Recovery database warning: {recoveryDbError}
+          {tx("recoveryDbWarning", { error: recoveryDbError })}
         </div>
       )}
 
@@ -906,22 +927,23 @@ export default function SalesPage() {
             <div>
               <strong>
                 {isVolatileActiveRecovery
-                  ? `CLOUD COMMITTED — LOCAL RECOVERY REQUIRED (${pendingRecoveries.length})`
-                  : `Pending Local Recovery (${pendingRecoveries.length}): Cloud-committed restricted sale requires local save`}
+                  ? tx("volatileRecoveryTitle", { count: pendingRecoveries.length })
+                  : tx("durableRecoveryTitle", { count: pendingRecoveries.length })}
               </strong>
               <p style={{ margin: "4px 0 0" }}>
-                Invoice <strong>{pendingRecoveries[0].invoiceNumber}</strong> is already committed in Firestore
+                {tx("recoveryInvoicePrefix")} <strong>{pendingRecoveries[0].invoiceNumber}</strong>{" "}
+                {tx("recoveryInvoiceBody")}
                 {pendingRecoveries[0].userId !== userId
-                  ? " (supervisor reconciliation will preserve original dispenser attribution)"
+                  ? tx("recoverySupervisorNote")
                   : ""}
                 {pendingRecoveries[0].recoveryAttempts > 0
-                  ? ` (retry attempts: ${pendingRecoveries[0].recoveryAttempts})`
+                  ? tx("recoveryAttemptsNote", { count: pendingRecoveries[0].recoveryAttempts })
                   : ""}
-                . Do not create a duplicate invoice.
+                {tx("recoveryDoNotDuplicate")}
                 {"recoveryError" in pendingRecoveries[0]
-                  ? ` Recovery DB error: ${pendingRecoveries[0].recoveryError}${pendingRecoveries[0].localError ? ` · Local save error: ${pendingRecoveries[0].localError}` : ""}`
+                  ? ` ${tx("recoveryDbErrPrefix")} ${pendingRecoveries[0].recoveryError}${pendingRecoveries[0].localError ? ` · ${tx("localSaveErrPrefix")} ${pendingRecoveries[0].localError}` : ""}`
                   : pendingRecoveries[0].lastError
-                    ? ` Last error: ${pendingRecoveries[0].lastError}`
+                    ? ` ${tx("lastErrPrefix")} ${pendingRecoveries[0].lastError}`
                     : ""}
               </p>
             </div>
@@ -933,8 +955,8 @@ export default function SalesPage() {
             onClick={() => void handleRecoverLocalSale(pendingRecoveries[0])}
           >
             {recoveringSaleId === pendingRecoveries[0].id
-              ? "Recovering Local Save..."
-              : "Retry Local Save"}
+              ? tx("recoveringBtn")
+              : tx("retryLocalSave")}
           </button>
         </div>
       )}
@@ -943,12 +965,11 @@ export default function SalesPage() {
         <div className="purchase-error" role="alert">
           <AlertTriangle size={16} style={{ marginRight: 8, verticalAlign: "text-bottom" }} />
           <strong>
-            Terminal Local Recovery Lock ({otherUserLocks.length}):
+            {tx("otherUserLockTitle", { count: otherUserLocks.length })}
           </strong>{" "}
-          Cloud-committed invoice{" "}
+          {tx("otherUserLockBody1")}{" "}
           <strong>{otherUserLocks.map((l) => l.invoiceNumber).join(", ")}</strong>{" "}
-          committed in Firestore by another store user still awaits local persistence.
-          Sign in as the original pharmacist or a store owner/manager to finish reconciliation (patient/Rx details hidden).
+          {tx("otherUserLockBody2")}
         </div>
       )}
 
@@ -961,7 +982,7 @@ export default function SalesPage() {
       {notice && (
         <p className="purchase-notice">
           {notice}
-          <button onClick={() => setNotice("")} aria-label="Dismiss notice">
+          <button onClick={() => setNotice("")} aria-label={tx("dismissNotice")}>
             <X size={15} />
           </button>
         </p>
@@ -969,29 +990,29 @@ export default function SalesPage() {
 
       <div className="purchase-stats">
         <article>
-          <span><ShoppingCart size={19} /> Total Sales</span>
+          <span><ShoppingCart size={19} /> {tx("totalSales")}</span>
           <strong>{completedSales.length}</strong>
-          <small>Completed invoices</small>
+          <small>{tx("completedInvoices")}</small>
         </article>
 
         <article>
-          <span><IndianRupee size={19} /> Sales Value</span>
-          <strong>{formatMoney(totalSalesValue)}</strong>
-          <small>Total completed sale value</small>
+          <span><IndianRupee size={19} /> {tx("salesValue")}</span>
+          <strong>{formatMoney(totalSalesValue, lang)}</strong>
+          <small>{tx("totalCompletedValue")}</small>
         </article>
 
         <article>
-          <span><Receipt size={19} /> Outstanding Due</span>
-          <strong>{formatMoney(totalDue)}</strong>
-          <small>Pending customer payments</small>
+          <span><Receipt size={19} /> {tx("outstandingDue")}</span>
+          <strong>{formatMoney(totalDue, lang)}</strong>
+          <small>{tx("pendingCustomerPayments")}</small>
         </article>
       </div>
 
       <div className="purchase-list-card">
         <div className="purchase-list-heading">
           <div>
-            <h2>Sales History</h2>
-            <p>All customer sale invoices for this store.</p>
+            <h2>{tx("historyTitle")}</h2>
+            <p>{tx("historySub")}</p>
           </div>
 
           <div className="purchase-search">
@@ -999,46 +1020,46 @@ export default function SalesPage() {
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search invoice or customer..."
+              placeholder={tx("searchPlaceholder")}
             />
           </div>
         </div>
 
         {loading ? (
-          <div className="purchase-empty">Loading sales...</div>
+          <div className="purchase-empty">{tx("loading")}</div>
         ) : filteredSales.length === 0 ? (
           <div className="purchase-empty">
             <ShoppingCart size={32} />
-            <strong>No sales found</strong>
-            <span>Create your first customer sale invoice.</span>
+            <strong>{tx("noSales")}</strong>
+            <span>{tx("createFirst")}</span>
           </div>
         ) : (
           <div className="purchase-table-wrap">
             <table className="purchase-table">
               <thead>
                 <tr>
-                  <th>Invoice</th>
-                  <th>Customer</th>
-                  <th>Date</th>
-                  <th>Items</th>
-                  <th>Total</th>
-                  <th>Due</th>
-                  <th>Cloud Status</th>
-                  <th>Payment</th>
-                  <th>Action</th>
+                  <th>{tx("colInvoice")}</th>
+                  <th>{tx("colCustomer")}</th>
+                  <th>{tx("colDate")}</th>
+                  <th>{tx("colItems")}</th>
+                  <th>{tx("colTotal")}</th>
+                  <th>{tx("colDue")}</th>
+                  <th>{tx("colCloudStatus")}</th>
+                  <th>{tx("colPayment")}</th>
+                  <th>{tx("colAction")}</th>
                 </tr>
               </thead>
 
               <tbody>
                 {filteredSales.map((sale) => {
-                  const cloudBadge = getCloudStatusBadge(sale);
+                  const cloudBadge = getCloudStatusBadge(sale, tx);
                   return (
                   <tr key={sale.id}>
                     <td><strong>{sale.invoiceNumber}</strong></td>
                     <td>{sale.customerName}</td>
-                    <td>{formatDate(sale.saleDate)}</td>
+                    <td>{formatDate(sale.saleDate, lang)}</td>
                     <td>{sale.items.length}</td>
-                    <td>{formatMoney(sale.totalPaise)}</td>
+                    <td>{formatMoney(sale.totalPaise, lang)}</td>
                     <td>
                       <span
                         className={
@@ -1047,7 +1068,7 @@ export default function SalesPage() {
                             : "purchase-paid"
                         }
                       >
-                        {formatMoney(sale.duePaise)}
+                        {formatMoney(sale.duePaise, lang)}
                       </span>
                     </td>
                     <td>
@@ -1059,7 +1080,8 @@ export default function SalesPage() {
                     <td>
                       <button
                         className="purchase-icon-btn"
-                        title="View sale"
+                        title={tx("viewSale")}
+                        aria-label={tx("viewSale")}
                         onClick={() => setSelectedSale(sale)}
                       >
                         <Eye size={17} />
@@ -1085,22 +1107,22 @@ export default function SalesPage() {
           >
             <div className="purchase-modal-heading">
               <div>
-                <h2 id="sale-form-modal-title">New Sale Invoice</h2>
-                <p>Add medicines and customer payment details.</p>
+                <h2 id="sale-form-modal-title">{tx("modalNewTitle")}</h2>
+                <p>{tx("modalNewSub")}</p>
               </div>
 
               <button
                 className="purchase-icon-btn"
                 type="button"
-                aria-label="Close new sale invoice modal"
+                aria-label={tx("closeNewModal")}
                 onClick={() => {
                   if (!activeRecovery) setShowForm(false);
                 }}
                 disabled={saving || Boolean(activeRecovery)}
                 title={
                   activeRecovery
-                    ? "Complete local recovery before closing this modal"
-                    : "Close"
+                    ? tx("completeRecoveryBeforeClose")
+                    : tx("close")
                 }
               >
                 <X size={19} />
@@ -1110,12 +1132,12 @@ export default function SalesPage() {
             <form onSubmit={submitSale}>
               <div className="purchase-form-grid">
                 <label>
-                  Customer
+                  {tx("labelCustomer")}
                   <select
                     value={customerId}
                     onChange={(event) => setCustomerId(event.target.value)}
                   >
-                    <option value="">Walk-in Customer</option>
+                    <option value="">{tx("walkInCustomer")}</option>
                     {activeCustomers.map((customer) => (
                       <option key={customer.id} value={customer.id}>
                         {customer.name} — {customer.phone}
@@ -1125,19 +1147,19 @@ export default function SalesPage() {
                 </label>
 
                 <label>
-                  Invoice Number *
+                  {tx("labelInvoiceNumber")}
                   <input
                     required
                     value={invoiceNumber}
                     onChange={(event) =>
                       setInvoiceNumber(event.target.value)
                     }
-                    placeholder="e.g. SALE-1001"
+                    placeholder={tx("phInvoiceNumber")}
                   />
                 </label>
 
                 <label>
-                  Sale Date *
+                  {tx("labelSaleDate")}
                   <input
                     required
                     type="date"
@@ -1147,7 +1169,7 @@ export default function SalesPage() {
                 </label>
 
                 <label>
-                  Payment Method *
+                  {tx("labelPaymentMethod")}
                   <select
                     required
                     value={paymentMethod}
@@ -1155,58 +1177,58 @@ export default function SalesPage() {
                       setPaymentMethod(event.target.value as PaymentMethod)
                     }
                   >
-                    <option value="cash">Cash</option>
-                    <option value="upi">UPI</option>
-                    <option value="card">Card</option>
-                    <option value="bank_transfer">Bank Transfer</option>
-                    <option value="credit">Credit</option>
-                    <option value="other">Other</option>
+                    <option value="cash">{tx("payCash")}</option>
+                    <option value="upi">{tx("payUpi")}</option>
+                    <option value="card">{tx("payCard")}</option>
+                    <option value="bank_transfer">{tx("payBankTransfer")}</option>
+                    <option value="credit">{tx("payCredit")}</option>
+                    <option value="other">{tx("payOther")}</option>
                   </select>
                 </label>
 
                 <label>
-                  Supply Type
+                  {tx("labelSupplyType")}
                   <select
                     value={supplyType}
                     onChange={(event) =>
                       setSupplyType(event.target.value as GstSupplyType)
                     }
                   >
-                    <option value="intra_state">Intra-State (CGST + SGST)</option>
-                    <option value="inter_state">Inter-State (IGST)</option>
+                    <option value="intra_state">{tx("intraState")}</option>
+                    <option value="inter_state">{tx("interState")}</option>
                   </select>
                 </label>
 
                 <label>
-                  Customer GSTIN (optional)
+                  {tx("labelCustomerGstin")}
                   <input
                     value={customerGstin}
                     onChange={(event) =>
                       setCustomerGstin(event.target.value.toUpperCase())
                     }
-                    placeholder="15-char GSTIN for B2B"
+                    placeholder={tx("phCustomerGstin")}
                     maxLength={15}
                   />
                 </label>
 
                 <label>
-                  Prescription Reference
+                  {tx("labelPrescriptionRef")}
                   <select
                     value={prescriptionId}
                     onChange={(event) => setPrescriptionId(event.target.value)}
                   >
-                    <option value="">None (OTC only)</option>
+                    <option value="">{tx("noneOtcOnly")}</option>
                     {prescriptions.map((rx) => (
                       <option key={rx.id} value={rx.id}>
                         {rx.referenceNumber} — {rx.patientName} (Dr. {rx.doctorName})
-                        {rx.isDuplicateRetained ? " [Dup Copy Retained]" : ""}
+                        {rx.isDuplicateRetained ? tx("dupCopyRetained") : ""}
                       </option>
                     ))}
                   </select>
                 </label>
 
                 <label>
-                  Paid Amount (₹) *
+                  {tx("labelPaidAmount")}
                   <input
                     required
                     type="number"
@@ -1224,17 +1246,18 @@ export default function SalesPage() {
                 <p className="purchase-error" style={{ display: "flex", gap: 8, alignItems: "center" }}>
                   <AlertTriangle size={16} />
                   <span>
-                    Unauthorized role ({access.role}): only an owner, manager, or pharmacist may dispense{" "}
-                    {unauthorizedRestrictedItems
-                      .map((m) => {
-                        const tags = [
-                          m.schedule ? `Sch. ${m.schedule}` : "",
-                          m.prescriptionRequired ? "Prescription Required" : "",
-                        ].filter(Boolean);
-                        return `${m.name}${tags.length > 0 ? ` (${tags.join(", ")})` : ""}`;
-                      })
-                      .join(", ")}
-                    .
+                    {tx("unauthorizedRoleMsg", {
+                      role: access.role ?? "",
+                      items: unauthorizedRestrictedItems
+                        .map((m) => {
+                          const tags = [
+                            m.schedule ? `Sch. ${m.schedule}` : "",
+                            m.prescriptionRequired ? tx("rxRequiredTag") : "",
+                          ].filter(Boolean);
+                          return `${m.name}${tags.length > 0 ? ` (${tags.join(", ")})` : ""}`;
+                        })
+                        .join(", "),
+                    })}
                   </span>
                 </p>
               )}
@@ -1250,30 +1273,30 @@ export default function SalesPage() {
                 <p className="purchase-error" style={{ display: "flex", gap: 8, alignItems: "center" }}>
                   <AlertTriangle size={16} />
                   <span>
-                    Prescription &amp; verified drug licence required for:{" "}
-                    {restrictedItemsSelected
-                      .map((m) => `${m.name}${m.schedule ? ` (Sch. ${m.schedule})` : ""}`)
-                      .join(", ")}
-                    . Expired or recalled batches are automatically blocked via FEFO.
+                    {tx("restrictedNotice", {
+                      items: restrictedItemsSelected
+                        .map((m) => `${m.name}${m.schedule ? ` (Sch. ${m.schedule})` : ""}`)
+                        .join(", "),
+                    })}
                   </span>
                 </p>
               )}
 
               <div className="purchase-items-heading">
-                <h3>Sale Items</h3>
+                <h3>{tx("saleItems")}</h3>
                 <button
                   type="button"
                   className="purchase-secondary-btn"
                   onClick={addItem}
                 >
-                  <Plus size={16} /> Add Item
+                  <Plus size={16} /> {tx("addItem")}
                 </button>
               </div>
 
               {draftItems.map((item, index) => (
                 <div className="purchase-draft-item" key={index}>
                   <div className="purchase-draft-title">
-                    <strong>Item {index + 1}</strong>
+                    <strong>{tx("itemNumber", { num: index + 1 })}</strong>
 
                     {draftItems.length > 1 && (
                       <button
@@ -1281,14 +1304,14 @@ export default function SalesPage() {
                         className="purchase-remove-btn"
                         onClick={() => removeItem(index)}
                       >
-                        <Trash2 size={15} /> Remove
+                        <Trash2 size={15} /> {tx("remove")}
                       </button>
                     )}
                   </div>
 
                   <div className="purchase-form-grid">
                     <label className="purchase-wide-field">
-                      Medicine *
+                      {tx("labelMedicine")}
                       <select
                         required
                         value={item.medicineId}
@@ -1296,7 +1319,7 @@ export default function SalesPage() {
                           updateItem(index, "medicineId", event.target.value)
                         }
                       >
-                        <option value="">Select medicine</option>
+                        <option value="">{tx("selectMedicine")}</option>
                         {activeMedicines.map((medicine) => (
                           <option key={medicine.id} value={medicine.id}>
                             {medicine.name}
@@ -1317,15 +1340,18 @@ export default function SalesPage() {
                           : undefined;
                         return (
                           <small style={{ display: "block", marginTop: 4, color: stockInfo && stockInfo.sellableQty > 0 ? "#0f766e" : "#b91c1c" }}>
-                            FEFO sellable: {stockInfo?.sellableQty ?? 0}
-                            {stockInfo?.earliestExpiry ? ` (earliest exp ${stockInfo.earliestExpiry})` : ""}
+                            {tx("fefoSellable", { qty: stockInfo?.sellableQty ?? 0 })}
+                            {stockInfo?.earliestExpiry ? tx("earliestExp", { date: stockInfo.earliestExpiry }) : ""}
                             {stockInfo && stockInfo.blockedCount > 0
-                              ? ` · ${stockInfo.blockedCount} expired/recalled/quarantined batch(es) blocked`
+                              ? tx("blockedBatches", { count: stockInfo.blockedCount })
                               : ""}
                             {usageInfo
-                              ? ` · Rx remaining: ${usageInfo.remainingAuthorizedQty}/${usageInfo.maxAuthorizedTotalQty}`
+                              ? tx("rxRemaining", {
+                                  rem: usageInfo.remainingAuthorizedQty,
+                                  max: usageInfo.maxAuthorizedTotalQty,
+                                })
                               : selectedPrescription
-                                ? " · Not on selected prescription"
+                                ? tx("notOnRx")
                                 : ""}
                           </small>
                         );
@@ -1333,7 +1359,7 @@ export default function SalesPage() {
                     </label>
 
                     <label>
-                      Quantity *
+                      {tx("labelQuantity")}
                       <input
                         required
                         type="number"
@@ -1347,7 +1373,7 @@ export default function SalesPage() {
                     </label>
 
                     <label>
-                      Selling Price / MRP (₹) *
+                      {tx("labelSellingPrice")}
                       <input
                         required
                         type="number"
@@ -1361,14 +1387,14 @@ export default function SalesPage() {
                     </label>
 
                     <label>
-                      GST Rate
+                      {tx("labelGstRate")}
                       <select
                         value={item.gstRateBps}
                         onChange={(event) =>
                           updateItem(index, "gstRateBps", event.target.value)
                         }
                       >
-                        <option value="">Manual / None</option>
+                        <option value="">{tx("manualNone")}</option>
                         {COMMON_GST_RATE_BPS.map((slab) => (
                           <option key={slab.bps} value={String(slab.bps)}>
                             {slab.label}
@@ -1378,32 +1404,32 @@ export default function SalesPage() {
                     </label>
 
                     <label>
-                      Price Basis
+                      {tx("labelPriceBasis")}
                       <select
                         value={item.gstInclusive ? "incl" : "excl"}
                         onChange={(event) =>
                           updateItem(index, "gstInclusive", event.target.value === "incl")
                         }
                       >
-                        <option value="incl">GST-Inclusive (MRP)</option>
-                        <option value="excl">GST-Exclusive</option>
+                        <option value="incl">{tx("gstInclusiveMrp")}</option>
+                        <option value="excl">{tx("gstExclusive")}</option>
                       </select>
                     </label>
 
                     <label>
-                      HSN Code
+                      {tx("labelHsnCode")}
                       <input
                         value={item.hsnCode}
                         onChange={(event) =>
                           updateItem(index, "hsnCode", event.target.value)
                         }
-                        placeholder="e.g. 3004"
+                        placeholder={tx("phHsnCode")}
                         maxLength={8}
                       />
                     </label>
 
                     <label>
-                      Discount (₹)
+                      {tx("labelDiscount")}
                       <input
                         type="number"
                         min="0"
@@ -1416,7 +1442,7 @@ export default function SalesPage() {
                     </label>
 
                     <label>
-                      Tax Override (₹)
+                      {tx("labelTaxOverride")}
                       <input
                         type="number"
                         min="0"
@@ -1425,7 +1451,7 @@ export default function SalesPage() {
                         onChange={(event) =>
                           updateItem(index, "tax", event.target.value)
                         }
-                        placeholder="Auto from GST %"
+                        placeholder={tx("phTaxOverride")}
                       />
                     </label>
                   </div>
@@ -1434,72 +1460,73 @@ export default function SalesPage() {
 
               <div className="purchase-detail-total">
                 <p>
-                  Taxable Value
-                  <strong>{formatMoney(estimatedTotals.taxablePaise)}</strong>
+                  {tx("taxableValue")}
+                  <strong>{formatMoney(estimatedTotals.taxablePaise, lang)}</strong>
                 </p>
                 {supplyType === "intra_state" ? (
                   <>
                     <p>
                       CGST
-                      <strong>{formatMoney(estimatedTotals.cgstPaise)}</strong>
+                      <strong>{formatMoney(estimatedTotals.cgstPaise, lang)}</strong>
                     </p>
                     <p>
                       SGST
-                      <strong>{formatMoney(estimatedTotals.sgstPaise)}</strong>
+                      <strong>{formatMoney(estimatedTotals.sgstPaise, lang)}</strong>
                     </p>
                   </>
                 ) : (
                   <p>
                     IGST
-                    <strong>{formatMoney(estimatedTotals.igstPaise)}</strong>
+                    <strong>{formatMoney(estimatedTotals.igstPaise, lang)}</strong>
                   </p>
                 )}
                 <p>
-                  Estimated Total (Exact)
-                  <strong>{formatMoney(estimatedTotals.exactTotalPaise)}</strong>
+                  {tx("estimatedTotalExact")}
+                  <strong>{formatMoney(estimatedTotals.exactTotalPaise, lang)}</strong>
                 </p>
                 <p>
-                  Round Off (Sec. 170)
-                  <strong>{formatMoney(estimatedTotals.roundOffPaise)}</strong>
+                  {tx("roundOffSec170")}
+                  <strong>{formatMoney(estimatedTotals.roundOffPaise, lang)}</strong>
                 </p>
                 <p>
-                  Rounded Payable
-                  <strong>{formatMoney(estimatedTotals.roundedTotalPaise)}</strong>
+                  {tx("roundedPayable")}
+                  <strong>{formatMoney(estimatedTotals.roundedTotalPaise, lang)}</strong>
                 </p>
               </div>
 
               <label className="purchase-notes-field">
-                Notes
+                {tx("labelNotes")}
                 <textarea
                   rows={2}
                   value={notes}
                   onChange={(event) => setNotes(event.target.value)}
-                  placeholder="Optional sale notes"
+                  placeholder={tx("phNotes")}
                 />
               </label>
 
               {requiresCloudAuth && !isOnline && !activeRecovery && (
                 <p className="purchase-error" role="status">
-                  Offline: Schedule H/H1/X and prescription-required sales cannot be completed offline in this pilot. Reconnect to the internet to authorize atomically.
+                  {tx("offlineRestrictedBlock")}
                 </p>
               )}
 
               {saleFlowStatus === "authorizing" && (
                 <p className="purchase-notice" role="status">
-                  Syncing cloud prerequisites (prescription, verified licence, medicine, batch) and authorizing atomically...
+                  {tx("statusAuthorizing")}
                 </p>
               )}
 
               {saleFlowStatus === "rejected" && (
                 <p className="purchase-error" role="status">
-                  Status: Rejected / Not Completed — your draft and retry ID are preserved. Fix the issue or reconnect and click Retry.
+                  {tx("statusRejected")}
                 </p>
               )}
 
               {(activeRecovery || saleFlowStatus === "cloud_committed_local_pending") && (
                 <p className="purchase-error" role="status">
-                  Status: Cloud Committed — Local Save Pending
-                  {activeRecovery ? ` (${activeRecovery.invoiceNumber})` : ""}. Do not create a new invoice; click Retry Local Save to finish.
+                  {tx("statusCloudCommitted")}
+                  {activeRecovery ? ` (${activeRecovery.invoiceNumber})` : ""}
+                  {tx("statusCloudCommittedTail")}
                 </p>
               )}
 
@@ -1514,7 +1541,7 @@ export default function SalesPage() {
                   }}
                   disabled={saving || Boolean(activeRecovery)}
                 >
-                  Cancel
+                  {tx("cancel")}
                 </button>
 
                 <button
@@ -1530,19 +1557,19 @@ export default function SalesPage() {
                 >
                   {saving
                     ? activeRecovery
-                      ? "Recovering Local Save..."
+                      ? tx("recoveringBtn")
                       : requiresCloudAuth
-                        ? "Syncing Prerequisites & Authorizing..."
-                        : "Saving..."
+                        ? tx("btnAuthorizing")
+                        : tx("btnSaving")
                     : activeRecovery
-                      ? "Retry Local Save"
+                      ? tx("retryLocalSave")
                       : saleFlowStatus === "rejected" && requiresCloudAuth
-                        ? "Retry Cloud Authorization"
+                        ? tx("btnRetryAuth")
                         : requiresCloudAuth && !isOnline
-                          ? "Online Required (Rx/Restricted)"
+                          ? tx("btnOnlineRequired")
                           : requiresCloudAuth
-                            ? "Authorize & Complete Sale"
-                            : "Complete Sale"}
+                            ? tx("btnAuthorizeComplete")
+                            : tx("btnCompleteSale")}
                 </button>
               </div>
             </form>
@@ -1561,14 +1588,14 @@ export default function SalesPage() {
           >
             <div className="purchase-modal-heading">
               <div>
-                <h2 id="sale-detail-modal-title">Sale Details</h2>
-                <p>Invoice: {selectedSale.invoiceNumber}</p>
+                <h2 id="sale-detail-modal-title">{tx("detailTitle")}</h2>
+                <p>{tx("invoicePrefix", { num: selectedSale.invoiceNumber })}</p>
               </div>
 
               <button
                 className="purchase-icon-btn"
                 type="button"
-                aria-label="Close sale details"
+                aria-label={tx("closeDetails")}
                 onClick={() => setSelectedSale(null)}
               >
                 <X size={19} />
@@ -1576,18 +1603,18 @@ export default function SalesPage() {
             </div>
 
             <div className="purchase-detail-meta">
-              <p><strong>Customer:</strong> {selectedSale.customerName}</p>
+              <p><strong>{tx("metaCustomer")}</strong> {selectedSale.customerName}</p>
               {selectedSale.customerPhone && (
-                <p><strong>Phone:</strong> {selectedSale.customerPhone}</p>
+                <p><strong>{tx("metaPhone")}</strong> {selectedSale.customerPhone}</p>
               )}
-              <p><strong>Date:</strong> {formatDate(selectedSale.saleDate)}</p>
-              <p><strong>Status:</strong> {selectedSale.status}</p>
+              <p><strong>{tx("metaDate")}</strong> {formatDate(selectedSale.saleDate, lang)}</p>
+              <p><strong>{tx("metaStatus")}</strong> {selectedSale.status}</p>
               <p>
-                <strong>Cloud Verification:</strong>{" "}
-                {getCloudStatusBadge(selectedSale).label}
+                <strong>{tx("metaCloudVerification")}</strong>{" "}
+                {getCloudStatusBadge(selectedSale, tx).label}
               </p>
               <p>
-                <strong>Payment:</strong>{" "}
+                <strong>{tx("metaPayment")}</strong>{" "}
                 {selectedSale.paymentMethod.replace("_", " ")}
               </p>
             </div>
@@ -1598,48 +1625,51 @@ export default function SalesPage() {
                   <div>
                     <strong>{item.medicineName}</strong>
                     <small>
-                      Batch {item.batchNumber} · Expiry{" "}
-                      {item.expiryMonth}/{item.expiryYear}
+                      {tx("batchExpiryMeta", {
+                        batch: item.batchNumber,
+                        month: item.expiryMonth,
+                        year: item.expiryYear,
+                      })}
                     </small>
                     <small>
-                      {item.quantity} × {formatMoney(item.unitPricePaise)}
+                      {item.quantity} × {formatMoney(item.unitPricePaise, lang)}
                     </small>
                   </div>
-                  <strong>{formatMoney(item.lineTotalPaise)}</strong>
+                  <strong>{formatMoney(item.lineTotalPaise, lang)}</strong>
                 </article>
               ))}
             </div>
 
             <div className="purchase-detail-total">
               <p>
-                Subtotal
-                <strong>{formatMoney(selectedSale.subtotalPaise)}</strong>
+                {tx("subtotal")}
+                <strong>{formatMoney(selectedSale.subtotalPaise, lang)}</strong>
               </p>
               <p>
-                Discount
-                <strong>{formatMoney(selectedSale.discountPaise)}</strong>
+                {tx("discount")}
+                <strong>{formatMoney(selectedSale.discountPaise, lang)}</strong>
               </p>
               <p>
-                Tax
-                <strong>{formatMoney(selectedSale.taxPaise)}</strong>
+                {tx("tax")}
+                <strong>{formatMoney(selectedSale.taxPaise, lang)}</strong>
               </p>
               <p>
-                Total (Exact)
-                <strong>{formatMoney(selectedSale.totalPaise)}</strong>
+                {tx("totalExact")}
+                <strong>{formatMoney(selectedSale.totalPaise, lang)}</strong>
               </p>
               {selectedSale.roundOffPaise !== undefined && (
                 <p>
-                  Round Off (Sec. 170)
-                  <strong>{formatMoney(selectedSale.roundOffPaise)}</strong>
+                  {tx("roundOffSec170")}
+                  <strong>{formatMoney(selectedSale.roundOffPaise, lang)}</strong>
                 </p>
               )}
               <p>
-                Paid
-                <strong>{formatMoney(selectedSale.paidPaise)}</strong>
+                {tx("paid")}
+                <strong>{formatMoney(selectedSale.paidPaise, lang)}</strong>
               </p>
               <p>
-                Due
-                <strong>{formatMoney(selectedSale.duePaise)}</strong>
+                {tx("due")}
+                <strong>{formatMoney(selectedSale.duePaise, lang)}</strong>
               </p>
             </div>
 
@@ -1649,7 +1679,7 @@ export default function SalesPage() {
                 className="purchase-primary-btn"
                 onClick={() => setPrintSale(selectedSale)}
               >
-                <Printer size={16} /> GST Invoice / Print
+                <Printer size={16} /> {tx("printGstInvoice")}
               </button>
             </div>
           </div>

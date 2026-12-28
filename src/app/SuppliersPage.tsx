@@ -26,6 +26,10 @@ import {
   type CreateSupplierInput,
 } from "../database/local/supplierService";
 import type { SupplierRecord } from "../types/domain";
+import type { AppLang } from "../utils/i18n";
+import { SUPPLIERS_DICT } from "../utils/i18nMaster";
+import { useModuleT } from "../utils/useAppLang";
+import { logAndLocalizeError } from "../utils/errorLocalization";
 
 import "./SuppliersPage.css";
 
@@ -59,8 +63,8 @@ const emptyForm: SupplierForm = {
   notes: "",
 };
 
-function formatMoney(paise: number): string {
-  return (paise / 100).toLocaleString("en-IN", {
+function formatMoney(paise: number, lang: AppLang): string {
+  return (paise / 100).toLocaleString(lang === "hi" ? "hi-IN" : "en-IN", {
     style: "currency",
     currency: "INR",
     maximumFractionDigits: 2,
@@ -69,6 +73,7 @@ function formatMoney(paise: number): string {
 
 export default function SuppliersPage() {
   const { access } = useStoreAccess();
+  const { lang, tx } = useModuleT(SUPPLIERS_DICT);
   const tenantId = access.tenantId;
   const userId = access.userId;
   const canManage = canManagePage(access.role, "Suppliers");
@@ -115,12 +120,12 @@ export default function SuppliersPage() {
       setSuppliers(data);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Unable to load suppliers.",
+        logAndLocalizeError("SuppliersPage.load", err, lang, tx("errLoad")),
       );
     } finally {
       setLoading(false);
     }
-  }, [tenantId]);
+  }, [tenantId, tx]);
 
   useEffect(() => {
     void loadSuppliers();
@@ -205,14 +210,14 @@ export default function SuppliersPage() {
     event.preventDefault();
 
     if (!tenantId || !userId) {
-      setError("Store access is not available.");
+      setError(tx("errNoAccess"));
       return;
     }
 
     const openingBalance = Number(form.openingBalance);
 
     if (!Number.isFinite(openingBalance) || openingBalance < 0) {
-      setError("Enter a valid opening balance.");
+      setError(tx("errInvalidBalance"));
       return;
     }
 
@@ -258,11 +263,11 @@ export default function SuppliersPage() {
           notes: input.notes,
         });
 
-        setNotice("Saved successfully.");
+        setNotice(tx("saved"));
       } else {
         await addSupplier(input);
 
-        setNotice("Saved successfully.");
+        setNotice(tx("saved"));
       }
 
       setShowForm(false);
@@ -271,7 +276,7 @@ export default function SuppliersPage() {
       await loadSuppliers();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Unable to save supplier.",
+        logAndLocalizeError("SuppliersPage.save", err, lang, tx("errSave")),
       );
     } finally {
       setSaving(false);
@@ -309,15 +314,18 @@ export default function SuppliersPage() {
         await deleteSupplier(tenantId, current.supplier.id);
       }
 
-      setNotice("Saved successfully.");
+      setNotice(tx("saved"));
       await loadSuppliers();
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : current.kind === "status"
-            ? "Unable to update status."
-            : "Unable to delete supplier.",
+        logAndLocalizeError(
+          "SuppliersPage.action",
+          err,
+          lang,
+          current.kind === "status"
+            ? tx("errStatus")
+            : tx("errDelete"),
+        ),
       );
     } finally {
       setActionBusy(false);
@@ -329,15 +337,15 @@ export default function SuppliersPage() {
     <section className="suppliers-page">
       <div className="suppliers-heading">
         <div>
-          <span className="suppliers-eyebrow">BUSINESS CONTACTS</span>
-          <h1>Suppliers</h1>
-          <p>Manage medicine distributors and supplier accounts.</p>
+          <span className="suppliers-eyebrow">{tx("eyebrow")}</span>
+          <h1>{tx("title")}</h1>
+          <p>{tx("subtitle")}</p>
         </div>
 
         {canManage && (
           <button className="supplier-primary-btn" onClick={openAddForm}>
             <Plus size={18} />
-            Add Supplier
+            {tx("addSupplier")}
           </button>
         )}
       </div>
@@ -345,7 +353,7 @@ export default function SuppliersPage() {
       {notice && (
         <p className="supplier-notice">
           {notice}
-          <button onClick={() => setNotice("")} aria-label="Dismiss notice">
+          <button onClick={() => setNotice("")} aria-label={tx("dismissNotice")}>
             <X size={15} />
           </button>
         </p>
@@ -353,29 +361,29 @@ export default function SuppliersPage() {
 
       <div className="supplier-stats">
         <article>
-          <span><Users size={19} /> Total Suppliers</span>
+          <span><Users size={19} /> {tx("totalSuppliers")}</span>
           <strong>{suppliers.length}</strong>
-          <small>Registered suppliers</small>
+          <small>{tx("totalSuppliersSub")}</small>
         </article>
 
         <article>
-          <span><Building2 size={19} /> Active Suppliers</span>
+          <span><Building2 size={19} /> {tx("activeSuppliers")}</span>
           <strong>{activeCount}</strong>
-          <small>Available for purchases</small>
+          <small>{tx("activeSuppliersSub")}</small>
         </article>
 
         <article>
-          <span><Phone size={19} /> Opening Balance</span>
-          <strong>{formatMoney(totalOpeningBalance)}</strong>
-          <small>Combined opening balances</small>
+          <span><Phone size={19} /> {tx("openingBalance")}</span>
+          <strong>{formatMoney(totalOpeningBalance, lang)}</strong>
+          <small>{tx("openingBalanceSub")}</small>
         </article>
       </div>
 
       <div className="supplier-list-card">
         <div className="supplier-list-heading">
           <div>
-            <h2>Supplier Directory</h2>
-            <p>{filteredSuppliers.length} suppliers found</p>
+            <h2>{tx("directoryTitle")}</h2>
+            <p>{tx("foundCount", { count: filteredSuppliers.length })}</p>
           </div>
 
           <div className="supplier-filters">
@@ -384,7 +392,7 @@ export default function SuppliersPage() {
               <input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search suppliers..."
+                placeholder={tx("searchPlaceholder")}
               />
             </div>
 
@@ -392,9 +400,9 @@ export default function SuppliersPage() {
               value={statusFilter}
               onChange={(event) => setStatusFilter(event.target.value)}
             >
-              <option value="all">All Status</option>
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
+              <option value="all">{tx("allStatus")}</option>
+              <option value="active">{tx("active")}</option>
+              <option value="inactive">{tx("inactive")}</option>
             </select>
           </div>
         </div>
@@ -404,24 +412,24 @@ export default function SuppliersPage() {
         )}
 
         {loading ? (
-          <div className="supplier-empty">Loading suppliers...</div>
+          <div className="supplier-empty">{tx("loading")}</div>
         ) : filteredSuppliers.length === 0 ? (
           <div className="supplier-empty">
             <Users size={32} />
-            <strong>No suppliers found</strong>
-            <span>Add your first medicine supplier.</span>
+            <strong>{tx("emptyTitle")}</strong>
+            <span>{tx("emptySub")}</span>
           </div>
         ) : (
           <div className="supplier-table-wrap">
             <table className="supplier-table">
               <thead>
                 <tr>
-                  <th>Supplier</th>
-                  <th>Contact</th>
-                  <th>Location</th>
-                  <th>Opening Balance</th>
-                  <th>Status</th>
-                  {canManage && <th>Actions</th>}
+                  <th>{tx("colSupplier")}</th>
+                  <th>{tx("colContact")}</th>
+                  <th>{tx("colLocation")}</th>
+                  <th>{tx("colOpeningBalance")}</th>
+                  <th>{tx("colStatus")}</th>
+                  {canManage && <th>{tx("colActions")}</th>}
                 </tr>
               </thead>
 
@@ -430,12 +438,12 @@ export default function SuppliersPage() {
                   <tr key={supplier.id}>
                     <td>
                       <strong>{supplier.name}</strong>
-                      <small>{supplier.companyName || "Individual supplier"}</small>
+                      <small>{supplier.companyName || tx("individualSupplier")}</small>
                     </td>
 
                     <td>
                       <strong>{supplier.phone}</strong>
-                      <small>{supplier.email || "No email"}</small>
+                      <small>{supplier.email || tx("noEmail")}</small>
                     </td>
 
                     <td>
@@ -443,17 +451,17 @@ export default function SuppliersPage() {
                         <MapPin size={13} />
                         {[supplier.city, supplier.state]
                           .filter(Boolean)
-                          .join(", ") || "Not provided"}
+                          .join(", ") || tx("notProvided")}
                       </span>
                     </td>
 
-                    <td>{formatMoney(supplier.openingBalancePaise)}</td>
+                    <td>{formatMoney(supplier.openingBalancePaise, lang)}</td>
 
                     <td>
                       <span
                         className={`supplier-status ${supplier.status}`}
                       >
-                        {supplier.status}
+                        {supplier.status === "active" ? tx("active") : tx("inactive")}
                       </span>
                     </td>
 
@@ -462,7 +470,7 @@ export default function SuppliersPage() {
                         <div className="supplier-actions">
                           <button
                             className="supplier-icon-btn"
-                            title="Edit supplier"
+                            title={tx("editSupplier")}
                             onClick={() => openEditForm(supplier)}
                           >
                             <Pencil size={16} />
@@ -472,8 +480,8 @@ export default function SuppliersPage() {
                             className="supplier-icon-btn"
                             title={
                               supplier.status === "active"
-                                ? "Deactivate supplier"
-                                : "Activate supplier"
+                                ? tx("deactivateSupplier")
+                                : tx("activateSupplier")
                             }
                             onClick={() => void toggleStatus(supplier)}
                           >
@@ -483,7 +491,7 @@ export default function SuppliersPage() {
                           {canDelete && (
                             <button
                               className="supplier-icon-btn danger"
-                              title="Delete supplier"
+                              title={tx("deleteSupplier")}
                               onClick={() => void removeSupplier(supplier)}
                             >
                               <Trash2 size={16} />
@@ -512,15 +520,15 @@ export default function SuppliersPage() {
             <div className="supplier-modal-heading">
               <div>
                 <h2 id="supplier-modal-title">
-                  {editingSupplier ? "Edit Supplier" : "Add New Supplier"}
+                  {editingSupplier ? tx("editTitle") : tx("addNewTitle")}
                 </h2>
-                <p>Enter supplier business and contact information.</p>
+                <p>{tx("modalSubtitle")}</p>
               </div>
 
               <button
                 className="supplier-icon-btn"
                 type="button"
-                aria-label="Close supplier modal"
+                aria-label={tx("closeModal")}
                 onClick={closeForm}
                 disabled={saving}
               >
@@ -531,51 +539,51 @@ export default function SuppliersPage() {
             <form onSubmit={submitSupplier}>
               <div className="supplier-form-grid">
                 <label>
-                  Supplier Name *
+                  {tx("fieldName")}
                   <input
                     required
                     value={form.name}
                     onChange={(event) => updateField("name", event.target.value)}
-                    placeholder="Enter supplier name"
+                    placeholder={tx("phName")}
                   />
                 </label>
 
                 <label>
-                  Company Name
+                  {tx("fieldCompany")}
                   <input
                     value={form.companyName}
                     onChange={(event) =>
                       updateField("companyName", event.target.value)
                     }
-                    placeholder="Company / distributor"
+                    placeholder={tx("phCompany")}
                   />
                 </label>
 
                 <label>
-                  Phone Number *
+                  {tx("fieldPhone")}
                   <input
                     required
                     type="tel"
                     value={form.phone}
                     onChange={(event) => updateField("phone", event.target.value)}
-                    placeholder="Mobile number"
+                    placeholder={tx("phPhone")}
                   />
                 </label>
 
                 <label>
-                  Alternate Phone
+                  {tx("fieldAltPhone")}
                   <input
                     type="tel"
                     value={form.alternatePhone}
                     onChange={(event) =>
                       updateField("alternatePhone", event.target.value)
                     }
-                    placeholder="Optional"
+                    placeholder={tx("phOptional")}
                   />
                 </label>
 
                 <label>
-                  Email
+                  {tx("fieldEmail")}
                   <input
                     type="email"
                     value={form.email}
@@ -585,26 +593,26 @@ export default function SuppliersPage() {
                 </label>
 
                 <label>
-                  GSTIN
+                  {tx("fieldGstin")}
                   <input
                     value={form.gstin}
                     onChange={(event) => updateField("gstin", event.target.value)}
-                    placeholder="GST identification number"
+                    placeholder={tx("phGstin")}
                     maxLength={15}
                   />
                 </label>
 
                 <label className="supplier-wide-field">
-                  Address
+                  {tx("fieldAddress")}
                   <input
                     value={form.address}
                     onChange={(event) => updateField("address", event.target.value)}
-                    placeholder="Street / area"
+                    placeholder={tx("phAddress")}
                   />
                 </label>
 
                 <label>
-                  City
+                  {tx("fieldCity")}
                   <input
                     value={form.city}
                     onChange={(event) => updateField("city", event.target.value)}
@@ -612,7 +620,7 @@ export default function SuppliersPage() {
                 </label>
 
                 <label>
-                  State
+                  {tx("fieldState")}
                   <input
                     value={form.state}
                     onChange={(event) => updateField("state", event.target.value)}
@@ -620,7 +628,7 @@ export default function SuppliersPage() {
                 </label>
 
                 <label>
-                  Postal Code
+                  {tx("fieldPostal")}
                   <input
                     value={form.postalCode}
                     onChange={(event) =>
@@ -630,7 +638,7 @@ export default function SuppliersPage() {
                 </label>
 
                 <label>
-                  Opening Balance (₹)
+                  {tx("fieldOpeningBalance")}
                   <input
                     type="number"
                     min="0"
@@ -643,7 +651,7 @@ export default function SuppliersPage() {
                 </label>
 
                 <label className="supplier-wide-field">
-                  Notes
+                  {tx("fieldNotes")}
                   <textarea
                     rows={3}
                     value={form.notes}
@@ -661,7 +669,7 @@ export default function SuppliersPage() {
                   onClick={closeForm}
                   disabled={saving}
                 >
-                  Cancel
+                  {tx("cancel")}
                 </button>
 
                 <button
@@ -670,10 +678,10 @@ export default function SuppliersPage() {
                   disabled={saving}
                 >
                   {saving
-                    ? "Saving..."
+                    ? tx("saving")
                     : editingSupplier
-                      ? "Update Supplier"
-                      : "Save Supplier"}
+                      ? tx("updateSupplier")
+                      : tx("saveSupplier")}
                 </button>
               </div>
             </form>
@@ -685,24 +693,26 @@ export default function SuppliersPage() {
         open={Boolean(pendingAction)}
         title={
           pendingAction?.kind === "delete"
-            ? "Delete supplier"
+            ? tx("deleteSupplier")
             : pendingAction?.nextStatus === "inactive"
-              ? "Deactivate supplier"
-              : "Activate supplier"
+              ? tx("deactivateSupplier")
+              : tx("activateSupplier")
         }
         message={
           pendingAction?.kind === "delete"
-            ? `Delete supplier "${pendingAction.supplier.name}"? This cannot be undone.`
+            ? tx("confirmDeleteMsg", { name: pendingAction.supplier.name })
             : pendingAction
-              ? `${pendingAction.nextStatus === "inactive" ? "Deactivate" : "Activate"} ${pendingAction.supplier.name}?`
+              ? pendingAction.nextStatus === "inactive"
+                ? tx("confirmDeactivateMsg", { name: pendingAction.supplier.name })
+                : tx("confirmActivateMsg", { name: pendingAction.supplier.name })
               : ""
         }
         confirmLabel={
           pendingAction?.kind === "delete"
-            ? "Delete supplier"
+            ? tx("deleteSupplier")
             : pendingAction?.nextStatus === "inactive"
-              ? "Deactivate"
-              : "Activate"
+              ? tx("deactivate")
+              : tx("activate")
         }
         tone={
           pendingAction?.kind === "status" && pendingAction.nextStatus === "active"

@@ -39,6 +39,10 @@ import type {
   PaymentLedgerRecord,
 } from "../types/paymentLedgerTypes";
 
+import { useModuleT } from "../utils/useAppLang";
+import { logAndLocalizeError } from "../utils/errorLocalization";
+import { PAYMENT_LEDGER_DICT } from "../utils/i18nFinanceAdmin";
+
 import "./ReturnsLedgerPage.css";
 
 function today(): string {
@@ -50,55 +54,58 @@ function today(): string {
   return `${year}-${month}-${day}`;
 }
 
-function formatMoney(paise: number): string {
-  return new Intl.NumberFormat("en-IN", {
+function formatMoney(paise: number, lang: "en" | "hi" = "en"): string {
+  return new Intl.NumberFormat(lang === "hi" ? "hi-IN" : "en-IN", {
     style: "currency",
     currency: "INR",
     maximumFractionDigits: 2,
   }).format(paise / 100);
 }
 
-function getEntryLabel(entry: PaymentLedgerRecord): string {
+type PaymentLedgerTx = (key: keyof typeof PAYMENT_LEDGER_DICT) => string;
+
+function getEntryLabel(entry: PaymentLedgerRecord, tx: PaymentLedgerTx): string {
   switch (entry.entryType) {
     case "customer_receipt":
-      return "Customer receipt";
+      return tx("entryCustomerReceipt");
     case "supplier_payment":
-      return "Supplier payment";
+      return tx("entrySupplierPayment");
     case "sales_return_credit":
-      return "Sales return credit";
+      return tx("entrySalesReturnCredit");
     case "sales_return_refund":
-      return "Sales return refund";
+      return tx("entrySalesReturnRefund");
     case "purchase_return_credit":
-      return "Purchase return credit";
+      return tx("entryPurchaseReturnCredit");
     case "customer_opening_balance":
-      return "Customer opening balance";
+      return tx("entryCustomerOpening");
     case "supplier_opening_balance":
-      return "Supplier opening balance";
+      return tx("entrySupplierOpening");
     default:
       return entry.entryType;
   }
 }
 
-function getPaymentMethodLabel(method: PaymentMethod): string {
+function getPaymentMethodLabel(method: PaymentMethod, tx: PaymentLedgerTx): string {
   switch (method) {
     case "cash":
-      return "Cash";
+      return tx("methodCash");
     case "upi":
-      return "UPI";
+      return tx("methodUpi");
     case "card":
-      return "Card";
+      return tx("methodCard");
     case "bank_transfer":
-      return "Bank transfer";
+      return tx("methodBankTransfer");
     case "credit":
-      return "Credit";
+      return tx("methodCredit");
     case "other":
-      return "Other";
+      return tx("methodOther");
     default:
       return method;
   }
 }
 
 export default function PaymentLedgerPage() {
+  const { lang, tx } = useModuleT(PAYMENT_LEDGER_DICT);
   const { access } = useStoreAccess();
   const tenantId = access?.tenantId;
   const canViewSuppliers = canViewSupplierLedger(access.role);
@@ -140,15 +147,15 @@ export default function PaymentLedgerPage() {
     return ledger.filter(
       (entry) =>
         entry.partyName.toLowerCase().includes(query) ||
-        getEntryLabel(entry).toLowerCase().includes(query) ||
+        getEntryLabel(entry, tx).toLowerCase().includes(query) ||
         (entry.referenceNumber ?? "").toLowerCase().includes(query) ||
         entry.notes.toLowerCase().includes(query) ||
-        getPaymentMethodLabel(entry.paymentMethod)
+        getPaymentMethodLabel(entry.paymentMethod, tx)
           .toLowerCase()
           .includes(query) ||
         entry.transactionDate.includes(query),
     );
-  }, [ledger, search]);
+  }, [ledger, search, tx]);
 
   const loadData = useCallback(async () => {
     if (!tenantId) {
@@ -178,14 +185,12 @@ export default function PaymentLedgerPage() {
       setSummary(summaryData);
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Could not load payment ledger.",
+        logAndLocalizeError("PaymentLedgerPage.load", err, lang, tx("errLoad")),
       );
     } finally {
       setLoading(false);
     }
-  }, [tenantId, canViewSuppliers]);
+  }, [tenantId, canViewSuppliers, tx]);
 
   useEffect(() => {
     void loadData();
@@ -197,7 +202,7 @@ export default function PaymentLedgerPage() {
     event.preventDefault();
 
     if (!tenantId || !access?.userId) {
-      setError("Store access is not available. Please sign in again.");
+      setError(tx("errSignIn"));
       return;
     }
 
@@ -205,15 +210,15 @@ export default function PaymentLedgerPage() {
       (partyType === "customer" && !canRecordCustomer) ||
       (partyType === "supplier" && !canRecordSupplier)
     ) {
-      setError("You do not have permission to record this payment.");
+      setError(tx("errPermission"));
       return;
     }
 
     if (!partyId) {
       setError(
         partyType === "customer"
-          ? "Please select a customer."
-          : "Please select a supplier.",
+          ? tx("errSelectCustomer")
+          : tx("errSelectSupplier"),
       );
       return;
     }
@@ -221,7 +226,7 @@ export default function PaymentLedgerPage() {
     const normalizedAmount = amount.trim();
 
     if (!/^\d+(\.\d{1,2})?$/.test(normalizedAmount)) {
-      setError("Enter a valid amount with up to 2 decimal places.");
+      setError(tx("errAmountFormat"));
       return;
     }
 
@@ -233,12 +238,12 @@ export default function PaymentLedgerPage() {
       !Number.isSafeInteger(amountPaise) ||
       amountPaise <= 0
     ) {
-      setError("Enter a valid payment amount greater than zero.");
+      setError(tx("errAmountPositive"));
       return;
     }
 
     if (!transactionDate || Number.isNaN(new Date(`${transactionDate}T00:00:00`).getTime())) {
-      setError("Please select a valid payment date.");
+      setError(tx("errValidDate"));
       return;
     }
 
@@ -272,9 +277,11 @@ export default function PaymentLedgerPage() {
       }
 
       setSuccess(
-        `Payment saved: ${formatMoney(entry.amountPaise)}. ` +
-          `Allocated: ${formatMoney(entry.allocatedPaise)}. ` +
-          `Advance: ${formatMoney(entry.advancePaise)}.`,
+        tx("successSaved", {
+          amount: formatMoney(entry.amountPaise, lang),
+          allocated: formatMoney(entry.allocatedPaise, lang),
+          advance: formatMoney(entry.advancePaise, lang),
+        }),
       );
 
       setPartyId("");
@@ -286,9 +293,7 @@ export default function PaymentLedgerPage() {
       await loadData();
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Could not save the payment.",
+        logAndLocalizeError("PaymentLedgerPage.save", err, lang, tx("errSave")),
       );
     } finally {
       setSaving(false);
@@ -296,19 +301,16 @@ export default function PaymentLedgerPage() {
   }
 
   if (!tenantId) {
-    return <div className="rl-page">Store access is not available.</div>;
+    return <div className="rl-page">{tx("noAccess")}</div>;
   }
 
   return (
     <div className="rl-page">
       <div className="rl-heading">
         <div>
-          <span className="rl-eyebrow">ACCOUNTS MANAGEMENT</span>
-          <h1>Payment Ledger</h1>
-          <p>
-            Track receipts, supplier payments, returns, opening balances
-            and outstanding amounts.
-          </p>
+          <span className="rl-eyebrow">{tx("eyebrow")}</span>
+          <h1>{tx("title")}</h1>
+          <p>{tx("subtitle")}</p>
         </div>
 
         <button
@@ -318,7 +320,7 @@ export default function PaymentLedgerPage() {
           disabled={loading || saving}
         >
           <RefreshCw size={16} />
-          Refresh
+          {tx("refresh")}
         </button>
       </div>
 
@@ -330,9 +332,9 @@ export default function PaymentLedgerPage() {
           <span className="rl-stat-icon rl-stat-green">
             <ArrowDownLeft size={19} />
           </span>
-          <span className="rl-stat-label">Customer receipts</span>
+          <span className="rl-stat-label">{tx("statCustomerReceipts")}</span>
           <strong>
-            {formatMoney(summary?.totalCustomerReceiptsPaise ?? 0)}
+            {formatMoney(summary?.totalCustomerReceiptsPaise ?? 0, lang)}
           </strong>
         </div>
 
@@ -341,9 +343,9 @@ export default function PaymentLedgerPage() {
             <span className="rl-stat-icon rl-stat-blue">
               <ArrowUpRight size={19} />
             </span>
-            <span className="rl-stat-label">Supplier payments</span>
+            <span className="rl-stat-label">{tx("statSupplierPayments")}</span>
             <strong>
-              {formatMoney(summary?.totalSupplierPaymentsPaise ?? 0)}
+              {formatMoney(summary?.totalSupplierPaymentsPaise ?? 0, lang)}
             </strong>
           </div>
         )}
@@ -352,9 +354,9 @@ export default function PaymentLedgerPage() {
           <span className="rl-stat-icon rl-stat-purple">
             <Wallet size={19} />
           </span>
-          <span className="rl-stat-label">Customer outstanding</span>
+          <span className="rl-stat-label">{tx("statCustomerOutstanding")}</span>
           <strong>
-            {formatMoney(summary?.customerOutstandingPaise ?? 0)}
+            {formatMoney(summary?.customerOutstandingPaise ?? 0, lang)}
           </strong>
         </div>
 
@@ -363,9 +365,9 @@ export default function PaymentLedgerPage() {
             <span className="rl-stat-icon rl-stat-orange">
               <Landmark size={19} />
             </span>
-            <span className="rl-stat-label">Supplier payable</span>
+            <span className="rl-stat-label">{tx("statSupplierPayable")}</span>
             <strong>
-              {formatMoney(summary?.supplierPayablePaise ?? 0)}
+              {formatMoney(summary?.supplierPayablePaise ?? 0, lang)}
             </strong>
           </div>
         )}
@@ -374,9 +376,9 @@ export default function PaymentLedgerPage() {
           <span className="rl-stat-icon rl-stat-purple">
             <BookOpen size={19} />
           </span>
-          <span className="rl-stat-label">Customer advances</span>
+          <span className="rl-stat-label">{tx("statCustomerAdvances")}</span>
           <strong>
-            {formatMoney(summary?.totalCustomerAdvancePaise ?? 0)}
+            {formatMoney(summary?.totalCustomerAdvancePaise ?? 0, lang)}
           </strong>
         </div>
 
@@ -385,9 +387,9 @@ export default function PaymentLedgerPage() {
             <span className="rl-stat-icon rl-stat-orange">
               <BookOpen size={19} />
             </span>
-            <span className="rl-stat-label">Supplier advances</span>
+            <span className="rl-stat-label">{tx("statSupplierAdvances")}</span>
             <strong>
-              {formatMoney(summary?.totalSupplierAdvancePaise ?? 0)}
+              {formatMoney(summary?.totalSupplierAdvancePaise ?? 0, lang)}
             </strong>
           </div>
         )}
@@ -396,9 +398,9 @@ export default function PaymentLedgerPage() {
           <span className="rl-stat-icon rl-stat-blue">
             <BookOpen size={19} />
           </span>
-          <span className="rl-stat-label">Customer opening balance</span>
+          <span className="rl-stat-label">{tx("statCustomerOpening")}</span>
           <strong>
-            {formatMoney(summary?.customerOpeningBalancePaise ?? 0)}
+            {formatMoney(summary?.customerOpeningBalancePaise ?? 0, lang)}
           </strong>
         </div>
 
@@ -407,9 +409,9 @@ export default function PaymentLedgerPage() {
             <span className="rl-stat-icon rl-stat-orange">
               <BookOpen size={19} />
             </span>
-            <span className="rl-stat-label">Supplier opening balance</span>
+            <span className="rl-stat-label">{tx("statSupplierOpening")}</span>
             <strong>
-              {formatMoney(summary?.supplierOpeningBalancePaise ?? 0)}
+              {formatMoney(summary?.supplierOpeningBalancePaise ?? 0, lang)}
             </strong>
           </div>
         )}
@@ -424,8 +426,8 @@ export default function PaymentLedgerPage() {
             </div>
 
             <div>
-              <h2>Record payment</h2>
-              <p>Record money received or paid.</p>
+              <h2>{tx("recordTitle")}</h2>
+              <p>{tx("recordSub")}</p>
             </div>
           </div>
 
@@ -447,7 +449,7 @@ export default function PaymentLedgerPage() {
                   }}
                   disabled={saving}
                 >
-                  Customer receipt
+                  {tx("entryCustomerReceipt")}
                 </button>
               )}
 
@@ -467,14 +469,14 @@ export default function PaymentLedgerPage() {
                   }}
                   disabled={saving}
                 >
-                  Supplier payment
+                  {tx("entrySupplierPayment")}
                 </button>
               )}
             </div>
 
             <label className="rl-field">
               <span>
-                {partyType === "customer" ? "Customer" : "Supplier"}
+                {partyType === "customer" ? tx("labelCustomer") : tx("labelSupplier")}
               </span>
 
               <select
@@ -484,7 +486,7 @@ export default function PaymentLedgerPage() {
                 disabled={loading || saving}
               >
                 <option value="">
-                  Select {partyType === "customer" ? "customer" : "supplier"}
+                  {partyType === "customer" ? tx("selectCustomer") : tx("selectSupplier")}
                 </option>
 
                 {parties
@@ -498,7 +500,7 @@ export default function PaymentLedgerPage() {
             </label>
 
             <label className="rl-field">
-              <span>Amount (₹)</span>
+              <span>{tx("labelAmount")}</span>
 
               <input
                 type="number"
@@ -514,7 +516,7 @@ export default function PaymentLedgerPage() {
 
             <div className="rl-two-columns">
               <label className="rl-field">
-                <span>Payment method</span>
+                <span>{tx("labelMethod")}</span>
 
                 <select
                   value={paymentMethod}
@@ -525,16 +527,16 @@ export default function PaymentLedgerPage() {
                   }
                   disabled={saving}
                 >
-                  <option value="cash">Cash</option>
-                  <option value="upi">UPI</option>
-                  <option value="card">Card</option>
-                  <option value="bank_transfer">Bank transfer</option>
-                  <option value="other">Other</option>
+                  <option value="cash">{tx("methodCash")}</option>
+                  <option value="upi">{tx("methodUpi")}</option>
+                  <option value="card">{tx("methodCard")}</option>
+                  <option value="bank_transfer">{tx("methodBankTransfer")}</option>
+                  <option value="other">{tx("methodOther")}</option>
                 </select>
               </label>
 
               <label className="rl-field">
-                <span>Payment date</span>
+                <span>{tx("labelDate")}</span>
 
                 <input
                   type="date"
@@ -549,21 +551,19 @@ export default function PaymentLedgerPage() {
             </div>
 
             <label className="rl-field">
-              <span>Notes</span>
+              <span>{tx("labelNotes")}</span>
 
               <textarea
                 rows={3}
                 value={notes}
                 onChange={(event) => setNotes(event.target.value)}
-                placeholder="Payment details (optional)"
+                placeholder={tx("phNotes")}
                 disabled={saving}
               />
             </label>
 
             <div className="rl-info-panel rl-info-note">
-              Payment is first adjusted against the party's opening
-              balance, then against the oldest outstanding invoices.
-              Any remaining amount is recorded as an advance.
+              {tx("infoNote")}
             </div>
 
             <button
@@ -571,7 +571,7 @@ export default function PaymentLedgerPage() {
               type="submit"
               disabled={saving || loading}
             >
-              {saving ? "Saving payment..." : "Save payment"}
+              {saving ? tx("saving") : tx("savePayment")}
             </button>
           </form>
         </section>
@@ -580,8 +580,8 @@ export default function PaymentLedgerPage() {
         <section className="rl-card">
           <div className="rl-card-heading rl-history-heading">
             <div>
-              <h2>Transaction history</h2>
-              <p>{ledger.length} ledger entries</p>
+              <h2>{tx("historyTitle")}</h2>
+              <p>{tx("entriesCount", { count: ledger.length })}</p>
             </div>
 
             <label className="rl-search">
@@ -590,28 +590,28 @@ export default function PaymentLedgerPage() {
               <input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search ledger"
+                placeholder={tx("searchPlaceholder")}
               />
             </label>
           </div>
 
           {loading ? (
-            <div className="rl-empty">Loading payment ledger...</div>
+            <div className="rl-empty">{tx("loading")}</div>
           ) : filteredLedger.length === 0 ? (
-            <div className="rl-empty">No payment entries found.</div>
+            <div className="rl-empty">{tx("empty")}</div>
           ) : (
             <div className="rl-table-wrap">
               <table className="rl-table">
                 <thead>
                   <tr>
-                    <th>Date</th>
-                    <th>Party</th>
-                    <th>Type</th>
-                    <th>Reference</th>
-                    <th>Method</th>
-                    <th>Amount</th>
-                    <th>Allocated</th>
-                    <th>Advance</th>
+                    <th>{tx("colDate")}</th>
+                    <th>{tx("colParty")}</th>
+                    <th>{tx("colType")}</th>
+                    <th>{tx("colReference")}</th>
+                    <th>{tx("colMethod")}</th>
+                    <th>{tx("colAmount")}</th>
+                    <th>{tx("colAllocated")}</th>
+                    <th>{tx("colAdvance")}</th>
                   </tr>
                 </thead>
 
@@ -620,12 +620,12 @@ export default function PaymentLedgerPage() {
                     <tr key={entry.id}>
                       <td>{entry.transactionDate}</td>
                       <td>{entry.partyName}</td>
-                      <td>{getEntryLabel(entry)}</td>
+                      <td>{getEntryLabel(entry, tx)}</td>
                       <td>{entry.referenceNumber || "—"}</td>
-                      <td>{getPaymentMethodLabel(entry.paymentMethod)}</td>
-                      <td>{formatMoney(entry.amountPaise)}</td>
-                      <td>{formatMoney(entry.allocatedPaise)}</td>
-                      <td>{formatMoney(entry.advancePaise)}</td>
+                      <td>{getPaymentMethodLabel(entry.paymentMethod, tx)}</td>
+                      <td>{formatMoney(entry.amountPaise, lang)}</td>
+                      <td>{formatMoney(entry.allocatedPaise, lang)}</td>
+                      <td>{formatMoney(entry.advancePaise, lang)}</td>
                     </tr>
                   ))}
                 </tbody>

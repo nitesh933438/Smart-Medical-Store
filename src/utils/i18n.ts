@@ -157,6 +157,297 @@ const APP_LABELS = {
     en: "Built for independent pharmacies",
     hi: "स्वतंत्र फ़ार्मेसियों के लिए निर्मित",
   },
+  // Common actions & states
+  confirm: { en: "Confirm", hi: "पुष्टि करें" },
+  cancel: { en: "Cancel", hi: "रद्द करें" },
+  save: { en: "Save", hi: "सहेजें" },
+  saving: { en: "Saving...", hi: "सहेजा जा रहा है..." },
+  pleaseWait: { en: "Please wait...", hi: "कृपया प्रतीक्षा करें..." },
+  closeDialog: { en: "Close dialog", hi: "डायलॉग बंद करें" },
+  backToSignIn: { en: "Back to sign in", hi: "साइन इन पर वापस जाएं" },
+  switchAccount: { en: "Sign out and switch account", hi: "साइन आउट करें और खाता बदलें" },
+  viewOnlyNotice: {
+    en: "You have view-only access. Only the store owner can edit settings.",
+    hi: "आपके पास केवल देखने की अनुमति है। सेटिंग्स केवल स्टोर स्वामी बदल सकते हैं।",
+  },
+  // Sync & conflict resolution
+  syncCloud: { en: "Cloud sync", hi: "क्लाउड सिंक" },
+  syncCloudOff: { en: "Cloud off", hi: "क्लाउड बंद" },
+  syncPaused: { en: "Paused", hi: "रुका हुआ" },
+  syncingNow: { en: "Syncing…", hi: "सिंक हो रहा है…" },
+  syncSynced: { en: "Synced", hi: "सिंक हो गया" },
+  syncPending: { en: "Pending", hi: "लंबित" },
+  syncSyncing: { en: "Syncing", hi: "सिंक जारी" },
+  syncFailed: { en: "Failed", hi: "विफल" },
+  syncQueuedLabel: { en: "queued", hi: "कतार में" },
+  syncFailedLabel: { en: "failed", hi: "विफल" },
+  syncPendingLabel: { en: "pending", hi: "लंबित" },
+  syncConflictsLabel: { en: "conflicts", hi: "विवाद" },
+  syncConflictsTitle: { en: "Sync conflicts needing review", hi: "समीक्षा हेतु सिंक विवाद" },
+  syncLastConfirmed: { en: "Last confirmed", hi: "अंतिम पुष्टि" },
+  syncLastAttempt: { en: "Last attempt", hi: "अंतिम प्रयास" },
+  syncLastPull: { en: "Last cloud pull", hi: "अंतिम क्लाउड पुल" },
+  syncNextRetry: { en: "Next retry", hi: "अगला प्रयास" },
+  syncNow: { en: "Sync now", hi: "अभी सिंक करें" },
+  syncRetryFailed: { en: "Retry failed", hi: "विफल पुनः प्रयास करें" },
+  syncRetryOne: { en: "Retry", hi: "पुनः प्रयास" },
+  syncBackgroundActive: { en: "Background sync active", hi: "बैकग्राउंड सिंक सक्रिय" },
+  syncOfflineSub: {
+    en: "Offline — local changes are queued safely",
+    hi: "ऑफ़लाइन — स्थानीय बदलाव सुरक्षित कतार में हैं",
+  },
+  syncNotConfigured: {
+    en: "Firebase cloud sync is not configured",
+    hi: "Firebase क्लाउड सिंक कॉन्फ़िगर नहीं है",
+  },
+  syncOfflineNote: {
+    en: "Operations remain safely stored on this device and will sync automatically when connectivity returns.",
+    hi: "सभी बदलाव इस डिवाइस में सुरक्षित हैं और इंटरनेट आने पर स्वतः सिंक हो जाएंगे।",
+  },
+  syncQueuedFailed: { en: "Queued / Failed", hi: "कतारबद्ध / विफल" },
+  syncKeepLocal: { en: "Keep local", hi: "स्थानीय रखें" },
+  syncAcceptCloud: { en: "Accept cloud", hi: "क्लाउड स्वीकार करें" },
+  syncDismissConflict: { en: "Dismiss", hi: "छोड़ दें" },
+  syncConflictAdminOnly: {
+    en: "Owner/manager required to accept cloud",
+    hi: "क्लाउड स्वीकार करने के लिए स्वामी/प्रबंधक आवश्यक",
+  },
+  syncClosePanel: { en: "Close sync panel", hi: "सिंक पैनल बंद करें" },
+  syncNotYetConfirmed: { en: "Not yet confirmed", hi: "अभी पुष्टि नहीं हुई" },
+  // Session lock & shared device
+  sessionLockTitle: { en: "Session Locked", hi: "सत्र लॉक किया गया" },
+  sessionLockSubtitle: {
+    en: "This terminal locked automatically after inactivity to protect store records.",
+    hi: "स्टोर रिकॉर्ड की सुरक्षा के लिए निष्क्रियता के बाद यह टर्मिनल स्वतः लॉक हो गया है।",
+  },
+  sessionLockSafeNote: {
+    en: "Your unsynced offline work and any pending sale recovery records remain safely preserved on this device.",
+    hi: "आपका अनसिंक किया गया ऑफ़लाइन डेटा और लंबित बिक्री रिकवरी रिकॉर्ड इस डिवाइस में सुरक्षित हैं।",
+  },
+  sessionLockPasswordLabel: { en: "Account password", hi: "खाता पासवर्ड" },
+  sessionLockPasswordPlaceholder: {
+    en: "Re-enter password to unlock",
+    hi: "अनलॉक करने के लिए पासवर्ड दर्ज करें",
+  },
+  sessionLockUnlock: { en: "Unlock workspace", hi: "कार्यक्षेत्र अनलॉक करें" },
+  sessionLockUnlockGoogle: { en: "Unlock with Google", hi: "Google से अनलॉक करें" },
+  sessionLockWrongAccount: {
+    en: "Please verify with the same account that locked this session.",
+    hi: "कृपया उसी खाते से सत्यापित करें जिसने यह सत्र लॉक किया था।",
+  },
+  sessionLockFailed: {
+    en: "Unable to verify your credentials. Please try again.",
+    hi: "आपकी पहचान सत्यापित नहीं हो सकी। कृपया पुनः प्रयास करें।",
+  },
+  // Auth & AccessGate
+  authSecuringWorkspace: { en: "Securing your workspace...", hi: "आपका कार्यक्षेत्र सुरक्षित किया जा रहा है..." },
+  authSignInTitle: { en: "Sign in to your account", hi: "अपने खाते में साइन इन करें" },
+  authSignUpTitle: { en: "Create your account", hi: "अपना खाता बनाएं" },
+  authResetTitle: { en: "Reset your password", hi: "अपना पासवर्ड रीसेट करें" },
+  authContinueGoogle: { en: "Continue with Google", hi: "Google के साथ जारी रखें" },
+  authEmailLabel: { en: "Email address", hi: "ईमेल पता" },
+  authPasswordLabel: { en: "Password", hi: "पासवर्ड" },
+  authFullNameLabel: { en: "Full name", hi: "पूरा नाम" },
+  authForgotPassword: { en: "Forgot password?", hi: "पासवर्ड भूल गए?" },
+  authStaySignedIn: { en: "Stay Signed In", hi: "साइन इन बने रहें" },
+  authSignOutAnyway: { en: "Sign Out Anyway", hi: "फिर भी साइन आउट करें" },
+  authSignOutBlocked: {
+    en: "Sign-out blocked: Local sale recovery pending",
+    hi: "साइन आउट रोका गया: स्थानीय बिक्री रिकवरी लंबित है",
+  },
+  authSignOutWarning: {
+    en: "Shared terminal recovery notice",
+    hi: "साझा टर्मिनल रिकवरी सूचना",
+  },
+  gateVerifyingAccess: { en: "Verifying your store access...", hi: "आपकी स्टोर पहुँच सत्यापित हो रही है..." },
+  gateVerifyEmailTitle: { en: "Verify your email address", hi: "अपना ईमेल पता सत्यापित करें" },
+  gatePendingTitle: { en: "Account awaiting approval", hi: "खाता अनुमोदन की प्रतीक्षा में है" },
+  gateRejectedTitle: { en: "Store application rejected", hi: "स्टोर आवेदन अस्वीकार कर दिया गया" },
+  gateSuspendedTitle: { en: "Account access suspended", hi: "खाते की पहुँच निलंबित कर दी गई है" },
+  gateErrorTitle: { en: "Access verification failed", hi: "पहुँच सत्यापन विफल रहा" },
+  gateCheckAgain: { en: "Check again", hi: "पुनः जांचें" },
+  // Settings
+  settingsEyebrow: { en: "PREFERENCES", hi: "प्राथमिकताएं" },
+  settingsTitle: { en: "Settings", hi: "सेटिंग्स" },
+  settingsSubtitle: {
+    en: "Manage your store profile and application preferences.",
+    hi: "अपने स्टोर प्रोफ़ाइल और ऐप प्राथमिकताओं का प्रबंधन करें।",
+  },
+  settingsProfileTitle: { en: "Store Profile", hi: "स्टोर प्रोफ़ाइल" },
+  settingsProfileSub: {
+    en: "Basic information about your medical store.",
+    hi: "आपके मेडिकल स्टोर की बुनियादी जानकारी।",
+  },
+  settingsAppearanceTitle: { en: "Appearance", hi: "दिखावट" },
+  settingsAppearanceSub: {
+    en: "Choose your preferred application theme.",
+    hi: "अपनी पसंदीदा ऐप थीम और भाषा चुनें।",
+  },
+  settingsSecurityTitle: { en: "Account & Security", hi: "खाता और सुरक्षा" },
+  settingsSecuritySub: {
+    en: "Your current account and store access information.",
+    hi: "आपके वर्तमान खाते और स्टोर पहुँच की जानकारी।",
+  },
+  settingsSaveButton: { en: "Save Settings", hi: "सेटिंग्स सहेजें" },
+  settingsSharedDeviceTitle: { en: "Shared Device & Session Security", hi: "साझा डिवाइस और सत्र सुरक्षा" },
+  settingsSharedDeviceSub: {
+    en: "Protect shared pharmacy counters with idle auto-lock and pre-switch safety checks.",
+    hi: "साझा फ़ार्मेसी काउंटर को ऑटो-लॉक और सुरक्षित स्विच जांच से सुरक्षित रखें।",
+  },
+  settingsAutoLockLabel: { en: "Idle Auto-Lock Timeout", hi: "निष्क्रिय ऑटो-लॉक समय" },
+  settingsAutoLockHint: {
+    en: "Locking hides store screens without clearing unsynced local work or recovery records.",
+    hi: "लॉक करने से स्क्रीन छिप जाती है, लेकिन अनसिंक डेटा और रिकवरी रिकॉर्ड सुरक्षित रहते हैं।",
+  },
+  settingsCheckPendingBtn: {
+    en: "Check Pending Work on This Device",
+    hi: "इस डिवाइस पर लंबित कार्य जांचें",
+  },
+  settingsChecking: { en: "Checking...", hi: "जांच हो रही है..." },
+  settingsPendingSafe: {
+    en: "No unsynced queue entries, open conflicts, or recovery locks found for this store.",
+    hi: "इस स्टोर के लिए कोई अनसिंक कतार, खुला विवाद या रिकवरी लॉक नहीं मिला।",
+  },
+  settingsPendingWarn: {
+    en: "Pending local work exists. Sync and download a SHA-256 verified backup before switching devices or clearing browser storage.",
+    hi: "लंबित स्थानीय कार्य मौजूद हैं। डिवाइस बदलने या ब्राउज़र डेटा साफ़ करने से पहले सिंक करें और SHA-256 सत्यापित बैकअप डाउनलोड करें।",
+  },
+  authErrFullName: {
+    en: "Please enter your full name.",
+    hi: "कृपया अपना पूरा नाम दर्ज करें।",
+  },
+  authAccountCreated: {
+    en: "Your account has been created. Please verify your email address.",
+    hi: "आपका खाता बन गया है। कृपया अपना ईमेल पता सत्यापित करें।",
+  },
+  authResetLinkSent: {
+    en: "Password reset link sent. Please check your inbox.",
+    hi: "पासवर्ड रीसेट लिंक भेज दिया गया है। कृपया अपना इनबॉक्स जांचें।",
+  },
+  authErrEmailInUse: {
+    en: "This email is already registered.",
+    hi: "यह ईमेल पहले से पंजीकृत है।",
+  },
+  authErrInvalidEmail: {
+    en: "Please enter a valid email address.",
+    hi: "कृपया एक मान्य ईमेल पता दर्ज करें।",
+  },
+  authErrInvalidCredential: {
+    en: "Incorrect email or password.",
+    hi: "गलत ईमेल या पासवर्ड।",
+  },
+  authErrWeakPassword: {
+    en: "Password must contain at least 6 characters.",
+    hi: "पासवर्ड कम से कम 6 अक्षरों का होना चाहिए।",
+  },
+  authErrUserNotFound: {
+    en: "No account found with this email.",
+    hi: "इस ईमेल से कोई खाता नहीं मिला।",
+  },
+  authErrTooManyRequests: {
+    en: "Too many attempts. Please try later.",
+    hi: "बहुत अधिक प्रयास किए गए। कृपया बाद में प्रयास करें।",
+  },
+  authErrNetwork: {
+    en: "Network error. Check your internet.",
+    hi: "नेटवर्क त्रुटि। कृपया अपना इंटरनेट जांचें।",
+  },
+  authErrGeneric: {
+    en: "Authentication failed.",
+    hi: "प्रमाणीकरण विफल रहा।",
+  },
+  authErrPopupClosed: {
+    en: "Google sign-in was cancelled.",
+    hi: "Google साइन-इन रद्द कर दिया गया।",
+  },
+  authErrPopupBlocked: {
+    en: "Popup blocked. Allow popups and try again.",
+    hi: "पॉपअप ब्लॉक है। पॉपअप की अनुमति दें और फिर से प्रयास करें।",
+  },
+  authErrUnauthorizedDomain: {
+    en: "This domain is not authorized in Firebase.",
+    hi: "यह डोमेन Firebase में अधिकृत नहीं है।",
+  },
+  authErrDifferentCredential: {
+    en: "This email uses another sign-in method.",
+    hi: "यह ईमेल किसी अन्य साइन-इन विधि का उपयोग करता है।",
+  },
+  authErrGoogleFailed: {
+    en: "Google login failed.",
+    hi: "Google लॉगिन विफल रहा।",
+  },
+  gateErrVerifyPermissions: {
+    en: "We could not verify your account permissions. Please check your connection and try again.",
+    hi: "हम आपके खाते की अनुमतियाँ सत्यापित नहीं कर सके। कृपया कनेक्शन जांचें और पुनः प्रयास करें।",
+  },
+  gateErrMissingInviteFields: {
+    en: "Please enter both Store ID and Invitation ID.",
+    hi: "कृपया स्टोर आईडी और आमंत्रण आईडी दोनों दर्ज करें।",
+  },
+  gateErrJoinFailed: {
+    en: "Unable to join this store. Please verify your invitation details.",
+    hi: "इस स्टोर से जुड़ने में असमर्थ। कृपया अपने आमंत्रण विवरण जांचें।",
+  },
+  gateVerifyEmailSent: {
+    en: "Verification email sent. Please check your inbox and spam folder.",
+    hi: "सत्यापन ईमेल भेज दिया गया है। कृपया अपना इनबॉक्स और स्पैम फ़ोल्डर जांचें।",
+  },
+  gateVerifyEmailSendFailed: {
+    en: "Could not send verification email right now. Please try again shortly.",
+    hi: "अभी सत्यापन ईमेल नहीं भेजा जा सका। कृपया थोड़ी देर में पुनः प्रयास करें।",
+  },
+  gateVerifyEmailNotYet: {
+    en: "Email is not verified yet. Open the link from your inbox and try again.",
+    hi: "ईमेल अभी सत्यापित नहीं हुआ है। अपने इनबॉक्स का लिंक खोलें और फिर प्रयास करें।",
+  },
+  gateVerifyEmailRefreshFailed: {
+    en: "Unable to refresh account status. Please try again.",
+    hi: "खाता स्थिति रीफ़्रेश करने में असमर्थ। कृपया पुनः प्रयास करें।",
+  },
+  settingsErrLoad: {
+    en: "Unable to load store settings.",
+    hi: "स्टोर सेटिंग्स लोड करने में असमर्थ।",
+  },
+  settingsErrPendingCheck: {
+    en: "Unable to inspect pending local work on this device.",
+    hi: "डिवाइस पर लंबित कार्य की जांच नहीं हो सकी।",
+  },
+  settingsErrOwnerOnly: {
+    en: "Only the store owner can update these settings.",
+    hi: "केवल स्टोर मालिक ही इन सेटिंग्स को अपडेट कर सकते हैं।",
+  },
+  settingsErrStoreNameRequired: {
+    en: "Store name is required.",
+    hi: "स्टोर का नाम आवश्यक है।",
+  },
+  settingsErrInvalidPhone: {
+    en: "Please enter a valid phone number.",
+    hi: "कृपया एक मान्य फ़ोन नंबर दर्ज करें।",
+  },
+  settingsErrInvalidEmail: {
+    en: "Please enter a valid email address.",
+    hi: "कृपया एक मान्य ईमेल पता दर्ज करें।",
+  },
+  settingsErrInvalidGstin: {
+    en: "Please enter a valid 15-character GSTIN.",
+    hi: "कृपया 15 अक्षरों का मान्य GSTIN दर्ज करें।",
+  },
+  settingsSaveSuccess: {
+    en: "Store settings saved successfully to cloud.",
+    hi: "स्टोर सेटिंग्स क्लाउड पर सफलतापूर्वक सहेजी गईं।",
+  },
+  settingsErrSave: {
+    en: "Unable to save store settings.",
+    hi: "स्टोर सेटिंग्स सहेजने में असमर्थ।",
+  },
+  settingsLoading: {
+    en: "Loading store settings...",
+    hi: "स्टोर सेटिंग्स लोड हो रही हैं...",
+  },
+  syncErrResolveConflict: {
+    en: "Failed to resolve conflict.",
+    hi: "विवाद हल करने में विफल।",
+  },
 } as const;
 
 export type AppLabelKey = keyof typeof APP_LABELS;
@@ -256,3 +547,72 @@ export function applyLangToDocument(lang: AppLang): void {
     document.documentElement.lang = lang;
   }
 }
+
+export function formatCurrencyINR(paise: number, lang: AppLang = "en"): string {
+  const safePaise = Number.isFinite(paise) ? Math.round(paise) : 0;
+  const rupees = safePaise / 100;
+  const locale = lang === "hi" ? "hi-IN" : "en-IN";
+  try {
+    return new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency: "INR",
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(rupees);
+  } catch {
+    return `₹${rupees.toFixed(2)}`;
+  }
+}
+
+export function formatLocalizedDate(
+  timestamp: number | undefined,
+  lang: AppLang = "en",
+): string {
+  if (!timestamp || !Number.isFinite(timestamp)) {
+    return lang === "hi" ? "अभी पुष्टि नहीं हुई" : "Not yet confirmed";
+  }
+  const locale = lang === "hi" ? "hi-IN" : "en-IN";
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(timestamp));
+  } catch {
+    return lang === "hi" ? "अज्ञात" : "Unknown";
+  }
+}
+
+export function formatLocalizedNumber(value: number, lang: AppLang = "en"): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  const locale = lang === "hi" ? "hi-IN" : "en-IN";
+  try {
+    return new Intl.NumberFormat(locale).format(safe);
+  } catch {
+    return String(safe);
+  }
+}
+
+export function getComplianceLabelKeys(): ReadonlyArray<ComplianceLabelKey> {
+  return Object.keys(LABELS) as ComplianceLabelKey[];
+}
+
+export function getAppLabelKeys(): ReadonlyArray<AppLabelKey> {
+  return Object.keys(APP_LABELS) as AppLabelKey[];
+}
+
+export function getComplianceDictionaryEntry(key: ComplianceLabelKey): {
+  readonly en: string;
+  readonly hi: string;
+} {
+  return LABELS[key];
+}
+
+export function getAppDictionaryEntry(key: AppLabelKey): {
+  readonly en: string;
+  readonly hi: string;
+} {
+  return APP_LABELS[key];
+}
+

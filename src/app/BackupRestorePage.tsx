@@ -25,40 +25,44 @@ import {
 } from "../database/local/backupService";
 
 import { formatLocalDateKey } from "../utils/format";
+import { useModuleT } from "../utils/useAppLang";
+import { logAndLocalizeError } from "../utils/errorLocalization";
+import { BACKUP_RESTORE_DICT } from "../utils/i18nFinanceAdmin";
 
 import "./BackupRestorePage.css";
 
-const TABLE_LABELS: Record<BackupTableName, string> = {
-  medicines: "Medicines",
-  batches: "Batches",
-  stockMovements: "Stock Movements",
-  purchases: "Purchases",
-  purchaseItems: "Purchase Items",
-  suppliers: "Suppliers",
-  customers: "Customers",
-  sales: "Sales",
-  saleItems: "Sale Items",
-  expenses: "Expenses",
-  auditLogs: "Audit Logs",
-  syncQueue: "Offline Sync Queue",
-  salesReturns: "Sales Returns",
-  salesReturnItems: "Sales Return Items",
-  purchaseReturns: "Purchase Returns",
-  purchaseReturnItems: "Purchase Return Items",
-  paymentLedger: "Payment Ledger",
-  paymentAllocations: "Payment Allocations",
-  drugLicences: "Drug Licences",
-  prescriptions: "Prescriptions",
-  restrictedRegister: "Restricted Register",
-  gstNotes: "GST Credit/Debit Notes",
-  accounts: "Chart of Accounts",
-  journalEntries: "Journal Entries",
-  reconciliations: "Bank Reconciliations",
-  bankStatementLines: "Bank Statement Lines",
-  reconciliationHistory: "Reconciliation History",
+const TABLE_LABEL_KEYS: Record<BackupTableName, keyof typeof BACKUP_RESTORE_DICT> = {
+  medicines: "tblMedicines",
+  batches: "tblBatches",
+  stockMovements: "tblStockMovements",
+  purchases: "tblPurchases",
+  purchaseItems: "tblPurchaseItems",
+  suppliers: "tblSuppliers",
+  customers: "tblCustomers",
+  sales: "tblSales",
+  saleItems: "tblSaleItems",
+  expenses: "tblExpenses",
+  auditLogs: "tblAuditLogs",
+  syncQueue: "tblSyncQueue",
+  salesReturns: "tblSalesReturns",
+  salesReturnItems: "tblSalesReturnItems",
+  purchaseReturns: "tblPurchaseReturns",
+  purchaseReturnItems: "tblPurchaseReturnItems",
+  paymentLedger: "tblPaymentLedger",
+  paymentAllocations: "tblPaymentAllocations",
+  drugLicences: "tblDrugLicences",
+  prescriptions: "tblPrescriptions",
+  restrictedRegister: "tblRestrictedRegister",
+  gstNotes: "tblGstNotes",
+  accounts: "tblAccounts",
+  journalEntries: "tblJournalEntries",
+  reconciliations: "tblReconciliations",
+  bankStatementLines: "tblBankStatementLines",
+  reconciliationHistory: "tblReconciliationHistory",
 };
 
 export default function BackupRestorePage() {
+  const { lang, tx } = useModuleT(BACKUP_RESTORE_DICT);
   const { access } = useStoreAccess();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -101,7 +105,7 @@ export default function BackupRestorePage() {
 
   async function handleDownloadBackup() {
     if (!access.tenantId) {
-      setError("Store information is missing.");
+      setError(tx("errStoreMissing"));
       return;
     }
 
@@ -113,11 +117,14 @@ export default function BackupRestorePage() {
       const backup = await createStoreBackup(access.tenantId);
       triggerJsonDownload(backup, "smart-medical-store-backup");
       setMessage(
-        `Local backup v${backup.schemaVersion} downloaded (${backup.manifest?.totalRecords ?? 0} records, SHA-256 verified).`,
+        tx("msgLocalDownloaded", {
+          version: backup.schemaVersion,
+          count: backup.manifest?.totalRecords ?? 0,
+        }),
       );
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Unable to create backup.",
+        logAndLocalizeError("BackupRestorePage.create", err, lang, tx("errCreateBackup")),
       );
     } finally {
       setLoadingLocal(false);
@@ -126,7 +133,7 @@ export default function BackupRestorePage() {
 
   async function handleDownloadCloudSnapshot() {
     if (!access.tenantId) {
-      setError("Store information is missing.");
+      setError(tx("errStoreMissing"));
       return;
     }
 
@@ -138,13 +145,14 @@ export default function BackupRestorePage() {
       const backup = await exportCloudStoreBackup(access.tenantId);
       triggerJsonDownload(backup, "smart-medical-cloud-snapshot");
       setMessage(
-        `Cloud snapshot v${backup.schemaVersion} downloaded (${backup.manifest?.totalRecords ?? 0} records, SHA-256 verified).`,
+        tx("msgCloudDownloaded", {
+          version: backup.schemaVersion,
+          count: backup.manifest?.totalRecords ?? 0,
+        }),
       );
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to export Cloud Firestore snapshot.",
+        logAndLocalizeError("BackupRestorePage.exportCloud", err, lang, tx("errExportCloud")),
       );
     } finally {
       setLoadingCloud(false);
@@ -179,13 +187,13 @@ export default function BackupRestorePage() {
     }
 
     if (!file.name.toLowerCase().endsWith(".json")) {
-      setError("Please select a JSON backup file.");
+      setError(tx("errSelectJson"));
       setSelectedFile(null);
       return;
     }
 
     if (!access.tenantId) {
-      setError("Store information is missing.");
+      setError(tx("errStoreMissing"));
       setSelectedFile(null);
       return;
     }
@@ -203,9 +211,7 @@ export default function BackupRestorePage() {
       setPreview(validationPreview);
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Backup validation failed. Select a valid store backup.",
+        logAndLocalizeError("BackupRestorePage.validate", err, lang, tx("errValidate")),
       );
       setPreview(null);
       setRawJsonText("");
@@ -216,14 +222,12 @@ export default function BackupRestorePage() {
 
   async function handleRestoreBackup() {
     if (!access.tenantId || !selectedFile || !rawJsonText || !preview) {
-      setError("Please select and validate a backup file first.");
+      setError(tx("errSelectFirst"));
       return;
     }
 
     if (preview.checksumStatus === "mismatch") {
-      setError(
-        "Restore blocked: SHA-256 backup checksum verification failed.",
-      );
+      setError(tx("errChecksumBlocked"));
       return;
     }
 
@@ -231,9 +235,7 @@ export default function BackupRestorePage() {
       preview.requiresHistoryReplacementConfirmation &&
       !allowReplaceHistory
     ) {
-      setError(
-        "Confirm history replacement explicitly before restoring a backup that omits newer immutable records.",
-      );
+      setError(tx("errConfirmHistory"));
       return;
     }
 
@@ -241,21 +243,17 @@ export default function BackupRestorePage() {
       preview.checksumStatus === "missing_legacy" &&
       !allowUnverifiedLegacyRestore
     ) {
-      setError(
-        "Confirm unverified legacy restore explicitly before restoring a schema v1–v4 backup without a SHA-256 checksum.",
-      );
+      setError(tx("errConfirmLegacy"));
       return;
     }
 
     if (preview.pendingRecoveryCount > 0) {
-      setError(
-        "Reconcile pending cloud-committed restricted sales in New Sale before restoring a backup.",
-      );
+      setError(tx("errPendingRecovery"));
       return;
     }
 
     if (!confirmRestoreChecked) {
-      setError("Please confirm that you want to replace local store records.");
+      setError(tx("errConfirmReplace"));
       return;
     }
 
@@ -271,14 +269,17 @@ export default function BackupRestorePage() {
       );
 
       setMessage(
-        `Backup restored cleanly (${completed.manifest.totalRecords} record(s), schema v${completed.sourceSchemaVersion}). Reload the application to refresh active workspaces.`,
+        tx("msgRestored", {
+          count: completed.manifest.totalRecords,
+          version: completed.sourceSchemaVersion,
+        }),
       );
 
       setRestoreCompleted(true);
       resetSelectedBackup();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Unable to restore backup.",
+        logAndLocalizeError("BackupRestorePage.restore", err, lang, tx("errRestore")),
       );
     } finally {
       setRestoring(false);
@@ -323,12 +324,9 @@ export default function BackupRestorePage() {
     <div className="backup-page">
       <div className="backup-heading">
         <div>
-          <span className="backup-eyebrow">DATA MANAGEMENT</span>
-          <h1>Backup & Restore</h1>
-          <p>
-            Export SHA-256 verified store backups, inspect restore diffs, and
-            recover safely without losing immutable audit history.
-          </p>
+          <span className="backup-eyebrow">{tx("eyebrow")}</span>
+          <h1>{tx("title")}</h1>
+          <p>{tx("subtitle")}</p>
         </div>
 
         <div className="backup-heading-icon">
@@ -357,16 +355,13 @@ export default function BackupRestorePage() {
           </div>
 
           <section>
-            <h3>Restore completed</h3>
-            <p>
-              Your local store records have been restored and verified. Reload
-              the application to refresh every open module cleanly.
-            </p>
+            <h3>{tx("restoreCompletedTitle")}</h3>
+            <p>{tx("restoreCompletedDesc")}</p>
           </section>
 
           <button type="button" onClick={handleReloadApplication}>
             <RotateCw size={17} />
-            Reload Application
+            {tx("reloadApp")}
           </button>
         </section>
       )}
@@ -377,20 +372,16 @@ export default function BackupRestorePage() {
             <Download size={23} />
           </div>
 
-          <h2>Create Backup</h2>
+          <h2>{tx("createTitle")}</h2>
 
-          <p>
-            Export all 27 local store tables (including Accounting Ledger,
-            Reconciliations, GST Notes, and Compliance Registers) into a signed
-            v5 JSON backup file.
-          </p>
+          <p>{tx("createDesc")}</p>
 
           <ul className="backup-list">
-            <li>Medicines, batches & stock movements</li>
-            <li>Sales, purchases, returns & payment allocations</li>
-            <li>Chart of accounts, journal entries & bank reconciliations</li>
-            <li>Prescriptions, restricted register & GST credit/debit notes</li>
-            <li>SHA-256 integrity manifest & tamper checksum</li>
+            <li>{tx("bullet1")}</li>
+            <li>{tx("bullet2")}</li>
+            <li>{tx("bullet3")}</li>
+            <li>{tx("bullet4")}</li>
+            <li>{tx("bullet5")}</li>
           </ul>
 
           <div className="backup-card-actions">
@@ -408,7 +399,7 @@ export default function BackupRestorePage() {
                 <Download size={17} />
               )}
 
-              {loadingLocal ? "Creating Backup..." : "Download Local Backup"}
+              {loadingLocal ? tx("creatingBackup") : tx("downloadLocal")}
             </button>
 
             <button
@@ -426,8 +417,8 @@ export default function BackupRestorePage() {
               )}
 
               {loadingCloud
-                ? "Exporting Cloud..."
-                : "Download Cloud Snapshot"}
+                ? tx("exportingCloud")
+                : tx("downloadCloud")}
             </button>
           </div>
         </section>
@@ -437,24 +428,21 @@ export default function BackupRestorePage() {
             <Upload size={23} />
           </div>
 
-          <h2>Restore Backup</h2>
+          <h2>{tx("restoreTitle")}</h2>
 
-          <p>
-            Validate structure, store ownership, prototype-safety, and SHA-256
-            integrity before replacing local data.
-          </p>
+          <p>{tx("restoreDesc")}</p>
 
           <label className="backup-upload-area">
             <FileJson size={31} />
 
             <strong>
-              {selectedFile ? selectedFile.name : "Choose backup file"}
+              {selectedFile ? selectedFile.name : tx("chooseFile")}
             </strong>
 
             <span>
               {selectedFile
                 ? `${(selectedFile.size / 1024).toFixed(1)} KB`
-                : "Select a .json backup file (v1–v5 supported, up to 50 MB)"}
+                : tx("fileHint")}
             </span>
 
             <input
@@ -471,7 +459,7 @@ export default function BackupRestorePage() {
           {validating && (
             <div className="backup-validating-note">
               <RefreshCw size={15} className="backup-spin" />
-              <span>Validating backup checksum and schema...</span>
+              <span>{tx("validating")}</span>
             </div>
           )}
 
@@ -479,13 +467,16 @@ export default function BackupRestorePage() {
             <div className="backup-preview-box">
               <div className="backup-preview-header">
                 <div>
-                  <strong>Validation Preview</strong>
+                  <strong>{tx("previewTitle")}</strong>
                   <span>
-                    Schema v{preview.sourceSchemaVersion} ·{" "}
-                    {preview.manifest.source === "cloud_firestore"
-                      ? "Cloud Snapshot"
-                      : "Local Backup"}{" "}
-                    · {preview.manifest.totalRecords} total records
+                    {tx("previewMeta", {
+                      version: preview.sourceSchemaVersion,
+                      source:
+                        preview.manifest.source === "cloud_firestore"
+                          ? tx("previewCloud")
+                          : tx("previewLocal"),
+                      count: preview.manifest.totalRecords,
+                    })}
                   </span>
                 </div>
 
@@ -493,17 +484,19 @@ export default function BackupRestorePage() {
                   className={`backup-checksum-badge ${preview.checksumStatus}`}
                 >
                   {preview.checksumStatus === "verified"
-                    ? "SHA-256 Verified"
+                    ? tx("badgeVerified")
                     : preview.checksumStatus === "missing_legacy"
-                      ? "Legacy (No Checksum)"
-                      : "Checksum Mismatch"}
+                      ? tx("badgeLegacy")
+                      : tx("badgeMismatch")}
                 </span>
               </div>
 
               {preview.manifest.exportedAt && (
                 <div className="backup-preview-meta">
-                  Exported:{" "}
-                  {new Date(preview.manifest.exportedAt).toLocaleString("en-IN")}
+                  {tx("exportedPrefix")}{" "}
+                  {new Date(preview.manifest.exportedAt).toLocaleString(
+                    lang === "hi" ? "hi-IN" : "en-IN",
+                  )}
                   {preview.manifest.sha256Checksum && (
                     <>
                       {" · "}SHA-256:{" "}
@@ -528,15 +521,15 @@ export default function BackupRestorePage() {
                   <table className="backup-preview-table">
                     <thead>
                       <tr>
-                        <th>Table</th>
-                        <th>Incoming</th>
-                        <th>Current Local</th>
+                        <th>{tx("colTable")}</th>
+                        <th>{tx("colIncoming")}</th>
+                        <th>{tx("colCurrentLocal")}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {visiblePreviewTables.map((table) => (
                         <tr key={table}>
-                          <td>{TABLE_LABELS[table]}</td>
+                          <td>{tx(TABLE_LABEL_KEYS[table])}</td>
                           <td>{preview.incomingCounts[table]}</td>
                           <td>{preview.existingCounts[table]}</td>
                         </tr>
@@ -557,9 +550,7 @@ export default function BackupRestorePage() {
                     disabled={restoring || restoreBlockedByPendingRecovery}
                   />
                   <span>
-                    I explicitly confirm restoring an unverified legacy schema v
-                    {preview.sourceSchemaVersion} backup without a SHA-256
-                    checksum.
+                    {tx("confirmLegacy", { version: preview.sourceSchemaVersion })}
                   </span>
                 </label>
               )}
@@ -575,28 +566,37 @@ export default function BackupRestorePage() {
                     disabled={restoring || restoreBlockedByChecksum}
                   />
                   <span>
-                    Explicitly allow replacing newer local immutable records
-                    missing from this backup (
-                    {[
-                      preview.missingProtectedCounts.journalEntries > 0
-                        ? `${preview.missingProtectedCounts.journalEntries} journal entries`
-                        : "",
-                      preview.missingProtectedCounts.auditLogs > 0
-                        ? `${preview.missingProtectedCounts.auditLogs} audit logs`
-                        : "",
-                      preview.missingProtectedCounts.restrictedRegister > 0
-                        ? `${preview.missingProtectedCounts.restrictedRegister} restricted register`
-                        : "",
-                      preview.missingProtectedCounts.gstNotes > 0
-                        ? `${preview.missingProtectedCounts.gstNotes} GST notes`
-                        : "",
-                      preview.missingProtectedCounts.reconciliationHistory > 0
-                        ? `${preview.missingProtectedCounts.reconciliationHistory} recon history`
-                        : "",
-                    ]
-                      .filter(Boolean)
-                      .join(", ")}
-                    ).
+                    {tx("confirmHistory", {
+                      details: [
+                        preview.missingProtectedCounts.journalEntries > 0
+                          ? tx("missJournalEntries", {
+                              count: preview.missingProtectedCounts.journalEntries,
+                            })
+                          : "",
+                        preview.missingProtectedCounts.auditLogs > 0
+                          ? tx("missAuditLogs", {
+                              count: preview.missingProtectedCounts.auditLogs,
+                            })
+                          : "",
+                        preview.missingProtectedCounts.restrictedRegister > 0
+                          ? tx("missRestricted", {
+                              count: preview.missingProtectedCounts.restrictedRegister,
+                            })
+                          : "",
+                        preview.missingProtectedCounts.gstNotes > 0
+                          ? tx("missGstNotes", {
+                              count: preview.missingProtectedCounts.gstNotes,
+                            })
+                          : "",
+                        preview.missingProtectedCounts.reconciliationHistory > 0
+                          ? tx("missReconHistory", {
+                              count: preview.missingProtectedCounts.reconciliationHistory,
+                            })
+                          : "",
+                      ]
+                        .filter(Boolean)
+                        .join(", "),
+                    })}
                   </span>
                 </label>
               )}
@@ -611,10 +611,7 @@ export default function BackupRestorePage() {
                     }
                     disabled={restoring}
                   />
-                  <span>
-                    I understand local data for this store will be replaced
-                    using an automatic rollback-protected transaction.
-                  </span>
+                  <span>{tx("confirmReplace")}</span>
                 </label>
               )}
             </div>
@@ -627,7 +624,7 @@ export default function BackupRestorePage() {
                 className="backup-secondary-button"
                 onClick={resetSelectedBackup}
               >
-                Clear Selection
+                {tx("clearSelection")}
               </button>
             )}
 
@@ -643,7 +640,7 @@ export default function BackupRestorePage() {
                 <Upload size={17} />
               )}
 
-              {restoring ? "Restoring..." : "Restore Verified Backup"}
+              {restoring ? tx("restoring") : tx("restoreVerified")}
             </button>
           </div>
         </section>
@@ -653,22 +650,14 @@ export default function BackupRestorePage() {
         <ShieldAlert size={21} />
 
         <div>
-          <h3>Backup Retention & Safe Recovery Policy</h3>
+          <h3>{tx("policyTitle")}</h3>
 
-          <p>
-            Download a fresh backup before closing a financial year or clearing
-            browser data. Local backups capture IndexedDB state on this
-            device, while Cloud Snapshot exports Firestore tenant collections
-            (requiring online access). Restores run inside an atomic rollback
-            transaction and automatically strip sensitive credential keys.
-          </p>
+          <p>{tx("policyBody")}</p>
         </div>
       </section>
 
       {!canManage && (
-        <p className="backup-permission-note">
-          Only the store owner can create or restore backups.
-        </p>
+        <p className="backup-permission-note">{tx("ownerOnlyNote")}</p>
       )}
     </div>
   );

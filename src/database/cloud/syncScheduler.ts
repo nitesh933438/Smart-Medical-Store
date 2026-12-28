@@ -10,7 +10,19 @@ import {
   retryFailedOperation,
   type SyncQueueSummary,
 } from "../local/syncQueueService";
-import type { SyncOperation } from "../../types/domain";
+import {
+  listOpenSyncConflicts,
+  pullInboundChanges,
+  resolveSyncConflict,
+  type InboundSyncOptions,
+  type InboundSyncResult,
+} from "./inboundSync";
+import type {
+  StoreRole,
+  SyncConflictRecord,
+  SyncConflictResolution,
+  SyncOperation,
+} from "../../types/domain";
 
 export type SyncSchedulerState =
   | "idle"
@@ -58,6 +70,12 @@ export interface SyncSchedulerSnapshot {
   lastError?: string;
   nextRetryAt?: number;
   failedItems: SyncFailedItem[];
+  lastPulledAt?: number;
+  lastPullInserted?: number;
+  lastPullUpdated?: number;
+  lastPullError?: string;
+  openConflicts: number;
+  conflicts: SyncConflictRecord[];
 }
 
 export interface SyncSchedulerConfig {
@@ -67,6 +85,13 @@ export interface SyncSchedulerConfig {
   minRetryDelayMs?: number;
   maxRetryDelayMs?: number;
   syncFn?: (tenantId: string, options?: SyncRunOptions) => Promise<SyncRunResult>;
+  pullFn?: (tenantId: string, options?: InboundSyncOptions) => Promise<InboundSyncResult>;
+  listConflictsFn?: (tenantId: string) => Promise<SyncConflictRecord[]>;
+  resolveConflictFn?: (
+    tenantId: string,
+    conflictId: string,
+    resolution: SyncConflictResolution,
+  ) => Promise<SyncConflictRecord>;
   recoverFn?: (tenantId: string, now?: number) => Promise<number>;
   getSummaryFn?: (tenantId: string) => Promise<SyncQueueSummary>;
   listOpsFn?: (
@@ -96,6 +121,10 @@ export interface SyncSchedulerController {
   refreshStatus: () => Promise<SyncSchedulerSnapshot>;
   retryFailed: () => Promise<number>;
   retryOne: (syncQueueId: string) => Promise<boolean>;
+  resolveConflict: (
+    conflictId: string,
+    resolution: SyncConflictResolution,
+  ) => Promise<SyncConflictRecord>;
   getSnapshot: () => SyncSchedulerSnapshot;
   subscribe: (listener: (snapshot: SyncSchedulerSnapshot) => void) => () => void;
   isRunning: () => boolean;
@@ -186,12 +215,15 @@ function deriveState(params: {
   isAuthorized: boolean;
   activeWorker: boolean;
   failed: number;
+  openConflicts?: number;
   lastError?: string;
 }): SyncSchedulerState {
   if (!params.isConfigured || !params.isAuthorized) return "paused";
   if (!params.online) return "offline";
   if (params.activeWorker) return "syncing";
-  if (params.failed > 0 || Boolean(params.lastError)) return "error";
+  if (params.failed > 0 || (params.openConflicts ?? 0) > 0 || Boolean(params.lastError)) {
+    return "error";
+  }
   return "idle";
 }
 
@@ -210,6 +242,12 @@ export function createSyncScheduler(
   );
 
   const syncFn = config.syncFn ?? syncPendingOperations;
+  const pullFn = config.pullFn ?? pullInboundChanges;
+  const listConflictsFn = config.listConflictsFn ?? listOpenSyncConflicts;
+  const resolveConflictFn =
+    config.resolveConflictFn ??
+    ((tid: string, cid: string, res: SyncConflictResolution) =>
+      resolveSyncConflict(tid, cid, res));
   const recoverFn = config.recoverFn ?? recoverStuckSyncOperations;
   const getSummaryFn = config.getSummaryFn ?? getSyncSummary;
   const listOpsFn = config.listOpsFn ?? listSyncOperations;
@@ -251,6 +289,7 @@ export function createSyncScheduler(
       isAuthorized: isAuthorizedFn(),
       activeWorker: false,
       failed: 0,
+      openConflicts: 0,
     }),
     online: isOnlineFn(),
     isConfigured: isConfiguredFn(),
@@ -262,6 +301,8 @@ export function createSyncScheduler(
     failed: 0,
     total: 0,
     failedItems: [],
+    openConflicts: 0,
+    conflicts: [],
   };
 
   function emit(next: SyncSchedulerSnapshot) {
@@ -311,7 +352,14 @@ export function createSyncScheduler(
     overrides?: Partial<
       Pick<
         SyncSchedulerSnapshot,
-        "lastRunAt" | "lastTrigger" | "lastError" | "activeWorker"
+        | "lastRunAt"
+        | "lastTrigger"
+        | "lastError"
+        | "activeWorker"
+        | "lastPulledAt"
+        | "lastPullInserted"
+        | "lastPullUpdated"
+        | "lastPullError"
       >
     >,
   ): Promise<SyncSchedulerSnapshot> {
@@ -335,6 +383,7 @@ export function createSyncScheduler(
           isAuthorized,
           activeWorker: false,
           failed: snapshot.failed,
+          openConflicts: snapshot.openConflicts,
           lastError: overrides?.lastError,
         }),
         ...(overrides ?? {}),
@@ -344,10 +393,11 @@ export function createSyncScheduler(
     }
 
     try {
-      const [summary, failedOps, pendingOps] = await Promise.all([
+      const [summary, failedOps, pendingOps, openConflicts] = await Promise.all([
         getSummaryFn(tenantId),
         listOpsFn(tenantId, "failed"),
         listOpsFn(tenantId, "pending"),
+        listConflictsFn(tenantId).catch(() => [] as SyncConflictRecord[]),
       ]);
 
       if (disposed || gen !== runGeneration) return snapshot;
@@ -381,12 +431,31 @@ export function createSyncScheduler(
         lastError,
         nextRetryAt,
         failedItems: failedOps.slice(0, 20).map(toFailedItem),
+        lastPulledAt:
+          overrides && "lastPulledAt" in overrides
+            ? overrides.lastPulledAt
+            : snapshot.lastPulledAt,
+        lastPullInserted:
+          overrides && "lastPullInserted" in overrides
+            ? overrides.lastPullInserted
+            : snapshot.lastPullInserted,
+        lastPullUpdated:
+          overrides && "lastPullUpdated" in overrides
+            ? overrides.lastPullUpdated
+            : snapshot.lastPullUpdated,
+        lastPullError:
+          overrides && "lastPullError" in overrides
+            ? overrides.lastPullError
+            : snapshot.lastPullError,
+        openConflicts: openConflicts.length,
+        conflicts: openConflicts.slice(0, 25),
         state: deriveState({
           online,
           isConfigured,
           isAuthorized,
           activeWorker,
           failed: summary.failed,
+          openConflicts: openConflicts.length,
           lastError,
         }),
       };
@@ -464,6 +533,10 @@ export function createSyncScheduler(
 
       let runError: string | undefined;
       let result: SyncRunResult | null = null;
+      let pullInserted: number | undefined;
+      let pullUpdated: number | undefined;
+      let lastPulledAt: number | undefined;
+      let lastPullError: string | undefined;
 
       try {
         await recoverFn(tenantId, nowFn());
@@ -481,6 +554,32 @@ export function createSyncScheduler(
 
         if (result.errors.length > 0) {
           runError = sanitizeErrorMessage(result.errors[0].message);
+        }
+
+        const shouldRunPull =
+          Boolean(config.pullFn) || !config.syncOptions?.skipSessionCheck;
+
+        if (shouldRunPull && !disposed && gen === runGeneration && canRunSync()) {
+          try {
+            const pullResult = await pullFn(tenantId, {
+              shouldContinue: () =>
+                !disposed && gen === runGeneration && canRunSync(),
+            });
+            if (!pullResult.skippedConcurrent) {
+              pullInserted = pullResult.inserted;
+              pullUpdated = pullResult.updated;
+              lastPulledAt = nowFn();
+            }
+            if (pullResult.errors.length > 0) {
+              lastPullError = sanitizeErrorMessage(
+                `${pullResult.errors[0].collection}: ${pullResult.errors[0].message}`,
+              );
+            }
+          } catch (pullErr) {
+            lastPullError = sanitizeErrorMessage(
+              pullErr instanceof Error ? pullErr.message : String(pullErr),
+            );
+          }
         }
       } catch (err) {
         runError = sanitizeErrorMessage(
@@ -502,6 +601,10 @@ export function createSyncScheduler(
         lastRunAt: nowFn(),
         lastTrigger: reason,
         lastError: runError,
+        ...(lastPulledAt !== undefined ? { lastPulledAt } : {}),
+        ...(pullInserted !== undefined ? { lastPullInserted: pullInserted } : {}),
+        ...(pullUpdated !== undefined ? { lastPullUpdated: pullUpdated } : {}),
+        lastPullError,
       });
 
       return result;
@@ -608,6 +711,18 @@ export function createSyncScheduler(
     return updated.status === "pending";
   }
 
+  async function resolveConflict(
+    conflictId: string,
+    resolution: SyncConflictResolution,
+  ): Promise<SyncConflictRecord> {
+    if (disposed || !tenantId || !isAuthorizedFn()) {
+      throw new Error("Sync scheduler is not authorized for this store.");
+    }
+    const resolved = await resolveConflictFn(tenantId, conflictId, resolution);
+    await refreshStatus();
+    return resolved;
+  }
+
   function getSnapshot(): SyncSchedulerSnapshot {
     return snapshot;
   }
@@ -632,6 +747,7 @@ export function createSyncScheduler(
     refreshStatus,
     retryFailed,
     retryOne,
+    resolveConflict,
     getSnapshot,
     subscribe,
     isRunning,
@@ -641,6 +757,7 @@ export function createSyncScheduler(
 let activeScheduler: {
   tenantId: string;
   userId: string;
+  role: StoreRole | null;
   controller: SyncSchedulerController;
 } | null = null;
 
@@ -656,10 +773,17 @@ function notifyActiveSchedulerListeners() {
   }
 }
 
-function isProductionSessionAuthorized(tenantId: string, userId: string): boolean {
+function isProductionSessionAuthorized(
+  tenantId: string,
+  userId: string,
+  expectedRole?: StoreRole | null,
+): boolean {
   try {
     const access = getServiceAccess();
     if (access.tenantId !== tenantId || access.userId !== userId) {
+      return false;
+    }
+    if (expectedRole && access.role !== expectedRole) {
       return false;
     }
     if (auth && auth.currentUser && auth.currentUser.uid !== userId) {
@@ -679,15 +803,24 @@ function isProductionSessionAuthorized(tenantId: string, userId: string): boolea
 export function startTenantSyncScheduler(
   tenantId: string,
   userId: string,
-  options?: { intervalMs?: number },
+  options?: { intervalMs?: number; role?: StoreRole | null },
 ): SyncSchedulerController {
   const cleanTenantId = tenantId.trim();
   const cleanUserId = userId.trim();
+  let currentRole: StoreRole | null = options?.role ?? null;
+  if (!currentRole) {
+    try {
+      currentRole = getServiceAccess().role;
+    } catch {
+      currentRole = null;
+    }
+  }
 
   if (
     activeScheduler &&
     activeScheduler.tenantId === cleanTenantId &&
     activeScheduler.userId === cleanUserId &&
+    activeScheduler.role === currentRole &&
     activeScheduler.controller.isRunning()
   ) {
     return activeScheduler.controller;
@@ -702,13 +835,15 @@ export function startTenantSyncScheduler(
     tenantId: cleanTenantId,
     userId: cleanUserId,
     intervalMs: options?.intervalMs ?? DEFAULT_INTERVAL_MS,
-    isAuthorizedFn: () => isProductionSessionAuthorized(cleanTenantId, cleanUserId),
+    isAuthorizedFn: () =>
+      isProductionSessionAuthorized(cleanTenantId, cleanUserId, currentRole),
     isConfiguredFn: () => firebaseConfigured && Boolean(firestore),
   });
 
   activeScheduler = {
     tenantId: cleanTenantId,
     userId: cleanUserId,
+    role: currentRole,
     controller,
   };
   notifyActiveSchedulerListeners();

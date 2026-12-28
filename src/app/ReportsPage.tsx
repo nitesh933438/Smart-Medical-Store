@@ -66,6 +66,9 @@ import {
   type TrialBalanceReport,
 } from "../database/local/financialReportsService";
 import { buildSafeCsv } from "../utils/csv";
+import { REPORTS_DICT } from "../utils/i18nFinanceReports";
+import { useModuleT } from "../utils/useAppLang";
+import { logAndLocalizeError } from "../utils/errorLocalization";
 
 import type {
   CustomerRecord,
@@ -108,29 +111,29 @@ export type FinancialReportKey =
 
 const FINANCIAL_REPORT_CATALOG: Array<{
   key: FinancialReportKey;
-  group: string;
-  label: string;
+  groupKey: keyof typeof REPORTS_DICT;
+  labelKey: keyof typeof REPORTS_DICT;
 }> = [
-  { key: "pnl", group: "Core Statements", label: "1. Profit & Loss" },
-  { key: "balance_sheet", group: "Core Statements", label: "2. Balance Sheet" },
-  { key: "trial_balance", group: "Core Statements", label: "3. Trial Balance" },
-  { key: "cash_flow", group: "Core Statements", label: "6. Cash Flow Statement" },
-  { key: "cash_book", group: "Books & Ledgers", label: "4. Cash Book" },
-  { key: "bank_book", group: "Books & Ledgers", label: "5. Bank Book" },
-  { key: "general_ledger", group: "Books & Ledgers", label: "7. General Ledger" },
-  { key: "account_ledger", group: "Books & Ledgers", label: "8. Account Ledger" },
-  { key: "customer_outstanding", group: "Parties & Ageing", label: "9. Customer Outstanding" },
-  { key: "supplier_outstanding", group: "Parties & Ageing", label: "10. Supplier Outstanding" },
-  { key: "receivables_ageing", group: "Parties & Ageing", label: "11. Receivables Ageing" },
-  { key: "payables_ageing", group: "Parties & Ageing", label: "12. Payables Ageing" },
-  { key: "daily_summary", group: "Operations & Margin", label: "13. Daily Sales & Purchase" },
-  { key: "gross_profit", group: "Operations & Margin", label: "14. Gross Profit & Margin" },
-  { key: "expense_summary", group: "Operations & Margin", label: "15. Expense Summary" },
-  { key: "payment_collection", group: "Operations & Margin", label: "20. Payment & Collection" },
-  { key: "stock_valuation", group: "Inventory & Tax", label: "16. Stock Valuation" },
-  { key: "stock_movement", group: "Inventory & Tax", label: "17. Stock Movement" },
-  { key: "gst_hsn", group: "Inventory & Tax", label: "18. GST & HSN Summary" },
-  { key: "credit_debit_notes", group: "Inventory & Tax", label: "19. Credit/Debit Notes" },
+  { key: "pnl", groupKey: "grpCoreStatements", labelKey: "rep_pnl" },
+  { key: "balance_sheet", groupKey: "grpCoreStatements", labelKey: "rep_balance_sheet" },
+  { key: "trial_balance", groupKey: "grpCoreStatements", labelKey: "rep_trial_balance" },
+  { key: "cash_flow", groupKey: "grpCoreStatements", labelKey: "rep_cash_flow" },
+  { key: "cash_book", groupKey: "grpBooksLedgers", labelKey: "rep_cash_book" },
+  { key: "bank_book", groupKey: "grpBooksLedgers", labelKey: "rep_bank_book" },
+  { key: "general_ledger", groupKey: "grpBooksLedgers", labelKey: "rep_general_ledger" },
+  { key: "account_ledger", groupKey: "grpBooksLedgers", labelKey: "rep_account_ledger" },
+  { key: "customer_outstanding", groupKey: "grpPartiesAgeing", labelKey: "rep_customer_outstanding" },
+  { key: "supplier_outstanding", groupKey: "grpPartiesAgeing", labelKey: "rep_supplier_outstanding" },
+  { key: "receivables_ageing", groupKey: "grpPartiesAgeing", labelKey: "rep_receivables_ageing" },
+  { key: "payables_ageing", groupKey: "grpPartiesAgeing", labelKey: "rep_payables_ageing" },
+  { key: "daily_summary", groupKey: "grpOpsMargin", labelKey: "rep_daily_summary" },
+  { key: "gross_profit", groupKey: "grpOpsMargin", labelKey: "rep_gross_profit" },
+  { key: "expense_summary", groupKey: "grpOpsMargin", labelKey: "rep_expense_summary" },
+  { key: "payment_collection", groupKey: "grpOpsMargin", labelKey: "rep_payment_collection" },
+  { key: "stock_valuation", groupKey: "grpInventoryTax", labelKey: "rep_stock_valuation" },
+  { key: "stock_movement", groupKey: "grpInventoryTax", labelKey: "rep_stock_movement" },
+  { key: "gst_hsn", groupKey: "grpInventoryTax", labelKey: "rep_gst_hsn" },
+  { key: "credit_debit_notes", groupKey: "grpInventoryTax", labelKey: "rep_credit_debit_notes" },
 ];
 
 type LoadedReportPayload =
@@ -158,18 +161,19 @@ type LoadedReportPayload =
 const expenseCategories: {
   value: ExpenseCategory;
   label: string;
+  labelKey: keyof typeof REPORTS_DICT;
 }[] = [
-  { value: "rent", label: "Shop rent" },
-  { value: "salary", label: "Staff salary" },
-  { value: "electricity", label: "Electricity" },
-  { value: "transport", label: "Transport" },
-  { value: "maintenance", label: "Maintenance" },
-  { value: "office_supplies", label: "Office supplies" },
-  { value: "other", label: "Other" },
+  { value: "rent", label: "Shop rent", labelKey: "expRent" },
+  { value: "salary", label: "Staff salary", labelKey: "expSalary" },
+  { value: "electricity", label: "Electricity", labelKey: "expElectricity" },
+  { value: "transport", label: "Transport", labelKey: "expTransport" },
+  { value: "maintenance", label: "Maintenance", labelKey: "expMaintenance" },
+  { value: "office_supplies", label: "Office supplies", labelKey: "expOfficeSupplies" },
+  { value: "other", label: "Other", labelKey: "expOther" },
 ];
 
-function formatMoney(paise: number): string {
-  return (paise / 100).toLocaleString("en-IN", {
+function formatMoney(paise: number, locale = "en-IN"): string {
+  return (paise / 100).toLocaleString(locale, {
     style: "currency",
     currency: "INR",
     maximumFractionDigits: 2,
@@ -462,6 +466,31 @@ function buildFinancialSuiteCsv(payload: LoadedReportPayload): string {
 }
 
 export default function ReportsPage() {
+  const { lang, tx } = useModuleT(REPORTS_DICT);
+  const locale = lang === "hi" ? "hi-IN" : "en-IN";
+  const fmtMoney = (paise: number) => formatMoney(paise, locale);
+  const getLocalizedCategoryLabel = (category: ExpenseCategory): string => {
+    const found = expenseCategories.find((item) => item.value === category);
+    return found ? tx(found.labelKey) : category;
+  };
+  const paymentMethodLabel = (method: string): string => {
+    const norm = method.toLowerCase().replace(/\s+/g, "_");
+    switch (norm) {
+      case "cash":
+        return tx("methodCash");
+      case "upi":
+        return tx("methodUpi");
+      case "card":
+        return tx("methodCard");
+      case "bank_transfer":
+        return tx("methodBankTransfer");
+      case "credit":
+        return tx("methodCredit");
+      default:
+        return method;
+    }
+  };
+
   const { access } = useStoreAccess();
   const tenantId = access.tenantId;
 
@@ -562,12 +591,12 @@ export default function ReportsPage() {
       }
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Unable to load reports.",
+        logAndLocalizeError("ReportsPage.loadReports", err, lang, tx("errLoadReports")),
       );
     } finally {
       setLoading(false);
     }
-  }, [tenantId, access.role, filterAccountId]);
+  }, [tenantId, access.role, filterAccountId, tx]);
 
   useEffect(() => {
     void loadReports();
@@ -704,7 +733,7 @@ export default function ReportsPage() {
           break;
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to load selected financial report.");
+      setError(logAndLocalizeError("ReportsPage.loadSelected", err, lang, tx("errLoadSelected")));
     } finally {
       setReportLoading(false);
     }
@@ -719,6 +748,7 @@ export default function ReportsPage() {
     filterSupplierId,
     filterPaymentMethod,
     accounts,
+    tx,
   ]);
 
   useEffect(() => {
@@ -928,10 +958,10 @@ export default function ReportsPage() {
       .sort((a, b) => b[0] - a[0])
       .slice(0, 10)
       .map(([timestamp, amount]) => [
-        new Date(timestamp).toLocaleDateString("en-IN"),
+        new Date(timestamp).toLocaleDateString(locale),
         amount,
       ] as const);
-  }, [filteredSales]);
+  }, [filteredSales, locale]);
 
   const exportSales = () => {
     downloadCsv(
@@ -966,10 +996,10 @@ export default function ReportsPage() {
 
   function renderFinancialReportBody() {
     if (reportLoading) {
-      return <div className="reports-loading">Generating report from double-entry ledger...</div>;
+      return <div className="reports-loading">{tx("loadingGenerating")}</div>;
     }
     if (!reportPayload) {
-      return <div className="reports-empty">Select a report and date period.</div>;
+      return <div className="reports-empty">{tx("emptySelectReport")}</div>;
     }
 
     switch (reportPayload.key) {
@@ -978,22 +1008,22 @@ export default function ReportsPage() {
         return (
           <div className="reports-suite-body">
             <div className="reports-suite-metrics">
-              <div><span>Net Income</span><strong className="num">{formatMoney(r.netIncomePaise)}</strong></div>
-              <div><span>COGS</span><strong className="num">{formatMoney(r.cogsPaise)}</strong></div>
-              <div><span>Gross Profit ({(r.grossMarginBps / 100).toFixed(1)}%)</span><strong className="num">{formatMoney(r.grossProfitPaise)}</strong></div>
-              <div><span>Net Profit ({(r.netMarginBps / 100).toFixed(1)}%)</span><strong className="num">{formatMoney(r.netProfitPaise)}</strong></div>
+              <div><span>{tx("mNetIncome")}</span><strong className="num">{fmtMoney(r.netIncomePaise)}</strong></div>
+              <div><span>{tx("colCogs")}</span><strong className="num">{fmtMoney(r.cogsPaise)}</strong></div>
+              <div><span>{tx("mGrossProfitPct", { pct: (r.grossMarginBps / 100).toFixed(1) })}</span><strong className="num">{fmtMoney(r.grossProfitPaise)}</strong></div>
+              <div><span>{tx("mNetProfitPct", { pct: (r.netMarginBps / 100).toFixed(1) })}</span><strong className="num">{fmtMoney(r.netProfitPaise)}</strong></div>
             </div>
             <table className="reports-fin-table">
-              <thead><tr><th>Section</th><th>Code</th><th>Account</th><th className="num">Amount (₹)</th></tr></thead>
+              <thead><tr><th>{tx("colSection")}</th><th>{tx("colCode")}</th><th>{tx("colAccount")}</th><th className="num">{tx("colAmountInr")}</th></tr></thead>
               <tbody>
                 {r.incomeLines.map((l) => (
-                  <tr key={l.accountId}><td>Income</td><td>{l.code}</td><td>{l.name}</td><td className="num">{formatMoney(l.netAmountPaise)}</td></tr>
+                  <tr key={l.accountId}><td>{tx("secIncome")}</td><td>{l.code}</td><td>{l.name}</td><td className="num">{fmtMoney(l.netAmountPaise)}</td></tr>
                 ))}
                 {r.cogsLines.map((l) => (
-                  <tr key={l.accountId}><td>COGS</td><td>{l.code}</td><td>{l.name}</td><td className="num">{formatMoney(l.netAmountPaise)}</td></tr>
+                  <tr key={l.accountId}><td>{tx("colCogs")}</td><td>{l.code}</td><td>{l.name}</td><td className="num">{fmtMoney(l.netAmountPaise)}</td></tr>
                 ))}
                 {r.expenseLines.map((l) => (
-                  <tr key={l.accountId}><td>Expense</td><td>{l.code}</td><td>{l.name}</td><td className="num">{formatMoney(l.netAmountPaise)}</td></tr>
+                  <tr key={l.accountId}><td>{tx("secExpense")}</td><td>{l.code}</td><td>{l.name}</td><td className="num">{fmtMoney(l.netAmountPaise)}</td></tr>
                 ))}
               </tbody>
             </table>
@@ -1006,24 +1036,24 @@ export default function ReportsPage() {
         return (
           <div className="reports-suite-body">
             <div className="reports-suite-metrics">
-              <div><span>Total Assets</span><strong className="num">{formatMoney(r.totalAssetsPaise)}</strong></div>
-              <div><span>Total Liabilities</span><strong className="num">{formatMoney(r.totalLiabilitiesPaise)}</strong></div>
-              <div><span>Total Equity (incl. Retained Earnings)</span><strong className="num">{formatMoney(r.totalEquityPaise)}</strong></div>
-              <div><span>Equilibrium Check</span><strong>{r.isBalanced ? "Balanced (Diff ₹0)" : `Variance ${formatMoney(r.differencePaise)}`}</strong></div>
+              <div><span>{tx("mTotalAssets")}</span><strong className="num">{fmtMoney(r.totalAssetsPaise)}</strong></div>
+              <div><span>{tx("mTotalLiabilities")}</span><strong className="num">{fmtMoney(r.totalLiabilitiesPaise)}</strong></div>
+              <div><span>{tx("mTotalEquity")}</span><strong className="num">{fmtMoney(r.totalEquityPaise)}</strong></div>
+              <div><span>{tx("mEquilibriumCheck")}</span><strong>{r.isBalanced ? tx("mBalancedZero") : tx("mVariance", { amount: fmtMoney(r.differencePaise) })}</strong></div>
             </div>
             <table className="reports-fin-table">
-              <thead><tr><th>Side</th><th>Code</th><th>Account</th><th className="num">Balance (₹)</th></tr></thead>
+              <thead><tr><th>{tx("colSide")}</th><th>{tx("colCode")}</th><th>{tx("colAccount")}</th><th className="num">{tx("colBalanceInr")}</th></tr></thead>
               <tbody>
                 {r.assets.map((l) => (
-                  <tr key={l.accountId}><td>Asset</td><td>{l.code}</td><td>{l.name}</td><td className="num">{formatMoney(l.balancePaise)}</td></tr>
+                  <tr key={l.accountId}><td>{tx("secAsset")}</td><td>{l.code}</td><td>{l.name}</td><td className="num">{fmtMoney(l.balancePaise)}</td></tr>
                 ))}
                 {r.liabilities.map((l) => (
-                  <tr key={l.accountId}><td>Liability</td><td>{l.code}</td><td>{l.name}</td><td className="num">{formatMoney(l.balancePaise)}</td></tr>
+                  <tr key={l.accountId}><td>{tx("secLiability")}</td><td>{l.code}</td><td>{l.name}</td><td className="num">{fmtMoney(l.balancePaise)}</td></tr>
                 ))}
                 {r.equity.map((l) => (
-                  <tr key={l.accountId}><td>Equity</td><td>{l.code}</td><td>{l.name}</td><td className="num">{formatMoney(l.balancePaise)}</td></tr>
+                  <tr key={l.accountId}><td>{tx("secEquity")}</td><td>{l.code}</td><td>{l.name}</td><td className="num">{fmtMoney(l.balancePaise)}</td></tr>
                 ))}
-                <tr><td>Equity</td><td>RE</td><td>Retained Earnings (Net Income − Expenses)</td><td className="num">{formatMoney(r.retainedEarningsPaise)}</td></tr>
+                <tr><td>{tx("secEquity")}</td><td>RE</td><td>{tx("retainedEarningsRow")}</td><td className="num">{fmtMoney(r.retainedEarningsPaise)}</td></tr>
               </tbody>
             </table>
           </div>
@@ -1035,23 +1065,23 @@ export default function ReportsPage() {
         return (
           <div className="reports-suite-body">
             <div className="reports-suite-metrics">
-              <div><span>Opening Dr / Cr</span><strong className="num">{formatMoney(r.totalOpeningDebitPaise)} / {formatMoney(r.totalOpeningCreditPaise)}</strong></div>
-              <div><span>Period Dr / Cr</span><strong className="num">{formatMoney(r.totalPeriodDebitPaise)} / {formatMoney(r.totalPeriodCreditPaise)}</strong></div>
-              <div><span>Closing Dr / Cr</span><strong className="num">{formatMoney(r.totalClosingDebitPaise)} / {formatMoney(r.totalClosingCreditPaise)}</strong></div>
-              <div><span>Status</span><strong>{r.isBalanced ? "Balanced" : "Out of Balance"}</strong></div>
+              <div><span>{tx("mOpeningDrCr")}</span><strong className="num">{fmtMoney(r.totalOpeningDebitPaise)} / {fmtMoney(r.totalOpeningCreditPaise)}</strong></div>
+              <div><span>{tx("mPeriodDrCr")}</span><strong className="num">{fmtMoney(r.totalPeriodDebitPaise)} / {fmtMoney(r.totalPeriodCreditPaise)}</strong></div>
+              <div><span>{tx("mClosingDrCr")}</span><strong className="num">{fmtMoney(r.totalClosingDebitPaise)} / {fmtMoney(r.totalClosingCreditPaise)}</strong></div>
+              <div><span>{tx("colStatus")}</span><strong>{r.isBalanced ? tx("mBalanced") : tx("mOutOfBalance")}</strong></div>
             </div>
             <table className="reports-fin-table">
-              <thead><tr><th>Code</th><th>Account</th><th className="num">Open Dr</th><th className="num">Open Cr</th><th className="num">Period Dr</th><th className="num">Period Cr</th><th className="num">Close Dr</th><th className="num">Close Cr</th></tr></thead>
+              <thead><tr><th>{tx("colCode")}</th><th>{tx("colAccount")}</th><th className="num">{tx("colOpenDr")}</th><th className="num">{tx("colOpenCr")}</th><th className="num">{tx("colPeriodDr")}</th><th className="num">{tx("colPeriodCr")}</th><th className="num">{tx("colCloseDr")}</th><th className="num">{tx("colCloseCr")}</th></tr></thead>
               <tbody>
                 {r.rows.map((row) => (
                   <tr key={row.accountId}>
                     <td>{row.code}</td><td>{row.name}</td>
-                    <td className="num">{formatMoney(row.openingDebitPaise)}</td>
-                    <td className="num">{formatMoney(row.openingCreditPaise)}</td>
-                    <td className="num">{formatMoney(row.periodDebitPaise)}</td>
-                    <td className="num">{formatMoney(row.periodCreditPaise)}</td>
-                    <td className="num">{formatMoney(row.closingDebitPaise)}</td>
-                    <td className="num">{formatMoney(row.closingCreditPaise)}</td>
+                    <td className="num">{fmtMoney(row.openingDebitPaise)}</td>
+                    <td className="num">{fmtMoney(row.openingCreditPaise)}</td>
+                    <td className="num">{fmtMoney(row.periodDebitPaise)}</td>
+                    <td className="num">{fmtMoney(row.periodCreditPaise)}</td>
+                    <td className="num">{fmtMoney(row.closingDebitPaise)}</td>
+                    <td className="num">{fmtMoney(row.closingCreditPaise)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1067,20 +1097,20 @@ export default function ReportsPage() {
         return (
           <div className="reports-suite-body">
             <div className="reports-suite-metrics">
-              <div><span>Account</span><strong>{r.account.code} · {r.account.name}</strong></div>
-              <div><span>Opening Balance</span><strong className="num">{formatMoney(r.openingBalancePaise)}</strong></div>
-              <div><span>Period Dr / Cr</span><strong className="num">{formatMoney(r.totalDebitPaise)} / {formatMoney(r.totalCreditPaise)}</strong></div>
-              <div><span>Closing Balance</span><strong className="num">{formatMoney(r.closingBalancePaise)}</strong></div>
+              <div><span>{tx("colAccount")}</span><strong>{r.account.code} · {r.account.name}</strong></div>
+              <div><span>{tx("mOpeningBalance")}</span><strong className="num">{fmtMoney(r.openingBalancePaise)}</strong></div>
+              <div><span>{tx("mPeriodDrCr")}</span><strong className="num">{fmtMoney(r.totalDebitPaise)} / {fmtMoney(r.totalCreditPaise)}</strong></div>
+              <div><span>{tx("mClosingBalance")}</span><strong className="num">{fmtMoney(r.closingBalancePaise)}</strong></div>
             </div>
             <table className="reports-fin-table">
-              <thead><tr><th>Date</th><th>Voucher</th><th>Narration</th><th className="num">Debit</th><th className="num">Credit</th><th className="num">Balance</th></tr></thead>
+              <thead><tr><th>{tx("colDate")}</th><th>{tx("colVoucher")}</th><th>{tx("colNarration")}</th><th className="num">{tx("colDebit")}</th><th className="num">{tx("colCredit")}</th><th className="num">{tx("colBalance")}</th></tr></thead>
               <tbody>
                 {r.rows.map((row, idx) => (
                   <tr key={`${row.journalEntryId}-${idx}`}>
                     <td>{row.entryDate}</td><td>{row.entryNumber}</td><td>{row.narration}</td>
-                    <td className="num">{formatMoney(row.debitPaise)}</td>
-                    <td className="num">{formatMoney(row.creditPaise)}</td>
-                    <td className="num">{formatMoney(row.runningBalancePaise)}</td>
+                    <td className="num">{fmtMoney(row.debitPaise)}</td>
+                    <td className="num">{fmtMoney(row.creditPaise)}</td>
+                    <td className="num">{fmtMoney(row.runningBalancePaise)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1094,20 +1124,20 @@ export default function ReportsPage() {
         return (
           <div className="reports-suite-body">
             <div className="reports-suite-metrics">
-              <div><span>Opening Cash & Bank</span><strong className="num">{formatMoney(r.openingCashAndBankPaise)}</strong></div>
-              <div><span>Operating Net Flow</span><strong className="num">{formatMoney(r.netOperatingCashFlowPaise)}</strong></div>
-              <div><span>Financing Net Flow</span><strong className="num">{formatMoney(r.netFinancingCashFlowPaise)}</strong></div>
-              <div><span>Closing Cash & Bank</span><strong className="num">{formatMoney(r.closingCashAndBankPaise)}</strong></div>
+              <div><span>{tx("mOpeningCashBank")}</span><strong className="num">{fmtMoney(r.openingCashAndBankPaise)}</strong></div>
+              <div><span>{tx("mOperatingNetFlow")}</span><strong className="num">{fmtMoney(r.netOperatingCashFlowPaise)}</strong></div>
+              <div><span>{tx("mFinancingNetFlow")}</span><strong className="num">{fmtMoney(r.netFinancingCashFlowPaise)}</strong></div>
+              <div><span>{tx("mClosingCashBank")}</span><strong className="num">{fmtMoney(r.closingCashAndBankPaise)}</strong></div>
             </div>
             <table className="reports-fin-table">
-              <thead><tr><th>Category</th><th>Activity</th><th className="num">Inflow</th><th className="num">Outflow</th><th className="num">Net</th></tr></thead>
+              <thead><tr><th>{tx("colCategory")}</th><th>{tx("colActivity")}</th><th className="num">{tx("colInflow")}</th><th className="num">{tx("colOutflow")}</th><th className="num">{tx("colNet")}</th></tr></thead>
               <tbody>
                 {[...r.operatingLines, ...r.financingLines].map((l, idx) => (
                   <tr key={idx}>
                     <td>{l.category}</td><td>{l.label}</td>
-                    <td className="num">{formatMoney(l.inflowPaise)}</td>
-                    <td className="num">{formatMoney(l.outflowPaise)}</td>
-                    <td className="num">{formatMoney(l.netPaise)}</td>
+                    <td className="num">{fmtMoney(l.inflowPaise)}</td>
+                    <td className="num">{fmtMoney(l.outflowPaise)}</td>
+                    <td className="num">{fmtMoney(l.netPaise)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1121,19 +1151,19 @@ export default function ReportsPage() {
         return (
           <div className="reports-suite-body">
             <div className="reports-suite-metrics">
-              <div><span>Lines</span><strong>{r.rows.length}</strong></div>
-              <div><span>Total Debits</span><strong className="num">{formatMoney(r.totalDebitPaise)}</strong></div>
-              <div><span>Total Credits</span><strong className="num">{formatMoney(r.totalCreditPaise)}</strong></div>
-              <div><span>Status</span><strong>{r.isBalanced ? "Balanced" : "Filtered"}</strong></div>
+              <div><span>{tx("mLines")}</span><strong>{r.rows.length}</strong></div>
+              <div><span>{tx("mTotalDebits")}</span><strong className="num">{fmtMoney(r.totalDebitPaise)}</strong></div>
+              <div><span>{tx("mTotalCredits")}</span><strong className="num">{fmtMoney(r.totalCreditPaise)}</strong></div>
+              <div><span>{tx("colStatus")}</span><strong>{r.isBalanced ? tx("mBalanced") : tx("mFiltered")}</strong></div>
             </div>
             <table className="reports-fin-table">
-              <thead><tr><th>Date</th><th>Voucher</th><th>Account</th><th>Narration</th><th className="num">Debit</th><th className="num">Credit</th></tr></thead>
+              <thead><tr><th>{tx("colDate")}</th><th>{tx("colVoucher")}</th><th>{tx("colAccount")}</th><th>{tx("colNarration")}</th><th className="num">{tx("colDebit")}</th><th className="num">{tx("colCredit")}</th></tr></thead>
               <tbody>
                 {r.rows.map((row, idx) => (
                   <tr key={`${row.entryId}-${idx}`}>
                     <td>{row.entryDate}</td><td>{row.entryNumber}</td><td>{row.accountCode} · {row.accountName}</td><td>{row.narration}</td>
-                    <td className="num">{formatMoney(row.debitPaise)}</td>
-                    <td className="num">{formatMoney(row.creditPaise)}</td>
+                    <td className="num">{fmtMoney(row.debitPaise)}</td>
+                    <td className="num">{fmtMoney(row.creditPaise)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1148,21 +1178,21 @@ export default function ReportsPage() {
         return (
           <div className="reports-suite-body">
             <div className="reports-suite-metrics">
-              <div><span>Parties</span><strong>{r.rows.length}</strong></div>
-              <div><span>Opening Due</span><strong className="num">{formatMoney(r.totalOpeningOutstandingPaise)}</strong></div>
-              <div><span>Invoice Due</span><strong className="num">{formatMoney(r.totalInvoiceOutstandingPaise)}</strong></div>
-              <div><span>Net Outstanding</span><strong className="num">{formatMoney(r.totalNetOutstandingPaise)}</strong></div>
+              <div><span>{tx("mParties")}</span><strong>{r.rows.length}</strong></div>
+              <div><span>{tx("colOpeningDue")}</span><strong className="num">{fmtMoney(r.totalOpeningOutstandingPaise)}</strong></div>
+              <div><span>{tx("colInvoiceDue")}</span><strong className="num">{fmtMoney(r.totalInvoiceOutstandingPaise)}</strong></div>
+              <div><span>{tx("colNetOutstanding")}</span><strong className="num">{fmtMoney(r.totalNetOutstandingPaise)}</strong></div>
             </div>
             <table className="reports-fin-table">
-              <thead><tr><th>Party</th><th>Phone</th><th className="num">Opening Due</th><th className="num">Invoice Due</th><th className="num">Advances</th><th className="num">Net Outstanding</th></tr></thead>
+              <thead><tr><th>{tx("colParty")}</th><th>{tx("colPhone")}</th><th className="num">{tx("colOpeningDue")}</th><th className="num">{tx("colInvoiceDue")}</th><th className="num">{tx("colAdvances")}</th><th className="num">{tx("colNetOutstanding")}</th></tr></thead>
               <tbody>
                 {r.rows.map((row) => (
                   <tr key={row.partyId}>
                     <td>{row.partyName}</td><td>{row.phone}</td>
-                    <td className="num">{formatMoney(row.openingOutstandingPaise)}</td>
-                    <td className="num">{formatMoney(row.invoiceOutstandingPaise)}</td>
-                    <td className="num">{formatMoney(row.unallocatedAdvancePaise)}</td>
-                    <td className="num">{formatMoney(row.netOutstandingPaise)}</td>
+                    <td className="num">{fmtMoney(row.openingOutstandingPaise)}</td>
+                    <td className="num">{fmtMoney(row.invoiceOutstandingPaise)}</td>
+                    <td className="num">{fmtMoney(row.unallocatedAdvancePaise)}</td>
+                    <td className="num">{fmtMoney(row.netOutstandingPaise)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1177,20 +1207,20 @@ export default function ReportsPage() {
         return (
           <div className="reports-suite-body">
             <div className="reports-suite-metrics">
-              <div><span>0–30 Days</span><strong className="num">{formatMoney(r.bucket0To30Paise)}</strong></div>
-              <div><span>31–60 Days</span><strong className="num">{formatMoney(r.bucket31To60Paise)}</strong></div>
-              <div><span>61–90 Days</span><strong className="num">{formatMoney(r.bucket61To90Paise)}</strong></div>
-              <div><span>90+ Days</span><strong className="num">{formatMoney(r.bucket90PlusPaise)}</strong></div>
-              <div><span>Less Advances / Net Due</span><strong className="num">−{formatMoney(r.unallocatedAdvancePaise)} / {formatMoney(r.totalDuePaise)}</strong></div>
+              <div><span>{tx("mBucket0To30")}</span><strong className="num">{fmtMoney(r.bucket0To30Paise)}</strong></div>
+              <div><span>{tx("mBucket31To60")}</span><strong className="num">{fmtMoney(r.bucket31To60Paise)}</strong></div>
+              <div><span>{tx("mBucket61To90")}</span><strong className="num">{fmtMoney(r.bucket61To90Paise)}</strong></div>
+              <div><span>{tx("mBucket90Plus")}</span><strong className="num">{fmtMoney(r.bucket90PlusPaise)}</strong></div>
+              <div><span>{tx("mLessAdvancesNetDue")}</span><strong className="num">−{fmtMoney(r.unallocatedAdvancePaise)} / {fmtMoney(r.totalDuePaise)}</strong></div>
             </div>
             <table className="reports-fin-table">
-              <thead><tr><th>Invoice</th><th>Date</th><th>Party</th><th className="num">Total</th><th className="num">Due</th><th>Age</th><th>Bucket</th></tr></thead>
+              <thead><tr><th>{tx("colInvoice")}</th><th>{tx("colDate")}</th><th>{tx("colParty")}</th><th className="num">{tx("colTotal")}</th><th className="num">{tx("colDue")}</th><th>{tx("colAge")}</th><th>{tx("colBucket")}</th></tr></thead>
               <tbody>
                 {r.rows.map((row) => (
                   <tr key={row.invoiceId}>
                     <td>{row.invoiceNumber}</td><td>{row.invoiceDate}</td><td>{row.partyName}</td>
-                    <td className="num">{formatMoney(row.totalPaise)}</td>
-                    <td className="num">{formatMoney(row.duePaise)}</td>
+                    <td className="num">{fmtMoney(row.totalPaise)}</td>
+                    <td className="num">{fmtMoney(row.duePaise)}</td>
                     <td>{row.ageDays}d</td><td>{row.bucket.replace("_", "-")}</td>
                   </tr>
                 ))}
@@ -1205,22 +1235,22 @@ export default function ReportsPage() {
         return (
           <div className="reports-suite-body">
             <div className="reports-suite-metrics">
-              <div><span>Total Sales</span><strong className="num">{formatMoney(r.totalSalesPaise)}</strong></div>
-              <div><span>Sales Returns</span><strong className="num">{formatMoney(r.totalSalesReturnsPaise)}</strong></div>
-              <div><span>Total Purchases</span><strong className="num">{formatMoney(r.totalPurchasesPaise)}</strong></div>
-              <div><span>Purchase Returns</span><strong className="num">{formatMoney(r.totalPurchaseReturnsPaise)}</strong></div>
+              <div><span>{tx("mTotalSales")}</span><strong className="num">{fmtMoney(r.totalSalesPaise)}</strong></div>
+              <div><span>{tx("mSalesReturns")}</span><strong className="num">{fmtMoney(r.totalSalesReturnsPaise)}</strong></div>
+              <div><span>{tx("mTotalPurchases")}</span><strong className="num">{fmtMoney(r.totalPurchasesPaise)}</strong></div>
+              <div><span>{tx("mPurchaseReturns")}</span><strong className="num">{fmtMoney(r.totalPurchaseReturnsPaise)}</strong></div>
             </div>
             <table className="reports-fin-table">
-              <thead><tr><th>Date</th><th className="num">Sales</th><th className="num">S.Returns</th><th className="num">Purchases</th><th className="num">P.Returns</th><th className="num">Net</th></tr></thead>
+              <thead><tr><th>{tx("colDate")}</th><th className="num">{tx("colSales")}</th><th className="num">{tx("colSReturns")}</th><th className="num">{tx("colPurchases")}</th><th className="num">{tx("colPReturns")}</th><th className="num">{tx("colNet")}</th></tr></thead>
               <tbody>
                 {r.rows.map((row) => (
                   <tr key={row.dateKey}>
                     <td>{row.dateKey}</td>
-                    <td className="num">{formatMoney(row.salesTotalPaise)} ({row.salesCount})</td>
-                    <td className="num">{formatMoney(row.salesReturnsPaise)}</td>
-                    <td className="num">{formatMoney(row.purchasesTotalPaise)} ({row.purchasesCount})</td>
-                    <td className="num">{formatMoney(row.purchaseReturnsPaise)}</td>
-                    <td className="num">{formatMoney(row.netSalesMinusPurchasesPaise)}</td>
+                    <td className="num">{fmtMoney(row.salesTotalPaise)} ({row.salesCount})</td>
+                    <td className="num">{fmtMoney(row.salesReturnsPaise)}</td>
+                    <td className="num">{fmtMoney(row.purchasesTotalPaise)} ({row.purchasesCount})</td>
+                    <td className="num">{fmtMoney(row.purchaseReturnsPaise)}</td>
+                    <td className="num">{fmtMoney(row.netSalesMinusPurchasesPaise)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1234,21 +1264,21 @@ export default function ReportsPage() {
         return (
           <div className="reports-suite-body">
             <div className="reports-suite-metrics">
-              <div><span>Net Revenue Excl Tax</span><strong className="num">{formatMoney(r.totalRevenueExclTaxPaise)}</strong></div>
-              <div><span>COGS</span><strong className="num">{formatMoney(r.totalCogsPaise)}</strong></div>
-              <div><span>Gross Profit</span><strong className="num">{formatMoney(r.totalGrossProfitPaise)}</strong></div>
-              <div><span>Overall Margin</span><strong>{(r.overallMarginBps / 100).toFixed(2)}%</strong></div>
+              <div><span>{tx("mNetRevenueExclTax")}</span><strong className="num">{fmtMoney(r.totalRevenueExclTaxPaise)}</strong></div>
+              <div><span>{tx("colCogs")}</span><strong className="num">{fmtMoney(r.totalCogsPaise)}</strong></div>
+              <div><span>{tx("colGrossProfit")}</span><strong className="num">{fmtMoney(r.totalGrossProfitPaise)}</strong></div>
+              <div><span>{tx("mOverallMargin")}</span><strong>{(r.overallMarginBps / 100).toFixed(2)}%</strong></div>
             </div>
             <table className="reports-fin-table">
-              <thead><tr><th>Medicine</th><th className="num">Net Qty</th><th className="num">Revenue</th><th className="num">COGS</th><th className="num">Gross Profit</th><th className="num">Margin</th></tr></thead>
+              <thead><tr><th>{tx("colMedicine")}</th><th className="num">{tx("colNetQty")}</th><th className="num">{tx("colRevenue")}</th><th className="num">{tx("colCogs")}</th><th className="num">{tx("colGrossProfit")}</th><th className="num">{tx("colMargin")}</th></tr></thead>
               <tbody>
                 {r.rows.map((row) => (
                   <tr key={row.medicineId}>
                     <td>{row.medicineName}</td>
                     <td className="num">{row.netQuantity}</td>
-                    <td className="num">{formatMoney(row.netRevenueExclTaxPaise)}</td>
-                    <td className="num">{formatMoney(row.netCogsPaise)}</td>
-                    <td className="num">{formatMoney(row.grossProfitPaise)}</td>
+                    <td className="num">{fmtMoney(row.netRevenueExclTaxPaise)}</td>
+                    <td className="num">{fmtMoney(row.netCogsPaise)}</td>
+                    <td className="num">{fmtMoney(row.grossProfitPaise)}</td>
                     <td className="num">{(row.marginBps / 100).toFixed(1)}%</td>
                   </tr>
                 ))}
@@ -1263,16 +1293,16 @@ export default function ReportsPage() {
         return (
           <div className="reports-suite-body">
             <div className="reports-suite-metrics">
-              <div><span>Expenses Total</span><strong className="num">{formatMoney(r.totalExpensesPaise)}</strong></div>
-              <div><span>Ledger Posted Total</span><strong className="num">{formatMoney(r.ledgerExpensesTotalPaise)}</strong></div>
-              <div><span>Ledger Variance</span><strong className="num">{formatMoney(r.variancePaise)}</strong></div>
-              <div><span>Count</span><strong>{r.expenses.length}</strong></div>
+              <div><span>{tx("mExpensesTotal")}</span><strong className="num">{fmtMoney(r.totalExpensesPaise)}</strong></div>
+              <div><span>{tx("mLedgerPostedTotal")}</span><strong className="num">{fmtMoney(r.ledgerExpensesTotalPaise)}</strong></div>
+              <div><span>{tx("mLedgerVariance")}</span><strong className="num">{fmtMoney(r.variancePaise)}</strong></div>
+              <div><span>{tx("mCount")}</span><strong>{r.expenses.length}</strong></div>
             </div>
             <table className="reports-fin-table">
-              <thead><tr><th>Category</th><th className="num">Entries</th><th className="num">Total (₹)</th></tr></thead>
+              <thead><tr><th>{tx("colCategory")}</th><th className="num">{tx("colEntries")}</th><th className="num">{tx("colTotalInr")}</th></tr></thead>
               <tbody>
                 {r.byCategory.map((c) => (
-                  <tr key={c.category}><td>{getCategoryLabel(c.category)}</td><td className="num">{c.count}</td><td className="num">{formatMoney(c.totalPaise)}</td></tr>
+                  <tr key={c.category}><td>{getLocalizedCategoryLabel(c.category)}</td><td className="num">{c.count}</td><td className="num">{fmtMoney(c.totalPaise)}</td></tr>
                 ))}
               </tbody>
             </table>
@@ -1285,21 +1315,21 @@ export default function ReportsPage() {
         return (
           <div className="reports-suite-body">
             <div className="reports-suite-metrics">
-              <div><span>Sellable Stock Cost</span><strong className="num">{formatMoney(r.sellableCostPaise)}</strong></div>
-              <div><span>Sellable MRP Value</span><strong className="num">{formatMoney(r.sellableMrpPaise)}</strong></div>
-              <div><span>Expired Stock (Excluded)</span><strong className="num">{formatMoney(r.expiredCostPaise)} ({r.expiredUnits}u)</strong></div>
-              <div><span>Recalled / Quarantined</span><strong className="num">{formatMoney(r.recalledOrQuarantinedCostPaise)} ({r.recalledOrQuarantinedUnits}u)</strong></div>
+              <div><span>{tx("mSellableStockCost")}</span><strong className="num">{fmtMoney(r.sellableCostPaise)}</strong></div>
+              <div><span>{tx("mSellableMrpValue")}</span><strong className="num">{fmtMoney(r.sellableMrpPaise)}</strong></div>
+              <div><span>{tx("mExpiredStockExcl")}</span><strong className="num">{fmtMoney(r.expiredCostPaise)} ({r.expiredUnits}u)</strong></div>
+              <div><span>{tx("mRecalledQuarantined")}</span><strong className="num">{fmtMoney(r.recalledOrQuarantinedCostPaise)} ({r.recalledOrQuarantinedUnits}u)</strong></div>
             </div>
             <table className="reports-fin-table">
-              <thead><tr><th>Medicine</th><th>Batch</th><th>Expiry</th><th className="num">Qty</th><th className="num">Cost Value</th><th className="num">MRP Value</th><th>Status</th></tr></thead>
+              <thead><tr><th>{tx("colMedicine")}</th><th>{tx("colBatch")}</th><th>{tx("colExpiry")}</th><th className="num">{tx("colQty")}</th><th className="num">{tx("colCostValue")}</th><th className="num">{tx("colMrpValue")}</th><th>{tx("colStatus")}</th></tr></thead>
               <tbody>
                 {r.rows.map((row) => (
                   <tr key={row.batchId}>
                     <td>{row.medicineName}</td><td>{row.batchNumber}</td>
                     <td>{String(row.expiryMonth).padStart(2, "0")}/{row.expiryYear}</td>
                     <td className="num">{row.quantity}</td>
-                    <td className="num">{formatMoney(row.costValuePaise)}</td>
-                    <td className="num">{formatMoney(row.mrpValuePaise)}</td>
+                    <td className="num">{fmtMoney(row.costValuePaise)}</td>
+                    <td className="num">{fmtMoney(row.mrpValuePaise)}</td>
                     <td>{row.statusLabel}</td>
                   </tr>
                 ))}
@@ -1314,19 +1344,19 @@ export default function ReportsPage() {
         return (
           <div className="reports-suite-body">
             <div className="reports-suite-metrics">
-              <div><span>Total Inflow Units</span><strong className="num">{r.totalInUnits}</strong></div>
-              <div><span>Total Outflow Units</span><strong className="num">{r.totalOutUnits}</strong></div>
-              <div><span>Movement Rows</span><strong>{r.rows.length}</strong></div>
-              <div><span>Mismatched Batches</span><strong>{r.mismatchedBatches}</strong></div>
+              <div><span>{tx("mTotalInflowUnits")}</span><strong className="num">{r.totalInUnits}</strong></div>
+              <div><span>{tx("mTotalOutflowUnits")}</span><strong className="num">{r.totalOutUnits}</strong></div>
+              <div><span>{tx("mMovementRows")}</span><strong>{r.rows.length}</strong></div>
+              <div><span>{tx("mMismatchedBatches")}</span><strong>{r.mismatchedBatches}</strong></div>
             </div>
             <table className="reports-fin-table">
-              <thead><tr><th>Date</th><th>Medicine</th><th>Batch</th><th>Type</th><th className="num">Qty Change</th><th className="num">Cost Impact</th><th>Note</th></tr></thead>
+              <thead><tr><th>{tx("colDate")}</th><th>{tx("colMedicine")}</th><th>{tx("colBatch")}</th><th>{tx("colType")}</th><th className="num">{tx("colQtyChange")}</th><th className="num">{tx("colCostImpact")}</th><th>{tx("colNote")}</th></tr></thead>
               <tbody>
                 {r.rows.map((row) => (
                   <tr key={row.id}>
                     <td>{row.dateKey}</td><td>{row.medicineName}</td><td>{row.batchNumber}</td><td>{row.type}</td>
                     <td className="num">{row.quantityChange > 0 ? `+${row.quantityChange}` : row.quantityChange}</td>
-                    <td className="num">{formatMoney(row.costValueImpactPaise)}</td>
+                    <td className="num">{fmtMoney(row.costValueImpactPaise)}</td>
                     <td>{row.note || "—"}</td>
                   </tr>
                 ))}
@@ -1341,22 +1371,22 @@ export default function ReportsPage() {
         return (
           <div className="reports-suite-body">
             <div className="reports-suite-metrics">
-              <div><span>Output GST</span><strong className="num">{formatMoney(r.outputTaxPaise)}</strong></div>
-              <div><span>Input GST</span><strong className="num">{formatMoney(r.inputTaxPaise)}</strong></div>
-              <div><span>Net GST Payable</span><strong className="num">{formatMoney(r.netPayableTaxPaise)}</strong></div>
-              <div><span>HSN Slabs</span><strong>{r.bySalesHsn.length}</strong></div>
+              <div><span>{tx("mOutputGst")}</span><strong className="num">{fmtMoney(r.outputTaxPaise)}</strong></div>
+              <div><span>{tx("mInputGst")}</span><strong className="num">{fmtMoney(r.inputTaxPaise)}</strong></div>
+              <div><span>{tx("mNetGstPayable")}</span><strong className="num">{fmtMoney(r.netPayableTaxPaise)}</strong></div>
+              <div><span>{tx("mHsnSlabs")}</span><strong>{r.bySalesHsn.length}</strong></div>
             </div>
             <table className="reports-fin-table">
-              <thead><tr><th>HSN</th><th>Rate</th><th className="num">Qty</th><th className="num">Taxable</th><th className="num">CGST</th><th className="num">SGST</th><th className="num">IGST</th></tr></thead>
+              <thead><tr><th>{tx("colHsn")}</th><th>{tx("colRate")}</th><th className="num">{tx("colQty")}</th><th className="num">{tx("colTaxable")}</th><th className="num">{tx("colCgst")}</th><th className="num">{tx("colSgst")}</th><th className="num">{tx("colIgst")}</th></tr></thead>
               <tbody>
                 {r.bySalesHsn.map((row) => (
                   <tr key={`${row.hsnCode}-${row.gstRateBps}`}>
                     <td>{row.hsnCode}</td><td>{(row.gstRateBps / 100).toFixed(2)}%</td>
                     <td className="num">{row.quantity}</td>
-                    <td className="num">{formatMoney(row.taxableValuePaise)}</td>
-                    <td className="num">{formatMoney(row.cgstPaise)}</td>
-                    <td className="num">{formatMoney(row.sgstPaise)}</td>
-                    <td className="num">{formatMoney(row.igstPaise)}</td>
+                    <td className="num">{fmtMoney(row.taxableValuePaise)}</td>
+                    <td className="num">{fmtMoney(row.cgstPaise)}</td>
+                    <td className="num">{fmtMoney(row.sgstPaise)}</td>
+                    <td className="num">{fmtMoney(row.igstPaise)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1370,20 +1400,20 @@ export default function ReportsPage() {
         return (
           <div className="reports-suite-body">
             <div className="reports-suite-metrics">
-              <div><span>Credit Notes ({r.creditNotesCount})</span><strong className="num">{formatMoney(r.creditTotalPaise)}</strong></div>
-              <div><span>Credit GST</span><strong className="num">{formatMoney(r.creditTaxPaise)}</strong></div>
-              <div><span>Debit Notes ({r.debitNotesCount})</span><strong className="num">{formatMoney(r.debitTotalPaise)}</strong></div>
-              <div><span>Debit GST</span><strong className="num">{formatMoney(r.debitTaxPaise)}</strong></div>
+              <div><span>{tx("mCreditNotes", { count: r.creditNotesCount })}</span><strong className="num">{fmtMoney(r.creditTotalPaise)}</strong></div>
+              <div><span>{tx("mCreditGst")}</span><strong className="num">{fmtMoney(r.creditTaxPaise)}</strong></div>
+              <div><span>{tx("mDebitNotes", { count: r.debitNotesCount })}</span><strong className="num">{fmtMoney(r.debitTotalPaise)}</strong></div>
+              <div><span>{tx("mDebitGst")}</span><strong className="num">{fmtMoney(r.debitTaxPaise)}</strong></div>
             </div>
             <table className="reports-fin-table">
-              <thead><tr><th>Note No</th><th>Type</th><th>Date</th><th>Party</th><th className="num">Taxable</th><th className="num">GST</th><th className="num">Total</th></tr></thead>
+              <thead><tr><th>{tx("colNoteNo")}</th><th>{tx("colType")}</th><th>{tx("colDate")}</th><th>{tx("colParty")}</th><th className="num">{tx("colTaxable")}</th><th className="num">{tx("colGst")}</th><th className="num">{tx("colTotal")}</th></tr></thead>
               <tbody>
                 {r.notes.map((n) => (
                   <tr key={n.id}>
                     <td>{n.noteNumber}</td><td>{n.noteType.replace("_", " ")}</td><td>{n.noteDate}</td><td>{n.partyName}</td>
-                    <td className="num">{formatMoney(n.taxableValuePaise)}</td>
-                    <td className="num">{formatMoney(n.totalTaxPaise)}</td>
-                    <td className="num">{formatMoney(n.totalPaise)}</td>
+                    <td className="num">{fmtMoney(n.taxableValuePaise)}</td>
+                    <td className="num">{fmtMoney(n.totalTaxPaise)}</td>
+                    <td className="num">{fmtMoney(n.totalPaise)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1397,19 +1427,19 @@ export default function ReportsPage() {
         return (
           <div className="reports-suite-body">
             <div className="reports-suite-metrics">
-              <div><span>Total Collected</span><strong className="num">{formatMoney(r.totalCollectedPaise)}</strong></div>
-              <div><span>Total Disbursed</span><strong className="num">{formatMoney(r.totalDisbursedPaise)}</strong></div>
-              <div><span>Net Flow</span><strong className="num">{formatMoney(r.netCollectionPaise)}</strong></div>
-              <div><span>Allocation Issues</span><strong>{r.allocationIntegrityIssues}</strong></div>
+              <div><span>{tx("mTotalCollected")}</span><strong className="num">{fmtMoney(r.totalCollectedPaise)}</strong></div>
+              <div><span>{tx("mTotalDisbursed")}</span><strong className="num">{fmtMoney(r.totalDisbursedPaise)}</strong></div>
+              <div><span>{tx("mNetFlow")}</span><strong className="num">{fmtMoney(r.netCollectionPaise)}</strong></div>
+              <div><span>{tx("mAllocationIssues")}</span><strong>{r.allocationIntegrityIssues}</strong></div>
             </div>
             <table className="reports-fin-table">
-              <thead><tr><th>Date</th><th>Source</th><th>Party</th><th>Method</th><th className="num">Inflow</th><th className="num">Outflow</th></tr></thead>
+              <thead><tr><th>{tx("colDate")}</th><th>{tx("colSource")}</th><th>{tx("colParty")}</th><th>{tx("colMethod")}</th><th className="num">{tx("colInflow")}</th><th className="num">{tx("colOutflow")}</th></tr></thead>
               <tbody>
                 {r.rows.map((row) => (
                   <tr key={row.id}>
-                    <td>{row.dateKey}</td><td>{row.source.replace(/_/g, " ")}</td><td>{row.partyName}</td><td>{row.paymentMethod}</td>
-                    <td className="num">{formatMoney(row.inflowPaise)}</td>
-                    <td className="num">{formatMoney(row.outflowPaise)}</td>
+                    <td>{row.dateKey}</td><td>{row.source.replace(/_/g, " ")}</td><td>{row.partyName}</td><td>{paymentMethodLabel(row.paymentMethod)}</td>
+                    <td className="num">{fmtMoney(row.inflowPaise)}</td>
+                    <td className="num">{fmtMoney(row.outflowPaise)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1424,9 +1454,9 @@ export default function ReportsPage() {
     <section className="reports-page">
       <div className="reports-heading">
         <div>
-          <span className="reports-eyebrow">FINANCIAL & BUSINESS ANALYTICS</span>
-          <h1>Reports & Financial Statements</h1>
-          <p>20 statutory, accounting, ageing, GST, inventory, and cashflow reports derived in integer paise.</p>
+          <span className="reports-eyebrow">{tx("eyebrow")}</span>
+          <h1>{tx("title")}</h1>
+          <p>{tx("subtitle")}</p>
         </div>
 
         <div className="reports-header-actions">
@@ -1438,7 +1468,7 @@ export default function ReportsPage() {
               className={mode === "financial" ? "active" : ""}
               onClick={() => setMode("financial")}
             >
-              Financial Suite (20)
+              {tx("tabFinancialSuite")}
             </button>
             <button
               type="button"
@@ -1447,7 +1477,7 @@ export default function ReportsPage() {
               className={mode === "overview" ? "active" : ""}
               onClick={() => setMode("overview")}
             >
-              Operational Overview
+              {tx("tabOperationalOverview")}
             </button>
           </div>
 
@@ -1457,7 +1487,7 @@ export default function ReportsPage() {
             onClick={() => window.print()}
           >
             <Printer size={16} />
-            Print / PDF
+            {tx("btnPrintPdf")}
           </button>
 
           <button
@@ -1467,7 +1497,7 @@ export default function ReportsPage() {
             disabled={loading}
           >
             <RefreshCw size={16} />
-            Refresh
+            {tx("btnRefresh")}
           </button>
         </div>
       </div>
@@ -1476,8 +1506,8 @@ export default function ReportsPage() {
         <div className="reports-integrity-banner" role="alert">
           <AlertTriangle size={17} />
           <div>
-            <strong>Ledger Integrity Notice:</strong>{" "}
-            {integrity.warnings[0] || "Review unposted records or ledger balance in Accounting."}
+            <strong>{tx("integrityNoticeLabel")}</strong>{" "}
+            {integrity.warnings[0] || tx("integrityNoticeFallback")}
           </div>
         </div>
       )}
@@ -1485,16 +1515,16 @@ export default function ReportsPage() {
       <div className="reports-filter-card">
         <div className="reports-filter-title">
           <CalendarDays size={18} />
-          <strong>Report period & filters</strong>
+          <strong>{tx("filterTitle")}</strong>
         </div>
 
         {mode === "overview" ? (
           <div className="reports-periods">
             {[
-              { value: "7", label: "7 Days" },
-              { value: "30", label: "30 Days" },
-              { value: "90", label: "90 Days" },
-              { value: "all", label: "All Time" },
+              { value: "7", label: tx("period7") },
+              { value: "30", label: tx("period30") },
+              { value: "90", label: tx("period90") },
+              { value: "all", label: tx("periodAll") },
             ].map((option) => (
               <button
                 key={option.value}
@@ -1517,12 +1547,12 @@ export default function ReportsPage() {
         ) : (
           <div className="reports-extra-filters">
             <label>
-              Financial Year
+              {tx("lblFinancialYear")}
               <select
                 value={financialYear}
                 onChange={(e) => setFinancialYear(e.target.value)}
               >
-                <option value="">All / Custom</option>
+                <option value="">{tx("optAllCustom")}</option>
                 <option value="2025-26">FY 2025-26</option>
                 <option value="2026-27">FY 2026-27</option>
                 <option value="2027-28">FY 2027-28</option>
@@ -1531,12 +1561,12 @@ export default function ReportsPage() {
 
             {(selectedReport === "account_ledger" || selectedReport === "general_ledger") && (
               <label>
-                Account
+                {tx("lblAccount")}
                 <select
                   value={filterAccountId}
                   onChange={(e) => setFilterAccountId(e.target.value)}
                 >
-                  {selectedReport === "general_ledger" && <option value="">All accounts</option>}
+                  {selectedReport === "general_ledger" && <option value="">{tx("optAllAccounts")}</option>}
                   {accounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
                       {acc.code} · {acc.name}
@@ -1548,12 +1578,12 @@ export default function ReportsPage() {
 
             {customers.length > 0 && (
               <label>
-                Customer
+                {tx("lblCustomer")}
                 <select
                   value={filterCustomerId}
                   onChange={(e) => setFilterCustomerId(e.target.value)}
                 >
-                  <option value="">All customers</option>
+                  <option value="">{tx("optAllCustomers")}</option>
                   {customers.map((c) => (
                     <option key={c.id} value={c.id}>{c.name}</option>
                   ))}
@@ -1563,12 +1593,12 @@ export default function ReportsPage() {
 
             {suppliers.length > 0 && (
               <label>
-                Supplier
+                {tx("lblSupplier")}
                 <select
                   value={filterSupplierId}
                   onChange={(e) => setFilterSupplierId(e.target.value)}
                 >
-                  <option value="">All suppliers</option>
+                  <option value="">{tx("optAllSuppliers")}</option>
                   {suppliers.map((s) => (
                     <option key={s.id} value={s.id}>{s.name}</option>
                   ))}
@@ -1577,17 +1607,17 @@ export default function ReportsPage() {
             )}
 
             <label>
-              Payment Method
+              {tx("lblPaymentMethod")}
               <select
                 value={filterPaymentMethod}
                 onChange={(e) => setFilterPaymentMethod(e.target.value as PaymentMethod | "all")}
               >
-                <option value="all">All methods</option>
-                <option value="cash">Cash</option>
-                <option value="upi">UPI</option>
-                <option value="card">Card</option>
-                <option value="bank_transfer">Bank Transfer</option>
-                <option value="credit">Credit</option>
+                <option value="all">{tx("optAllMethods")}</option>
+                <option value="cash">{tx("methodCash")}</option>
+                <option value="upi">{tx("methodUpi")}</option>
+                <option value="card">{tx("methodCard")}</option>
+                <option value="bank_transfer">{tx("methodBankTransfer")}</option>
+                <option value="credit">{tx("methodCredit")}</option>
               </select>
             </label>
           </div>
@@ -1595,7 +1625,7 @@ export default function ReportsPage() {
 
         <div className="reports-date-fields">
           <label>
-            From
+            {tx("lblFrom")}
             <input
               type="date"
               value={startDate}
@@ -1608,7 +1638,7 @@ export default function ReportsPage() {
           </label>
 
           <label>
-            To
+            {tx("lblTo")}
             <input
               type="date"
               value={endDate}
@@ -1626,7 +1656,7 @@ export default function ReportsPage() {
               className="reports-clear-btn"
               onClick={clearCustomDates}
             >
-              Clear dates
+              {tx("btnClearDates")}
             </button>
           )}
         </div>
@@ -1636,14 +1666,14 @@ export default function ReportsPage() {
 
       {invalidDateRange && (
         <div className="reports-error">
-          Start date cannot be later than end date.
+          {tx("errInvalidDateRange")}
         </div>
       )}
 
       {mode === "financial" ? (
         <div className="reports-suite-layout">
           <aside className="reports-catalog">
-            <h2>All 20 Financial Reports</h2>
+            <h2>{tx("all20Title")}</h2>
             <div className="reports-catalog-list">
               {FINANCIAL_REPORT_CATALOG.map((item) => (
                 <button
@@ -1652,8 +1682,8 @@ export default function ReportsPage() {
                   className={selectedReport === item.key ? "active" : ""}
                   onClick={() => setSelectedReport(item.key)}
                 >
-                  <small>{item.group}</small>
-                  <span>{item.label}</span>
+                  <small>{tx(item.groupKey)}</small>
+                  <span>{tx(item.labelKey)}</span>
                 </button>
               ))}
             </div>
@@ -1663,10 +1693,17 @@ export default function ReportsPage() {
             <div className="reports-panel-heading">
               <div>
                 <h2>
-                  {FINANCIAL_REPORT_CATALOG.find((x) => x.key === selectedReport)?.label}
+                  {tx(
+                    FINANCIAL_REPORT_CATALOG.find((x) => x.key === selectedReport)?.labelKey ??
+                      "rep_pnl",
+                  )}
                 </h2>
                 <p>
-                  {financialYear ? `FY ${financialYear}` : "Filtered period"} · Computed from verified local & ledger data
+                  {tx("computedFromSuffix", {
+                    period: financialYear
+                      ? tx("fyPrefix", { fy: financialYear })
+                      : tx("filteredPeriod"),
+                  })}
                 </p>
               </div>
               {reportPayload && (
@@ -1681,7 +1718,7 @@ export default function ReportsPage() {
                   }
                 >
                   <Download size={15} />
-                  Export CSV
+                  {tx("btnExportCsv")}
                 </button>
               )}
             </div>
@@ -1689,13 +1726,13 @@ export default function ReportsPage() {
           </article>
         </div>
       ) : loading ? (
-        <div className="reports-loading">Loading business reports...</div>
+        <div className="reports-loading">{tx("loadingBusinessReports")}</div>
       ) : (
         <>
           <div className="reports-section-heading">
             <div>
-              <h2>Sales overview</h2>
-              <p>Completed sales within the selected period.</p>
+              <h2>{tx("ovSalesTitle")}</h2>
+              <p>{tx("ovSalesDesc")}</p>
             </div>
           </div>
 
@@ -1704,43 +1741,43 @@ export default function ReportsPage() {
               <div className="reports-stat-icon teal">
                 <IndianRupee size={20} />
               </div>
-              <span>Total Revenue</span>
-              <strong>{formatMoney(summary.revenuePaise)}</strong>
-              <small>{summary.invoiceCount} completed invoices</small>
+              <span>{tx("ovTotalRevenue")}</span>
+              <strong>{fmtMoney(summary.revenuePaise)}</strong>
+              <small>{tx("ovCompletedInvoices", { count: summary.invoiceCount })}</small>
             </article>
 
             <article>
               <div className="reports-stat-icon blue">
                 <TrendingUp size={20} />
               </div>
-              <span>Collected Payments</span>
-              <strong>{formatMoney(summary.collectedPaise)}</strong>
-              <small>Payments received</small>
+              <span>{tx("ovCollectedPayments")}</span>
+              <strong>{fmtMoney(summary.collectedPaise)}</strong>
+              <small>{tx("ovPaymentsReceived")}</small>
             </article>
 
             <article>
               <div className="reports-stat-icon amber">
                 <ShoppingBag size={20} />
               </div>
-              <span>Customer Outstanding</span>
-              <strong>{formatMoney(summary.salesDuePaise)}</strong>
-              <small>Pending customer payments</small>
+              <span>{tx("ovCustomerOutstanding")}</span>
+              <strong>{fmtMoney(summary.salesDuePaise)}</strong>
+              <small>{tx("ovPendingCustomerPayments")}</small>
             </article>
 
             <article>
               <div className="reports-stat-icon purple">
                 <ChartNoAxesCombined size={20} />
               </div>
-              <span>Average Sale</span>
-              <strong>{formatMoney(summary.averageSalePaise)}</strong>
-              <small>Average invoice value</small>
+              <span>{tx("ovAverageSale")}</span>
+              <strong>{fmtMoney(summary.averageSalePaise)}</strong>
+              <small>{tx("ovAvgInvoiceValue")}</small>
             </article>
           </div>
 
           <div className="reports-section-heading">
             <div>
-              <h2>Purchase overview</h2>
-              <p>Supplier purchases within the selected period.</p>
+              <h2>{tx("ovPurchaseTitle")}</h2>
+              <p>{tx("ovPurchaseDesc")}</p>
             </div>
           </div>
 
@@ -1749,47 +1786,47 @@ export default function ReportsPage() {
               <div className="reports-stat-icon blue">
                 <Package size={20} />
               </div>
-              <span>Purchase Value</span>
-              <strong>{formatMoney(summary.purchaseValuePaise)}</strong>
-              <small>{summary.purchaseCount} completed invoices</small>
+              <span>{tx("ovPurchaseValue")}</span>
+              <strong>{fmtMoney(summary.purchaseValuePaise)}</strong>
+              <small>{tx("ovCompletedInvoices", { count: summary.purchaseCount })}</small>
             </article>
 
             <article>
               <div className="reports-stat-icon teal">
                 <IndianRupee size={20} />
               </div>
-              <span>Supplier Payments</span>
-              <strong>{formatMoney(summary.purchasePaidPaise)}</strong>
-              <small>Payments made</small>
+              <span>{tx("ovSupplierPayments")}</span>
+              <strong>{fmtMoney(summary.purchasePaidPaise)}</strong>
+              <small>{tx("ovPaymentsMade")}</small>
             </article>
 
             <article>
               <div className="reports-stat-icon amber">
                 <ShoppingBag size={20} />
               </div>
-              <span>Supplier Outstanding</span>
-              <strong>{formatMoney(summary.purchaseDuePaise)}</strong>
-              <small>Pending supplier payments</small>
+              <span>{tx("ovSupplierOutstanding")}</span>
+              <strong>{fmtMoney(summary.purchaseDuePaise)}</strong>
+              <small>{tx("ovPendingSupplierPayments")}</small>
             </article>
 
             <article>
               <div className="reports-stat-icon purple">
                 <TrendingUp size={20} />
               </div>
-              <span>Sales Less Purchases</span>
+              <span>{tx("ovSalesLessPurchases")}</span>
               <strong>
-                {formatMoney(
+                {fmtMoney(
                   summary.revenuePaise - summary.purchaseValuePaise,
                 )}
               </strong>
-              <small>Before operating expenses</small>
+              <small>{tx("ovBeforeExpenses")}</small>
             </article>
           </div>
 
           <div className="reports-section-heading">
             <div>
-              <h2>Expense overview</h2>
-              <p>Operating expenses recorded within the selected period.</p>
+              <h2>{tx("ovExpenseTitle")}</h2>
+              <p>{tx("ovExpenseDesc")}</p>
             </div>
           </div>
 
@@ -1798,20 +1835,20 @@ export default function ReportsPage() {
               <div className="reports-stat-icon amber">
                 <Wallet size={20} />
               </div>
-              <span>Total Expenses</span>
-              <strong>{formatMoney(summary.expenseValuePaise)}</strong>
-              <small>{summary.expenseCount} recorded expenses</small>
+              <span>{tx("ovTotalExpenses")}</span>
+              <strong>{fmtMoney(summary.expenseValuePaise)}</strong>
+              <small>{tx("ovRecordedExpenses", { count: summary.expenseCount })}</small>
             </article>
 
             <article>
               <div className="reports-stat-icon blue">
                 <ReceiptText size={20} />
               </div>
-              <span>Sales Less Purchases & Expenses</span>
+              <span>{tx("ovSalesLessBoth")}</span>
               <strong>
-                {formatMoney(summary.salesLessPurchasesAndExpenses)}
+                {fmtMoney(summary.salesLessPurchasesAndExpenses)}
               </strong>
-              <small>Simple operating difference, not net profit</small>
+              <small>{tx("ovSimpleDiffNote")}</small>
             </article>
           </div>
 
@@ -1819,14 +1856,14 @@ export default function ReportsPage() {
             <article className="reports-panel">
               <div className="reports-panel-heading">
                 <div>
-                  <h2>Expense by category</h2>
-                  <p>Where the store's expenses are going.</p>
+                  <h2>{tx("ovExpenseByCatTitle")}</h2>
+                  <p>{tx("ovExpenseByCatDesc")}</p>
                 </div>
               </div>
 
               {expenseCategoryBreakdown.length === 0 ? (
                 <div className="reports-empty">
-                  No expenses recorded in this period.
+                  {tx("ovNoExpenses")}
                 </div>
               ) : (
                 <div className="reports-top-list">
@@ -1838,8 +1875,8 @@ export default function ReportsPage() {
                     return (
                       <div className="reports-top-item" key={category}>
                         <div className="reports-top-meta">
-                          <span>{getCategoryLabel(category)}</span>
-                          <strong>{formatMoney(amount)}</strong>
+                          <span>{getLocalizedCategoryLabel(category)}</span>
+                          <strong>{fmtMoney(amount)}</strong>
                         </div>
 
                         <div className="reports-bar-track">
@@ -1858,21 +1895,21 @@ export default function ReportsPage() {
             <article className="reports-panel">
               <div className="reports-panel-heading">
                 <div>
-                  <h2>Expense payment breakdown</h2>
-                  <p>Expenses grouped by payment method.</p>
+                  <h2>{tx("ovExpensePayTitle")}</h2>
+                  <p>{tx("ovExpensePayDesc")}</p>
                 </div>
               </div>
 
               {expensePaymentBreakdown.length === 0 ? (
                 <div className="reports-empty">
-                  No expense payments recorded.
+                  {tx("ovNoExpensePayments")}
                 </div>
               ) : (
                 <div className="reports-payment-list">
                   {expensePaymentBreakdown.map(([method, amount]) => (
                     <div className="reports-payment-row" key={method}>
-                      <span>{method}</span>
-                      <strong>{formatMoney(amount)}</strong>
+                      <span>{paymentMethodLabel(method)}</span>
+                      <strong>{fmtMoney(amount)}</strong>
                     </div>
                   ))}
                 </div>
@@ -1884,14 +1921,14 @@ export default function ReportsPage() {
             <article className="reports-panel">
               <div className="reports-panel-heading">
                 <div>
-                  <h2>Top-selling medicines</h2>
-                  <p>Ranked by units sold.</p>
+                  <h2>{tx("ovTopMedicinesTitle")}</h2>
+                  <p>{tx("ovTopMedicinesDesc")}</p>
                 </div>
               </div>
 
               {topMedicines.length === 0 ? (
                 <div className="reports-empty">
-                  No medicine sales in this period.
+                  {tx("ovNoMedicineSales")}
                 </div>
               ) : (
                 <div className="reports-top-list">
@@ -1905,7 +1942,7 @@ export default function ReportsPage() {
                           <span>
                             <b>{index + 1}.</b> {medicine.name}
                           </span>
-                          <strong>{medicine.quantity} units</strong>
+                          <strong>{tx("ovUnitsCount", { count: medicine.quantity })}</strong>
                         </div>
 
                         <div className="reports-bar-track">
@@ -1915,7 +1952,7 @@ export default function ReportsPage() {
                           />
                         </div>
 
-                        <small>{formatMoney(medicine.revenuePaise)}</small>
+                        <small>{fmtMoney(medicine.revenuePaise)}</small>
                       </div>
                     );
                   })}
@@ -1926,21 +1963,21 @@ export default function ReportsPage() {
             <article className="reports-panel">
               <div className="reports-panel-heading">
                 <div>
-                  <h2>Sales payment breakdown</h2>
-                  <p>Collected amount by payment method.</p>
+                  <h2>{tx("ovSalesPayTitle")}</h2>
+                  <p>{tx("ovSalesPayDesc")}</p>
                 </div>
               </div>
 
               {paymentBreakdown.length === 0 ? (
                 <div className="reports-empty">
-                  No payments recorded in this period.
+                  {tx("ovNoPayments")}
                 </div>
               ) : (
                 <div className="reports-payment-list">
                   {paymentBreakdown.map(([method, amount]) => (
                     <div className="reports-payment-row" key={method}>
-                      <span>{method}</span>
-                      <strong>{formatMoney(amount)}</strong>
+                      <span>{paymentMethodLabel(method)}</span>
+                      <strong>{fmtMoney(amount)}</strong>
                     </div>
                   ))}
                 </div>
@@ -1951,29 +1988,29 @@ export default function ReportsPage() {
           <article className="reports-panel reports-inventory-panel">
             <div className="reports-panel-heading">
               <div>
-                <h2>Current inventory snapshot</h2>
-                <p>Current stock position, not restricted by report dates.</p>
+                <h2>{tx("ovInvSnapTitle")}</h2>
+                <p>{tx("ovInvSnapDesc")}</p>
               </div>
             </div>
 
             <div className="reports-inventory-grid">
               <div>
-                <span>Total Stock Units</span>
-                <strong>{inventory.totalUnits.toLocaleString("en-IN")}</strong>
+                <span>{tx("ovTotalStockUnits")}</span>
+                <strong>{inventory.totalUnits.toLocaleString(locale)}</strong>
               </div>
 
               <div>
-                <span>Stock Purchase Value</span>
-                <strong>{formatMoney(inventory.stockValuePaise)}</strong>
+                <span>{tx("ovStockPurchaseValue")}</span>
+                <strong>{fmtMoney(inventory.stockValuePaise)}</strong>
               </div>
 
               <div>
-                <span>Expiring Within 3 Months</span>
+                <span>{tx("ovExpiringSoon")}</span>
                 <strong>{inventory.expiringSoon}</strong>
               </div>
 
               <div>
-                <span>Expired Batches</span>
+                <span>{tx("ovExpiredBatches")}</span>
                 <strong>{inventory.expiredBatches}</strong>
               </div>
             </div>
@@ -1983,21 +2020,21 @@ export default function ReportsPage() {
             <article className="reports-panel">
               <div className="reports-panel-heading">
                 <div>
-                  <h2>Recent daily sales</h2>
-                  <p>Latest 10 sales dates in this period.</p>
+                  <h2>{tx("ovRecentDailyTitle")}</h2>
+                  <p>{tx("ovRecentDailyDesc")}</p>
                 </div>
               </div>
 
               {dailySales.length === 0 ? (
                 <div className="reports-empty">
-                  No daily sales data available.
+                  {tx("ovNoDailySales")}
                 </div>
               ) : (
                 <div className="reports-daily-list">
                   {dailySales.map(([date, amount]) => (
                     <div className="reports-daily-row" key={date}>
                       <span>{date}</span>
-                      <strong>{formatMoney(amount)}</strong>
+                      <strong>{fmtMoney(amount)}</strong>
                     </div>
                   ))}
                 </div>
@@ -2007,8 +2044,8 @@ export default function ReportsPage() {
             <article className="reports-panel">
               <div className="reports-panel-heading">
                 <div>
-                  <h2>Export reports</h2>
-                  <p>Download filtered records as spreadsheet-compatible CSV.</p>
+                  <h2>{tx("ovExportTitle")}</h2>
+                  <p>{tx("ovExportDesc")}</p>
                 </div>
               </div>
 
@@ -2019,7 +2056,7 @@ export default function ReportsPage() {
                   disabled={filteredSales.length === 0}
                 >
                   <Download size={17} />
-                  Export Sales CSV
+                  {tx("ovExportSalesCsv")}
                 </button>
 
                 <button
@@ -2028,7 +2065,7 @@ export default function ReportsPage() {
                   disabled={filteredPurchases.length === 0}
                 >
                   <Download size={17} />
-                  Export Purchases CSV
+                  {tx("ovExportPurchasesCsv")}
                 </button>
 
                 <button
@@ -2037,12 +2074,12 @@ export default function ReportsPage() {
                   disabled={filteredExpenses.length === 0}
                 >
                   <Download size={17} />
-                  Export Expenses CSV
+                  {tx("ovExportExpensesCsv")}
                 </button>
               </div>
 
               <p className="reports-export-note">
-                CSV files can be opened in Excel, LibreOffice or Google Sheets.
+                {tx("ovExportNote")}
               </p>
             </article>
           </div>

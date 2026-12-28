@@ -7,6 +7,9 @@ import {
   getIndianFinancialYear,
 } from "../utils/gst";
 import { formatLocalDateKey } from "../utils/format";
+import type { AppLang } from "../utils/i18n";
+import { GST_INVOICE_DICT } from "../utils/i18nCore";
+import { translateDict, useModuleT } from "../utils/useAppLang";
 import { useAccessibleDialog } from "./useAccessibleDialog";
 import "./GstInvoiceModal.css";
 
@@ -42,11 +45,17 @@ function escapeHtml(value: unknown): string {
 function buildDownloadHtml(
   doc: GstDocumentPayload,
   store: GstStoreHeaderInfo,
+  lang: AppLang,
 ): string {
+  const tr = (k: keyof typeof GST_INVOICE_DICT, v?: Record<string, string | number>) =>
+    translateDict(GST_INVOICE_DICT, k, lang, v);
+
   const licenceLine = store.drugLicenceNumbers?.length
-    ? `DL No.: ${store.drugLicenceNumbers.map(escapeHtml).join(", ")}`
-    : "DL No.: Not configured";
-  const gstinLine = store.gstin ? `GSTIN: ${escapeHtml(store.gstin)}` : "GSTIN: Unregistered / Not set";
+    ? tr("dlPrefix", { value: store.drugLicenceNumbers.map(escapeHtml).join(", ") })
+    : tr("dlPrefix", { value: tr("dlNotConfigured") });
+  const gstinLine = store.gstin
+    ? `GSTIN: ${escapeHtml(store.gstin)}`
+    : tr("gstinUnregistered");
 
   let docTitle: string;
   let docNo: string;
@@ -67,16 +76,16 @@ function buildDownloadHtml(
 
   if (doc.kind === "sale") {
     const s = doc.record;
-    docTitle = "GST TAX INVOICE (SALE)";
+    docTitle = tr("badgeSaleHtml");
     docNo = s.invoiceNumber;
     docDate = formatLocalDateKey(s.saleDate);
     fy = s.financialYear || getIndianFinancialYear(s.saleDate);
-    partyLabel = "Billed To (Customer)";
+    partyLabel = tr("billedToHtml");
     partyName = s.customerName;
     partyGstin = s.customerGstin || "";
-    supplyLabel = s.supplyType === "inter_state" ? "Inter-State (IGST)" : "Intra-State (CGST + SGST)";
+    supplyLabel = s.supplyType === "inter_state" ? tr("interState") : tr("intraState");
     if (s.prescriptionReference) {
-      rxNote = `Prescription Ref: ${s.prescriptionReference}`;
+      rxNote = tr("rxRef", { ref: s.prescriptionReference });
     }
     rowsHtml = s.items
       .map((item, idx) => {
@@ -107,14 +116,14 @@ function buildDownloadHtml(
     grandTotal = s.totalPaise + roundOff;
   } else if (doc.kind === "purchase") {
     const p = doc.record;
-    docTitle = "GST PURCHASE INVOICE";
+    docTitle = tr("badgePurchase");
     docNo = p.invoiceNumber;
     docDate = formatLocalDateKey(p.purchaseDate);
     fy = p.financialYear || getIndianFinancialYear(p.purchaseDate);
-    partyLabel = "Supplier";
+    partyLabel = tr("supplier");
     partyName = p.supplierName;
     partyGstin = p.supplierGstin || "";
-    supplyLabel = p.supplyType === "inter_state" ? "Inter-State (IGST)" : "Intra-State (CGST + SGST)";
+    supplyLabel = p.supplyType === "inter_state" ? tr("interState") : tr("intraState");
     rowsHtml = p.items
       .map((item, idx) => {
         const taxable = item.taxableValuePaise ?? Math.max(0, item.quantity * item.purchasePricePaise - item.discountPaise);
@@ -144,14 +153,14 @@ function buildDownloadHtml(
     grandTotal = p.totalPaise + roundOff;
   } else {
     const n = doc.record;
-    docTitle = n.noteType === "credit_note" ? "GST CREDIT NOTE" : "GST DEBIT NOTE";
+    docTitle = n.noteType === "credit_note" ? tr("badgeCreditNote") : tr("badgeDebitNote");
     docNo = n.noteNumber;
     docDate = n.noteDate;
     fy = n.financialYear;
-    partyLabel = n.partyType === "customer" ? "Customer" : "Supplier";
+    partyLabel = n.partyType === "customer" ? tr("customer") : tr("supplier");
     partyName = n.partyName;
     partyGstin = n.partyGstin || "";
-    supplyLabel = n.supplyType === "inter_state" ? "Inter-State (IGST)" : "Intra-State (CGST + SGST)";
+    supplyLabel = n.supplyType === "inter_state" ? tr("interState") : tr("intraState");
     taxableTotal = n.taxableValuePaise;
     cgstTotal = n.cgstPaise;
     sgstTotal = n.sgstPaise;
@@ -160,7 +169,7 @@ function buildDownloadHtml(
     grandTotal = n.totalPaise;
     rowsHtml = `<tr>
       <td>1</td>
-      <td>${escapeHtml(n.reason)} (Ref Inv: ${escapeHtml(n.referenceInvoiceNumber)})</td>
+      <td>${escapeHtml(n.reason)} (${escapeHtml(tr("originalInv", { num: n.referenceInvoiceNumber }))})</td>
       <td>—</td>
       <td>—</td>
       <td class="num">1</td>
@@ -173,7 +182,7 @@ function buildDownloadHtml(
     </tr>`;
   }
 
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(docNo)}</title>
+  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>${escapeHtml(docNo)}</title>
 <style>body{font-family:system-ui,-apple-system,sans-serif;padding:24px;color:#172b3a;font-size:12px}
 h1{margin:0 0 4px;font-size:20px}table{width:100%;border-collapse:collapse;margin-top:14px}
 th,td{border:1px solid #cbd5e1;padding:6px;text-align:left}th{background:#f1f5f9}.num{text-align:right}
@@ -182,20 +191,20 @@ th,td{border:1px solid #cbd5e1;padding:6px;text-align:left}th{background:#f1f5f9
 <h1>${escapeHtml(store.storeName)}</h1>
 <div>${escapeHtml(store.address || "")} ${escapeHtml(store.state || "")} · ${escapeHtml(gstinLine)} · ${licenceLine}</div>
 <hr/>
-<div><b>Document No.:</b> ${escapeHtml(docNo)} | <b>Date:</b> ${escapeHtml(docDate)} | <b>FY:</b> ${escapeHtml(fy)} | <b>Supply:</b> ${escapeHtml(supplyLabel)}</div>
+<div><b>${escapeHtml(tr("docNo"))}</b> ${escapeHtml(docNo)} | <b>${escapeHtml(tr("date"))}</b> ${escapeHtml(docDate)} | <b>${escapeHtml(tr("fyShort"))}</b> ${escapeHtml(fy)} | <b>${escapeHtml(tr("supplyLabel"))}</b> ${escapeHtml(supplyLabel)}</div>
 <div><b>${escapeHtml(partyLabel)}:</b> ${escapeHtml(partyName)} ${partyGstin ? `| <b>GSTIN:</b> ${escapeHtml(partyGstin)}` : ""}</div>
-${rxNote ? `<div><b>Compliance:</b> ${escapeHtml(rxNote)}</div>` : ""}
-<table><thead><tr><th>#</th><th>Item</th><th>HSN</th><th>Batch/Exp</th><th class="num">Qty</th><th class="num">GST %</th><th class="num">Taxable</th><th class="num">CGST</th><th class="num">SGST</th><th class="num">IGST</th><th class="num">Total</th></tr></thead><tbody>${rowsHtml}</tbody></table>
+${rxNote ? `<div><b>${escapeHtml(tr("compliance"))}</b> ${escapeHtml(rxNote)}</div>` : ""}
+<table><thead><tr><th>#</th><th>${escapeHtml(tr("colItem"))}</th><th>${escapeHtml(tr("colHsn"))}</th><th>${escapeHtml(tr("colBatchExp"))}</th><th class="num">${escapeHtml(tr("colQty"))}</th><th class="num">${escapeHtml(tr("colGst"))} %</th><th class="num">${escapeHtml(tr("colTaxable"))}</th><th class="num">CGST</th><th class="num">SGST</th><th class="num">IGST</th><th class="num">${escapeHtml(tr("colTotal"))}</th></tr></thead><tbody>${rowsHtml}</tbody></table>
 <table class="totals">
-<tr><td>Taxable Value</td><td class="num">${escapeHtml(formatPaiseAsInr(taxableTotal))}</td></tr>
+<tr><td>${escapeHtml(tr("taxableValue"))}</td><td class="num">${escapeHtml(formatPaiseAsInr(taxableTotal))}</td></tr>
 <tr><td>CGST</td><td class="num">${escapeHtml(formatPaiseAsInr(cgstTotal))}</td></tr>
 <tr><td>SGST</td><td class="num">${escapeHtml(formatPaiseAsInr(sgstTotal))}</td></tr>
 <tr><td>IGST</td><td class="num">${escapeHtml(formatPaiseAsInr(igstTotal))}</td></tr>
-<tr><td><b>Invoice Total (Exact)</b></td><td class="num"><b>${escapeHtml(formatPaiseAsInr(taxableTotal + cgstTotal + sgstTotal + igstTotal))}</b></td></tr>
-<tr><td>Round Off (Sec. 170)</td><td class="num">${escapeHtml(formatPaiseAsInr(roundOff))}</td></tr>
-<tr><td><b>Rounded Payable</b></td><td class="num"><b>${escapeHtml(formatPaiseAsInr(grandTotal))}</b></td></tr>
+<tr><td><b>${escapeHtml(tr("invoiceTotalExact"))}</b></td><td class="num"><b>${escapeHtml(formatPaiseAsInr(taxableTotal + cgstTotal + sgstTotal + igstTotal))}</b></td></tr>
+<tr><td>${escapeHtml(tr("roundOff"))}</td><td class="num">${escapeHtml(formatPaiseAsInr(roundOff))}</td></tr>
+<tr><td><b>${escapeHtml(tr("roundedPayable"))}</b></td><td class="num"><b>${escapeHtml(formatPaiseAsInr(grandTotal))}</b></td></tr>
 </table>
-<p style="margin-top:12px;color:#475569;font-size:11px">Note: Internal pharmacy invoice record only — not an automated GSTN e-Invoice / GSTR filing. Verify applicable GST rate, HSN code, and statutory disclosures with a qualified tax practitioner.</p>
+<p style="margin-top:12px;color:#475569;font-size:11px">${escapeHtml(tr("htmlNote"))}</p>
 </body></html>`;
 }
 
@@ -204,8 +213,10 @@ export default function GstInvoiceModal({
   store,
   onClose,
 }: GstInvoiceModalProps) {
+  const { lang, tx } = useModuleT(GST_INVOICE_DICT);
+
   function handleDownload() {
-    const html = buildDownloadHtml(doc, store);
+    const html = buildDownloadHtml(doc, store, lang);
     const blob = new Blob([html], { type: "text/html;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = window.document.createElement("a");
@@ -249,19 +260,19 @@ export default function GstInvoiceModal({
 
   if (doc.kind === "sale") {
     const s = doc.record;
-    badge = "GST TAX INVOICE — SALE";
+    badge = tx("badgeSale");
     docNo = s.invoiceNumber;
     docDate = formatLocalDateKey(s.saleDate);
     financialYear = s.financialYear || getIndianFinancialYear(s.saleDate);
-    partyLabel = "Billed To";
+    partyLabel = tx("billedTo");
     partyName = s.customerName;
     partyGstin = s.customerGstin || "";
     supplyLabel =
       s.supplyType === "inter_state"
-        ? "Inter-State (IGST)"
-        : "Intra-State (CGST + SGST)";
+        ? tx("interState")
+        : tx("intraState");
     if (s.prescriptionReference) {
-      rxInfo = `Rx Ref: ${s.prescriptionReference}`;
+      rxInfo = tx("rxRef", { ref: s.prescriptionReference });
     }
     lines = s.items.map((item) => {
       const taxablePaise =
@@ -293,17 +304,17 @@ export default function GstInvoiceModal({
     grandTotalPaise = s.totalPaise + roundOffPaise;
   } else if (doc.kind === "purchase") {
     const p = doc.record;
-    badge = "GST PURCHASE INVOICE";
+    badge = tx("badgePurchase");
     docNo = p.invoiceNumber;
     docDate = formatLocalDateKey(p.purchaseDate);
     financialYear = p.financialYear || getIndianFinancialYear(p.purchaseDate);
-    partyLabel = "Supplier";
+    partyLabel = tx("supplier");
     partyName = p.supplierName;
     partyGstin = p.supplierGstin || "";
     supplyLabel =
       p.supplyType === "inter_state"
-        ? "Inter-State (IGST)"
-        : "Intra-State (CGST + SGST)";
+        ? tx("interState")
+        : tx("intraState");
     lines = p.items.map((item) => {
       const taxablePaise =
         item.taxableValuePaise ??
@@ -334,21 +345,21 @@ export default function GstInvoiceModal({
     grandTotalPaise = p.totalPaise + roundOffPaise;
   } else {
     const n = doc.record;
-    badge = n.noteType === "credit_note" ? "GST CREDIT NOTE" : "GST DEBIT NOTE";
+    badge = n.noteType === "credit_note" ? tx("badgeCreditNote") : tx("badgeDebitNote");
     docNo = n.noteNumber;
     docDate = n.noteDate;
     financialYear = n.financialYear;
-    partyLabel = n.partyType === "customer" ? "Customer" : "Supplier";
+    partyLabel = n.partyType === "customer" ? tx("customer") : tx("supplier");
     partyName = n.partyName;
     partyGstin = n.partyGstin || "";
     supplyLabel =
       n.supplyType === "inter_state"
-        ? "Inter-State (IGST)"
-        : "Intra-State (CGST + SGST)";
+        ? tx("interState")
+        : tx("intraState");
     lines = [
       {
         key: n.id,
-        name: `${n.reason} (Original Inv: ${n.referenceInvoiceNumber})`,
+        name: `${n.reason} (${tx("originalInv", { num: n.referenceInvoiceNumber })})`,
         hsn: "—",
         batch: "—",
         qty: 1,
@@ -388,7 +399,7 @@ export default function GstInvoiceModal({
           <div className="gst-modal-actions">
             <button type="button" className="rl-button rl-button-secondary" onClick={handleDownload}>
               <Download size={15} />
-              Download HTML
+              {tx("downloadHtml")}
             </button>
             <button
               type="button"
@@ -396,12 +407,12 @@ export default function GstInvoiceModal({
               onClick={() => window.print()}
             >
               <Printer size={15} />
-              Print
+              {tx("print")}
             </button>
             <button
               type="button"
               className="rl-button rl-button-secondary"
-              aria-label="Close invoice preview"
+              aria-label={tx("closePreview")}
               onClick={onClose}
             >
               <X size={15} />
@@ -415,18 +426,18 @@ export default function GstInvoiceModal({
               <div>
                 <span className="gst-doc-badge">{badge}</span>
                 <h2>{store.storeName}</h2>
-                <div>{store.address || "Pharmacy Address"}{store.state ? `, ${store.state}` : ""}</div>
-                <div>{store.phone ? `Phone: ${store.phone} · ` : ""}{store.gstin ? `GSTIN: ${store.gstin}` : "GSTIN: Not configured"}</div>
+                <div>{store.address || tx("pharmacyAddress")}{store.state ? `, ${store.state}` : ""}</div>
+                <div>{store.phone ? `${tx("phone", { phone: store.phone })} · ` : ""}{store.gstin ? `GSTIN: ${store.gstin}` : tx("gstinNotConfigured")}</div>
               </div>
               <div style={{ textAlign: "right" }}>
-                <div><strong>Document No.:</strong> {docNo}</div>
-                <div><strong>Date:</strong> {docDate}</div>
-                <div><strong>Financial Year:</strong> {financialYear}</div>
+                <div><strong>{tx("docNo")}</strong> {docNo}</div>
+                <div><strong>{tx("date")}</strong> {docDate}</div>
+                <div><strong>{tx("fy")}</strong> {financialYear}</div>
                 <div>
-                  <strong>Drug Licence:</strong>{" "}
+                  <strong>{tx("drugLicence")}</strong>{" "}
                   {store.drugLicenceNumbers?.length
                     ? store.drugLicenceNumbers.join(", ")
-                    : "Not recorded"}
+                    : tx("dlNotRecorded")}
                 </div>
               </div>
             </div>
@@ -438,9 +449,9 @@ export default function GstInvoiceModal({
                 {partyGstin && <p>GSTIN: {partyGstin}</p>}
               </div>
               <div>
-                <h4>Tax Supply Type</h4>
+                <h4>{tx("supplyType")}</h4>
                 <p>{supplyLabel}</p>
-                {rxInfo && <p><strong>Compliance:</strong> {rxInfo}</p>}
+                {rxInfo && <p><strong>{tx("compliance")}</strong> {rxInfo}</p>}
               </div>
             </div>
 
@@ -449,16 +460,16 @@ export default function GstInvoiceModal({
                 <thead>
                   <tr>
                     <th>#</th>
-                    <th>Particulars</th>
-                    <th>HSN</th>
-                    <th>Batch / Exp</th>
-                    <th className="num">Qty</th>
-                    <th className="num">GST</th>
-                    <th className="num">Taxable</th>
+                    <th>{tx("colParticulars")}</th>
+                    <th>{tx("colHsn")}</th>
+                    <th>{tx("colBatchExp")}</th>
+                    <th className="num">{tx("colQty")}</th>
+                    <th className="num">{tx("colGst")}</th>
+                    <th className="num">{tx("colTaxable")}</th>
                     <th className="num">CGST</th>
                     <th className="num">SGST</th>
                     <th className="num">IGST</th>
-                    <th className="num">Total</th>
+                    <th className="num">{tx("colTotal")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -485,7 +496,7 @@ export default function GstInvoiceModal({
               <table>
                 <tbody>
                   <tr>
-                    <td>Total Taxable Value</td>
+                    <td>{tx("totalTaxable")}</td>
                     <td>{formatPaiseAsInr(totalTaxable)}</td>
                   </tr>
                   <tr>
@@ -501,15 +512,15 @@ export default function GstInvoiceModal({
                     <td>{formatPaiseAsInr(totalIgst)}</td>
                   </tr>
                   <tr>
-                    <td>Invoice Total (Exact)</td>
+                    <td>{tx("invoiceTotalExact")}</td>
                     <td>{formatPaiseAsInr(totalTaxable + totalCgst + totalSgst + totalIgst)}</td>
                   </tr>
                   <tr>
-                    <td>Round Off (CGST Sec. 170)</td>
+                    <td>{tx("roundOff")}</td>
                     <td>{formatPaiseAsInr(roundOffPaise)}</td>
                   </tr>
                   <tr className="grand">
-                    <td>Rounded Payable</td>
+                    <td>{tx("roundedPayable")}</td>
                     <td>{formatPaiseAsInr(grandTotalPaise)}</td>
                   </tr>
                 </tbody>
@@ -517,12 +528,12 @@ export default function GstInvoiceModal({
             </div>
 
             <div className="gst-doc-warn">
-              Immutable financial document record. Corrections require issuing a linked Credit Note or Debit Note — historical invoices are never edited directly. This printout is not an automated GSTN e-Invoice or GSTR filing.
+              {tx("immutableWarn")}
             </div>
 
             <div className="gst-doc-footer">
-              <span>Subject to local jurisdiction · Verify applicable GST rate &amp; HSN before filing returns.</span>
-              <span>For {store.storeName} · Authorised Signatory</span>
+              <span>{tx("footerJurisdiction")}</span>
+              <span>{tx("footerSignatory", { store: store.storeName })}</span>
             </div>
           </div>
         </div>

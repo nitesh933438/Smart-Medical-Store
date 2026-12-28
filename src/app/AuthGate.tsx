@@ -23,8 +23,30 @@ import {
 } from "firebase/auth";
 
 import { auth, firebaseConfigured } from "../database/cloud/firebase";
+import { logAndLocalizeError } from "../utils/errorLocalization";
+import { stopTenantSyncScheduler } from "../database/cloud/syncScheduler";
 import { hasBlockingPendingRecoveryForSignOut } from "../database/local/restrictedRecoveryStore";
-import { getServiceAccess } from "../database/local/serviceAccess";
+import {
+  formatSignOutRecoveryMessage,
+  type SignOutPromptState,
+} from "./signOutRecovery";
+import {
+  clearServiceAccess,
+  getServiceAccess,
+} from "../database/local/serviceAccess";
+import {
+  APP_LANG_CHANGE_EVENT,
+  readAppLang,
+  t,
+  type AppLang,
+} from "../utils/i18n";
+import { AUTH_GATE_DICT } from "../utils/i18nShellAdmin";
+import { translateDict } from "../utils/useAppLang";
+import {
+  readSessionLockMinutes,
+  SESSION_LOCK_CHANGE_EVENT,
+  type SessionLockMinutes,
+} from "../utils/sessionLock";
 import {
   applyResolvedThemeToDocument,
   getSystemPrefersDark,
@@ -36,6 +58,7 @@ import {
 } from "../utils/theme";
 import "./AuthGate.css";
 import AccessGate from "./AccessGate";
+import { SessionLockScreen } from "./SessionLockScreen";
 
 type Mode = "login" | "signup" | "reset";
 type Theme = ThemePreference;
@@ -64,10 +87,80 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState(false);
-  const [signOutPrompt, setSignOutPrompt] = useState<{
-    blocked: boolean;
-    reason: string;
-  } | null>(null);
+  const [signOutPrompt, setSignOutPrompt] =
+    useState<SignOutPromptState | null>(null);
+  const [lang, setLang] = useState<AppLang>(readAppLang);
+  const [idleLockMinutes, setIdleLockMinutes] = useState<SessionLockMinutes>(
+    readSessionLockMinutes,
+  );
+  const [sessionLocked, setSessionLocked] = useState(false);
+  const tx = useCallback(
+    (key: keyof typeof AUTH_GATE_DICT, vars?: Record<string, string | number>) =>
+      translateDict(AUTH_GATE_DICT, key, lang, vars),
+    [lang],
+  );
+
+  useEffect(() => {
+    const handleLang = (event: Event) => {
+      const next = (event as CustomEvent<AppLang>).detail;
+      if (next === "en" || next === "hi") setLang(next);
+    };
+    const handleLockSetting = (event: Event) => {
+      const next = (event as CustomEvent<SessionLockMinutes>).detail;
+      if (typeof next === "number") setIdleLockMinutes(next);
+    };
+    window.addEventListener(APP_LANG_CHANGE_EVENT, handleLang);
+    window.addEventListener(SESSION_LOCK_CHANGE_EVENT, handleLockSetting);
+    return () => {
+      window.removeEventListener(APP_LANG_CHANGE_EVENT, handleLang);
+      window.removeEventListener(SESSION_LOCK_CHANGE_EVENT, handleLockSetting);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setSessionLocked(false);
+      return;
+    }
+    if (idleLockMinutes <= 0 || sessionLocked) return;
+
+    const timeoutMs = idleLockMinutes * 60 * 1000;
+    let timerId: number | null = null;
+    let lastResetAt = 0;
+
+    const scheduleLock = () => {
+      if (timerId !== null) window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => {
+        stopTenantSyncScheduler();
+        setSessionLocked(true);
+      }, timeoutMs);
+    };
+
+    const handleActivity = () => {
+      const now = Date.now();
+      if (now - lastResetAt < 2000) return;
+      lastResetAt = now;
+      scheduleLock();
+    };
+
+    scheduleLock();
+    const events: Array<keyof WindowEventMap> = [
+      "pointerdown",
+      "keydown",
+      "touchstart",
+      "scroll",
+    ];
+    for (const evt of events) {
+      window.addEventListener(evt, handleActivity, { passive: true });
+    }
+
+    return () => {
+      if (timerId !== null) window.clearTimeout(timerId);
+      for (const evt of events) {
+        window.removeEventListener(evt, handleActivity);
+      }
+    };
+  }, [user, idleLockMinutes, sessionLocked]);
 
   useEffect(() => {
     if (!auth) {
@@ -129,6 +222,20 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     };
   }, [theme]);
 
+  const executeSignOut = useCallback(async () => {
+    if (!auth) return;
+    try {
+      setSignOutPrompt(null);
+      setSessionLocked(false);
+      stopTenantSyncScheduler();
+      clearServiceAccess();
+      await signOut(auth);
+    } catch (err) {
+      console.error("[AuthGate.signOut]", err);
+      setSignOutPrompt({ blocked: true, errorKey: "signOutFailed" });
+    }
+  }, []);
+
   const handleSignOutClick = useCallback(async () => {
     if (!auth) return;
     let sessionOpts:
@@ -149,19 +256,41 @@ export default function AuthGate({ children }: { children: ReactNode }) {
       sessionOpts = undefined;
     }
 
-    const check = await hasBlockingPendingRecoveryForSignOut(sessionOpts);
-    if (check.blocked && check.reason) {
-      setSignOutPrompt({ blocked: true, reason: check.reason });
-      return;
-    }
-    if (check.warningOnly && check.reason) {
-      setSignOutPrompt({ blocked: false, reason: check.reason });
+    try {
+      const check = await hasBlockingPendingRecoveryForSignOut(sessionOpts);
+      if (check.blocked) {
+        if (check.reason) {
+          console.warn("[AuthGate.signOutBlocked]", check.reasonCode, check.reason);
+        }
+        setSignOutPrompt({
+          blocked: true,
+          reasonCode: check.reasonCode,
+          reasonParams: check.reasonParams,
+        });
+        return;
+      }
+      if (check.warningOnly) {
+        if (check.reason) {
+          console.warn("[AuthGate.signOutWarning]", check.reasonCode, check.reason);
+        }
+        setSignOutPrompt({
+          blocked: false,
+          reasonCode: check.reasonCode,
+          reasonParams: check.reasonParams,
+        });
+        return;
+      }
+    } catch (err) {
+      console.error("[AuthGate.signOutRecoveryCheck]", err);
+      setSignOutPrompt({
+        blocked: true,
+        reasonCode: "RECOVERY_STORE_UNAVAILABLE",
+      });
       return;
     }
 
-    setSignOutPrompt(null);
-    await signOut(auth);
-  }, []);
+    await executeSignOut();
+  }, [executeSignOut]);
 
   function notify(text: string, isError = false) {
     setMessage(text);
@@ -186,7 +315,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
       if (mode === "signup") {
         if (name.trim().length < 2) {
-          throw new Error("Please enter your full name.");
+          throw new Error(t("authErrFullName", lang));
         }
 
         const credential = await createUserWithEmailAndPassword(
@@ -205,29 +334,29 @@ export default function AuthGate({ children }: { children: ReactNode }) {
           // Account creation succeeded; user can resend verification from the next screen.
         }
 
-        notify("Your account has been created. Please verify your email address.");
+        notify(t("authAccountCreated", lang));
       } else if (mode === "login") {
         await signInWithEmailAndPassword(auth, normalizedEmail, password);
       } else {
         await sendPasswordResetEmail(auth, normalizedEmail);
-        notify("Password reset link sent. Please check your inbox.");
+        notify(t("authResetLinkSent", lang));
       }
     } catch (err) {
       const code = (err as { code?: string }).code;
 
       const messages: Record<string, string> = {
-        "auth/email-already-in-use": "This email is already registered.",
-        "auth/invalid-email": "Please enter a valid email address.",
-        "auth/invalid-credential": "Incorrect email or password.",
-        "auth/weak-password": "Password must contain at least 6 characters.",
-        "auth/user-not-found": "No account found with this email.",
-        "auth/too-many-requests": "Too many attempts. Please try later.",
-        "auth/network-request-failed": "Network error. Check your internet.",
+        "auth/email-already-in-use": t("authErrEmailInUse", lang),
+        "auth/invalid-email": t("authErrInvalidEmail", lang),
+        "auth/invalid-credential": t("authErrInvalidCredential", lang),
+        "auth/weak-password": t("authErrWeakPassword", lang),
+        "auth/user-not-found": t("authErrUserNotFound", lang),
+        "auth/too-many-requests": t("authErrTooManyRequests", lang),
+        "auth/network-request-failed": t("authErrNetwork", lang),
       };
 
       notify(
         (code && messages[code]) ||
-        (err instanceof Error ? err.message : "Authentication failed."),
+          logAndLocalizeError("AuthGate.submit", err, lang, t("authErrGeneric", lang)),
         true
       );
     } finally {
@@ -249,17 +378,17 @@ export default function AuthGate({ children }: { children: ReactNode }) {
       const code = (err as { code?: string }).code;
 
       const messages: Record<string, string> = {
-        "auth/popup-closed-by-user": "Google sign-in was cancelled.",
-        "auth/popup-blocked": "Popup blocked. Allow popups and try again.",
-        "auth/unauthorized-domain": "This domain is not authorized in Firebase.",
+        "auth/popup-closed-by-user": t("authErrPopupClosed", lang),
+        "auth/popup-blocked": t("authErrPopupBlocked", lang),
+        "auth/unauthorized-domain": t("authErrUnauthorizedDomain", lang),
         "auth/account-exists-with-different-credential":
-          "This email uses another sign-in method.",
-        "auth/network-request-failed": "Network error. Check your internet.",
+          t("authErrDifferentCredential", lang),
+        "auth/network-request-failed": t("authErrNetwork", lang),
       };
 
       notify(
         (code && messages[code]) ||
-        (err instanceof Error ? err.message : "Google login failed."),
+          logAndLocalizeError("AuthGate.google", err, lang, t("authErrGoogleFailed", lang)),
         true
       );
     } finally {
@@ -271,7 +400,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     return (
       <div className="auth-loading">
         <div className="auth-spinner" />
-        <span>Securing your workspace...</span>
+        <span>{t("authSecuringWorkspace", lang)}</span>
       </div>
     );
   }
@@ -279,50 +408,74 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   if (!firebaseConfigured || !auth) {
     return (
       <div className="auth-loading">
-        Firebase configuration is missing. Check your .env.local file.
+        {tx("errFirebaseMissing")}
       </div>
     );
   }
 
   if (user) {
-    const userLabel = user.displayName || user.email || "Account";
+    const userLabel = user.displayName || user.email || tx("fallbackAccountName");
+    const promptProps = signOutPrompt
+      ? {
+          blocked: signOutPrompt.blocked,
+          title: signOutPrompt.blocked
+            ? t("authSignOutBlocked", lang)
+            : t("authSignOutWarning", lang),
+          message: formatSignOutRecoveryMessage(signOutPrompt, lang),
+          stayLabel: t("authStaySignedIn", lang),
+          signOutAnywayLabel: t("authSignOutAnyway", lang),
+          onStaySignedIn: () => setSignOutPrompt(null),
+          onConfirmSignOut: () => {
+            void executeSignOut();
+          },
+        }
+      : null;
+
+    if (sessionLocked) {
+      return (
+        <SessionLockScreen
+          user={user}
+          lang={lang}
+          onUnlock={() => {
+            setSignOutPrompt(null);
+            setSessionLocked(false);
+          }}
+          onSignOut={() => void handleSignOutClick()}
+          signOutPrompt={promptProps}
+        />
+      );
+    }
+
     return (
       <AuthActionsContext.Provider
         value={{ signOutSafely: handleSignOutClick, userLabel }}
       >
-        <AccessGate user={user}>
+        <AccessGate key={user.uid} user={user}>
           <div className="authenticated-app">
             {children}
-            {signOutPrompt && (
+            {promptProps && (
               <div
                 className="sms-signout-prompt"
                 role="alert"
                 aria-live="assertive"
               >
-                <strong>
-                  {signOutPrompt.blocked
-                    ? "Sign-out blocked: Local sale recovery pending"
-                    : "Shared terminal recovery notice"}
-                </strong>
-                <p>{signOutPrompt.reason}</p>
+                <strong>{promptProps.title}</strong>
+                <p>{promptProps.message}</p>
                 <div className="sms-signout-prompt-actions">
                   <button
                     type="button"
                     className="sms-btn-secondary"
-                    onClick={() => setSignOutPrompt(null)}
+                    onClick={promptProps.onStaySignedIn}
                   >
-                    Stay Signed In
+                    {promptProps.stayLabel}
                   </button>
-                  {!signOutPrompt.blocked && (
+                  {!promptProps.blocked && (
                     <button
                       type="button"
                       className="sms-btn-primary"
-                      onClick={() => {
-                        setSignOutPrompt(null);
-                        if (auth) void signOut(auth);
-                      }}
+                      onClick={promptProps.onConfirmSignOut}
                     >
-                      Sign Out Anyway
+                      {promptProps.signOutAnywayLabel}
                     </button>
                   )}
                 </div>
@@ -344,61 +497,66 @@ export default function AuthGate({ children }: { children: ReactNode }) {
           <div className="auth-brand">
             <div className="auth-brand-icon">✚</div>
             <div>
-              <strong>Smart Medical</strong>
-              <span>STORE MANAGEMENT</span>
+              <strong>{t("brandName", lang)}</strong>
+              <span>{t("brandTagline", lang)}</span>
             </div>
           </div>
 
           <div className="auth-visual-content">
             <div className="auth-eyebrow">
               <span className="auth-live-dot" />
-              SMARTER PHARMACY MANAGEMENT
+              {tx("heroBadge")}
             </div>
 
             <h1>
-              Your pharmacy.
+              {tx("heroLine1")}
               <br />
-              <span>One smart</span>
+              <span>{tx("heroLine2")}</span>
               <br />
-              workspace.
+              {tx("heroLine3")}
             </h1>
 
-            <p>
-              Manage your pharmacy operations with a connected,
-              organized and intelligent workspace.
-            </p>
+            <p>{tx("heroBody")}</p>
 
             <div className="auth-feature-list">
-              <div><span>✓</span> Inventory and batch management</div>
-              <div><span>✓</span> Smart billing and sales workflow</div>
-              <div><span>✓</span> Secure store access and permissions</div>
+              <div><span>✓</span> {tx("heroFeature1")}</div>
+              <div><span>✓</span> {tx("heroFeature2")}</div>
+              <div><span>✓</span> {tx("heroFeature3")}</div>
             </div>
           </div>
 
           <div className="auth-visual-footer">
-            <span>SMART MEDICAL STORE</span>
-            <span>BUILT FOR PHARMACIES</span>
+            <span>{tx("heroFooterLeft")}</span>
+            <span>{tx("heroFooterRight")}</span>
           </div>
         </aside>
 
         <section className="auth-panel">
           <div className="auth-panel-top">
-            <span className="auth-mobile-brand">✚ Smart Medical Store</span>
+            <span className="auth-mobile-brand">✚ {t("brandName", lang)}</span>
 
-            <div className="auth-theme-picker" aria-label="Theme selection">
-              {(["light", "dark", "system"] as Theme[]).map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  className={theme === item ? "selected" : ""}
-                  onClick={() => setTheme(item)}
-                  aria-pressed={theme === item}
-                  title={`${item} theme`}
-                >
-                  {item === "light" ? "☀" : item === "dark" ? "☾" : "◐"}
-                  <span>{item}</span>
-                </button>
-              ))}
+            <div className="auth-theme-picker" aria-label={tx("ariaThemeSelection")}>
+              {(["light", "dark", "system"] as Theme[]).map((item) => {
+                const themeLabel =
+                  item === "light"
+                    ? t("themeLight", lang)
+                    : item === "dark"
+                      ? t("themeDark", lang)
+                      : t("themeSystem", lang);
+                return (
+                  <button
+                    key={item}
+                    type="button"
+                    className={theme === item ? "selected" : ""}
+                    onClick={() => setTheme(item)}
+                    aria-pressed={theme === item}
+                    title={tx("themeOptionTitle", { theme: themeLabel })}
+                  >
+                    {item === "light" ? "☀" : item === "dark" ? "☾" : "◐"}
+                    <span>{themeLabel}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -410,28 +568,31 @@ export default function AuthGate({ children }: { children: ReactNode }) {
                 onClick={() => switchMode("login")}
                 disabled={busy}
               >
-                <span aria-hidden="true">←</span> Back to sign in
+                <span aria-hidden="true">←</span> {t("backToSignIn", lang)}
               </button>
             )}
 
             <div className="auth-form-heading">
               <div className="auth-small-label">
-                {mode === "login" ? "WELCOME BACK" :
-                 mode === "signup" ? "GET STARTED" : "ACCOUNT RECOVERY"}
+                {mode === "login"
+                  ? tx("eyebrowLogin")
+                  : mode === "signup"
+                    ? tx("eyebrowSignup")
+                    : tx("eyebrowReset")}
               </div>
 
               <h2>
-                {mode === "login" ? "Sign in to your account" :
-                 mode === "signup" ? "Create your account" :
-                 "Reset your password"}
+                {mode === "login" ? t("authSignInTitle", lang) :
+                 mode === "signup" ? t("authSignUpTitle", lang) :
+                 t("authResetTitle", lang)}
               </h2>
 
               <p>
                 {mode === "login"
-                  ? "Enter your details to access your workspace."
+                  ? tx("subtitleLogin")
                   : mode === "signup"
-                    ? "Create an account to get started."
-                    : "We'll send a password reset link to your email."}
+                    ? tx("subtitleSignup")
+                    : tx("subtitleReset")}
               </p>
             </div>
 
@@ -449,20 +610,20 @@ export default function AuthGate({ children }: { children: ReactNode }) {
                     <path fill="#FBBC05" d="M10.53 28.59A14.4 14.4 0 0 1 9.75 24c0-1.59.27-3.13.76-4.59l-7.98-6.19A23.9 23.9 0 0 0 0 24c0 3.88.93 7.55 2.56 10.78l7.97-6.19Z"/>
                     <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.87-5.87l-7.64-5.93c-2.12 1.42-4.83 2.27-8.23 2.27-6.26 0-11.57-4.22-13.46-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48Z"/>
                   </svg>
-                  Continue with Google
+                  {t("authContinueGoogle", lang)}
                 </button>
 
-                <div className="auth-divider"><span>OR CONTINUE WITH EMAIL</span></div>
+                <div className="auth-divider"><span>{tx("orContinueEmail")}</span></div>
               </>
             )}
 
             <form className="auth-form" onSubmit={handleSubmit}>
               {mode === "signup" && (
                 <label>
-                  Full name
+                  {t("authFullNameLabel", lang)}
                   <input
                     type="text"
-                    placeholder="Enter your full name"
+                    placeholder={tx("placeholderFullName")}
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     autoComplete="name"
@@ -473,7 +634,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
               )}
 
               <label>
-                Email address
+                {t("authEmailLabel", lang)}
                 <input
                   type="email"
                   placeholder="you@example.com"
@@ -487,7 +648,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
               {mode !== "reset" && (
                 <label>
                   <span className="auth-password-label">
-                    Password
+                    {t("authPasswordLabel", lang)}
                     {mode === "login" && (
                       <button
                         type="button"
@@ -495,7 +656,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
                         onClick={() => switchMode("reset")}
                         disabled={busy}
                       >
-                        Forgot password?
+                        {t("authForgotPassword", lang)}
                       </button>
                     )}
                   </span>
@@ -503,7 +664,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
                   <div className="auth-password-wrap">
                     <input
                       type={showPassword ? "text" : "password"}
-                      placeholder="Enter your password"
+                      placeholder={tx("placeholderPassword")}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       autoComplete={mode === "login" ? "current-password" : "new-password"}
@@ -514,9 +675,13 @@ export default function AuthGate({ children }: { children: ReactNode }) {
                       type="button"
                       className="auth-eye"
                       onClick={() => setShowPassword(!showPassword)}
-                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      aria-label={
+                        showPassword
+                          ? tx("ariaHidePassword")
+                          : tx("ariaShowPassword")
+                      }
                     >
-                      {showPassword ? "Hide" : "Show"}
+                      {showPassword ? tx("hide") : tx("show")}
                     </button>
                   </div>
                 </label>
@@ -530,42 +695,42 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
               <button type="submit" className="auth-submit" disabled={busy}>
                 {busy ? (
-                  <><span className="auth-button-spinner" /> Please wait...</>
-                ) : mode === "login" ? "Sign in to workspace →" :
-                  mode === "signup" ? "Create account →" :
-                  "Send reset link →"}
+                  <><span className="auth-button-spinner" /> {t("pleaseWait", lang)}</>
+                ) : mode === "login" ? tx("submitLogin") :
+                  mode === "signup" ? tx("submitSignup") :
+                  tx("submitReset")}
               </button>
             </form>
 
             <div className="auth-switch">
               {mode === "login" ? (
-                <>Don't have an account?{" "}
+                <>{tx("noAccount")}{" "}
                   <button
                     type="button"
                     onClick={() => switchMode("signup")}
                     disabled={busy}
                   >
-                    Create account
+                    {tx("createAccountLink")}
                   </button>
                 </>
               ) : mode === "signup" ? (
-                <>Already have an account?{" "}
+                <>{tx("haveAccount")}{" "}
                   <button
                     type="button"
                     onClick={() => switchMode("login")}
                     disabled={busy}
                   >
-                    Sign in
+                    {tx("signInLink")}
                   </button>
                 </>
               ) : (
-                <>Remembered your password?{" "}
+                <>{tx("rememberedPassword")}{" "}
                   <button
                     type="button"
                     onClick={() => switchMode("login")}
                     disabled={busy}
                   >
-                    Sign in
+                    {tx("signInLink")}
                   </button>
                 </>
               )}
@@ -573,12 +738,12 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
             <div className="auth-security">
               <span>♧</span>
-              Your account is protected by Firebase Authentication.
+              {tx("protectedByFirebase")}
             </div>
           </div>
 
           <footer className="auth-panel-footer">
-            © 2026 Smart Medical Store <span>Secure workspace</span>
+            © 2026 Smart Medical Store <span>{tx("secureWorkspace")}</span>
           </footer>
         </section>
       </section>

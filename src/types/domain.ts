@@ -165,8 +165,53 @@ export interface SyncOperation {
   lastError?: string;
   lastErrorCode?: string;
   conflictReason?: string;
+  permissionRecoveryAttempted?: boolean;
   schemaVersion?: number;
   contentHash?: string;
+}
+
+export interface SyncCheckpointRecord {
+  /** Composite key: `${tenantId}::${collection}` */
+  id: string;
+  tenantId: string;
+  collection: string;
+  lastSyncedUpdatedAt: number;
+  lastDocumentId?: string;
+  lastPulledAt: number;
+  totalPulled: number;
+}
+
+export type SyncConflictStatus = "open" | "resolved";
+
+export type SyncConflictReason =
+  | "pending_local_edit"
+  | "immutable_mismatch"
+  | "stock_or_balance_divergence"
+  | "version_conflict"
+  | "tenant_mismatch"
+  | "invalid_remote_record";
+
+export type SyncConflictResolution = "keep_local" | "accept_cloud" | "dismiss";
+
+export interface SyncConflictRecord {
+  id: string;
+  tenantId: string;
+  collection: string;
+  recordId: string;
+  reason: SyncConflictReason;
+  message: string;
+  localSnapshot?: Record<string, unknown>;
+  remoteSnapshot?: Record<string, unknown>;
+  localHash?: string;
+  remoteHash?: string;
+  localUpdatedAt?: number;
+  remoteUpdatedAt?: number;
+  status: SyncConflictStatus;
+  resolution?: SyncConflictResolution;
+  resolvedBy?: string;
+  resolvedAt?: number;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export type StoreApplicationStatus =

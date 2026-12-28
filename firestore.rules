@@ -85,6 +85,25 @@ service cloud.firestore {
       return !(field in data) || data[field] is int;
     }
 
+    function isOptionalValidGstin(data) {
+      return !("gstin" in data)
+        || (data.gstin is string && (
+          data.gstin == ""
+          || data.gstin.matches('^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$')
+        ));
+    }
+
+    function isValidSaleRoundOffCashSettlement(data) {
+      return data.paymentMethod == "cash"
+        && ("roundOffPaise" in data)
+        && data.roundOffPaise is int
+        && (data.totalPaise % 100) >= 50
+        && data.roundOffPaise == (100 - (data.totalPaise % 100))
+        && data.duePaise == 0
+        && data.paidPaise > data.totalPaise
+        && data.paidPaise <= (data.totalPaise + data.roundOffPaise);
+    }
+
     function isStaffRole(roleValue) {
       return roleValue in [
         "manager",
@@ -718,7 +737,7 @@ service cloud.firestore {
             "theme", "updatedAt", "updatedBy"
           ])
           && request.resource.data.keys().hasOnly([
-            "storeName", "ownerName", "phone", "email",
+            "storeName", "ownerName", "phone", "email", "gstin",
             "address", "city", "state", "postalCode",
             "theme", "updatedAt", "updatedBy"
           ])
@@ -726,6 +745,7 @@ service cloud.firestore {
           && request.resource.data.ownerName is string
           && request.resource.data.phone is string
           && request.resource.data.email is string
+          && isOptionalValidGstin(request.resource.data)
           && request.resource.data.address is string
           && request.resource.data.city is string
           && request.resource.data.state is string
@@ -737,11 +757,12 @@ service cloud.firestore {
         allow update: if documentId == "general"
           && hasRole(tenantId, ["owner"])
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            "storeName", "ownerName", "phone", "email",
+            "storeName", "ownerName", "phone", "email", "gstin",
             "address", "city", "state", "postalCode",
             "theme", "updatedAt", "updatedBy"
           ])
           && isNonEmptyStringMax(request.resource.data.storeName, 120)
+          && isOptionalValidGstin(request.resource.data)
           && request.resource.data.theme in ["light", "dark", "system"]
           && request.resource.data.updatedAt is timestamp
           && request.resource.data.updatedBy == request.auth.uid;
@@ -1131,7 +1152,10 @@ service cloud.firestore {
           && isNonNegInt(request.resource.data.duePaise)
           && request.resource.data.discountPaise <= request.resource.data.subtotalPaise
           && (request.resource.data.subtotalPaise - request.resource.data.discountPaise + request.resource.data.taxPaise == request.resource.data.totalPaise)
-          && (request.resource.data.paidPaise + request.resource.data.duePaise == request.resource.data.totalPaise)
+          && (
+            (request.resource.data.paidPaise + request.resource.data.duePaise == request.resource.data.totalPaise)
+            || isValidSaleRoundOffCashSettlement(request.resource.data)
+          )
           && (!("customerId" in request.resource.data)
             || (request.resource.data.customerId is string
               && request.resource.data.customerId.size() > 0
