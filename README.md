@@ -55,7 +55,7 @@ bun run audit:check
 
 ### Local Firebase Emulator Suite (optional)
 
-`firebase.json` configures local emulators (Auth `9099`, Firestore `8080`, Hosting `5000`, Emulator UI `4000`) and does **not** touch production Firebase. A previous GitHub Actions run reported **16/16** Firestore Emulator rules tests passing with JDK 21. `.github/workflows/security-tests.yml` now uses `bun run audit:check` (zero production advisories allowed; blocks high/critical, unapproved, and expired exceptions) so CI reaches typecheck, lint, unit tests, build, and emulator rules tests. Rerun the workflow on GitHub Actions to confirm a fresh emulator pass.
+`firebase.json` configures local emulators (Auth `9099`, Firestore `8080`, Hosting `5000`, Emulator UI `4000`) and does **not** touch production Firebase. `.github/workflows/security-tests.yml` runs automatically on pushes and pull requests to `main`, `master`, and `release/**` (as well as `workflow_dispatch`) using Temurin JDK 21 and `bun run audit:check`, typecheck, ESLint, unit tests, build, and `bun run test:rules:ci`. Run the workflow on GitHub Actions to confirm a fresh emulator pass whenever Java/JDK 21 is unavailable locally.
 
 ```bash
 bun run test:rules
@@ -68,7 +68,7 @@ The Firebase CLI default project is configured as the demo emulator project. Pro
 ## Architecture & PWA safety
 
 - **Offline-first IndexedDB + Bidirectional Cloud Sync:** Operational records are stored locally in Dexie `v16` (`syncCheckpoints`, `syncConflicts` added in v16). Outbound writes use `syncEngine.ts` with idempotency, backoff, and `canRoleSyncOperation`. Inbound multi-device pulls use `inboundSync.ts` with bounded pagination, role/tenant scoping (matching `firestore.rules` including cashier customer-only ledger queries), echo prevention (never re-enqueuing pulled records), immutable create-once checks, and explicit conflict review instead of silent last-write-wins on stock quantities, journals, reconciliations, or locally pending edits.
-- **Shared-Device Security:** Configurable idle auto-lock (`SessionLockScreen`) hides store screens after inactivity and requires re-authentication without deleting unsynced IndexedDB work or restricted recovery records. `AuthGate` / `AccessGate` / `Dashboard` key cleanly by user, tenant, and role, stopping the sync scheduler on lock/sign-out. Settings provides a live pending-work check before switching devices or clearing storage.
+- **Shared-Device Security:** Configurable idle auto-lock (`SessionLockScreen`) hides store screens after inactivity, persists non-secret lock metadata (`locked`, `userId`, `tenantId`, `role`, `lockedAt`) across page reloads and tabs, detects offline connectivity cleanly while keeping Firebase re-authentication fail-closed, and clears lock state on unlock, account switch, or sign-out without deleting unsynced IndexedDB work or restricted recovery records. `AuthGate` / `AccessGate` / `AuthenticatedWorkspace` key cleanly by user, tenant, and role, stopping the sync scheduler on lock/sign-out. Settings provides a live pending-work check before switching devices or clearing storage.
 - **Restricted Dispensing Safety:** Schedule `H`/`H1`/`X` and prescription-restricted dispensing requires an active online connection and commits atomically with `SmartMedicalRecoveryDB` recovery safeguards. It remains **fail-closed offline**.
 - **Shell-Only PWA Service Worker:** `vite-plugin-pwa` (Workbox) precaches only the app shell and static assets. Firebase Auth, Firestore, and all sensitive business/patient/financial API requests are explicitly configured as **`NetworkOnly`** and are **never** runtime-cached.
 
@@ -83,8 +83,8 @@ See `docs/PHASE-5-DESIGN-A11Y-PWA.md` and `docs/PHASE-4-COMPLIANCE-REPORT.md` fo
 
 ## Current release limitations
 
-- Hindi/English coverage is substantially expanded across shell, auth/access gates, sync/conflict panel, settings, confirm dialog, session lock, and Compliance; remaining module-internal form/report validation copy still contains some English-only strings.
-- Live Firestore Emulator rules tests (`16/16` historical) must be rerun on GitHub Actions (local container lacks JDK 21 and Firebase CLI auth).
+- Full Hindi/English (`EN`/`हिं`) localization is implemented across shell, gates, modules, compliance, and error boundaries, verified by parity and error-localization tests.
+- Live Firestore Emulator rules tests (`tests/firestore.rules.test.ts`) must be verified on GitHub Actions under JDK 21 (local container lacks Java/JDK 21).
 - Real browser/device manual QA (360px–1920px, screen readers, Android Chrome / iOS Safari PWA install, multi-tab & real two-device sync) has not been executed yet.
 
 ## Audit and release plan

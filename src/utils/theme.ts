@@ -11,6 +11,14 @@ export function isThemePreference(value: unknown): value is ThemePreference {
   return value === "light" || value === "dark" || value === "system";
 }
 
+export function hasExplicitSavedThemePreference(): boolean {
+  try {
+    return isThemePreference(localStorage.getItem(THEME_STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
 export function readSavedThemePreference(): ThemePreference {
   try {
     const saved = localStorage.getItem(THEME_STORAGE_KEY);

@@ -3,10 +3,10 @@
   --auth-bg: #f3f6fb;
   --auth-card: #ffffff;
   --auth-text: #14233d;
-  --auth-muted: #748198;
+  --auth-muted: #526075;
   --auth-border: #e3e9f1;
   --auth-input: #ffffff;
-  --auth-teal: #0e8b80;
+  --auth-teal: #09746a;
   min-height: 100vh;
   padding: 22px;
   display: grid;
@@ -250,7 +250,7 @@ html[data-auth-theme="dark"] .auth-page {
   margin-top: 3px;
   border: 0;
   border-radius: 10px;
-  background: linear-gradient(100deg, #087d76, #12a99b);
+  background: linear-gradient(100deg, #076c65, #0a7a70);
   color: white;
   font-size: 12px;
   font-weight: 800;
@@ -271,8 +271,10 @@ html[data-auth-theme="dark"] .auth-page {
   vertical-align: middle;
 }
 .auth-message { padding: 11px 12px; border-radius: 8px; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
-.auth-message.is-error { color: #d84d57; background: #e64d5714; border: 1px solid #e64d5730; }
-.auth-message.is-success { color: #0e9b78; background: #0e9b7814; border: 1px solid #0e9b7830; }
+.auth-message.is-error { color: #b42336; background: #e64d5714; border: 1px solid #e64d5730; }
+.auth-message.is-success { color: #0a7358; background: #0e9b7814; border: 1px solid #0e9b7830; }
+html[data-auth-theme="dark"] .auth-message.is-error { color: #f58894; }
+html[data-auth-theme="dark"] .auth-message.is-success { color: #45d39f; }
 
 .auth-switch { margin-top: 22px; text-align: center; color: var(--auth-muted); font-size: 11px; }
 .auth-switch button { margin-left: 4px; }

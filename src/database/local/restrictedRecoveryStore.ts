@@ -410,13 +410,45 @@ export async function hasBlockingPendingRecoveryForSignOut(opts?: {
     };
   }
 
-  if (opts?.tenantId && opts?.userId) {
+  if (opts?.tenantId?.trim() && opts?.userId?.trim()) {
+    const cleanTenantId = opts.tenantId.trim();
+    const cleanUserId = opts.userId.trim();
+    const hasVerifiedRole = Boolean(opts.role);
+    const ownedByActor = allDurable.filter(
+      (r) => r.tenantId === cleanTenantId && r.userId === cleanUserId,
+    );
+
+    if (!hasVerifiedRole) {
+      if (ownedByActor.length > 0) {
+        return {
+          blocked: true,
+          warningOnly: false,
+          reason: `Complete local save recovery for cloud-committed invoice ${ownedByActor[0].invoiceNumber} before signing out.`,
+          reasonCode: "RECOVERY_LOCAL_PENDING",
+          reasonParams: { invoice: ownedByActor[0].invoiceNumber },
+          volatileCount: 0,
+          recoverableCount: ownedByActor.length,
+          otherUserCount: allDurable.length - ownedByActor.length,
+        };
+      }
+      return {
+        blocked: true,
+        warningOnly: false,
+        reason: `${allDurable.length} pending cloud-committed sale recovery record(s) exist on this device and your role context could not be verified. Unlock and restore store access before signing out.`,
+        reasonCode: "RECOVERY_CONTEXT_MISSING_PENDING",
+        reasonParams: { count: allDurable.length },
+        volatileCount: 0,
+        recoverableCount: allDurable.length,
+        otherUserCount: 0,
+      };
+    }
+
     const recoverable = allDurable.filter((r) =>
       canActorRecoverRecord(
         r.tenantId,
         r.userId,
-        opts.tenantId!,
-        opts.userId!,
+        cleanTenantId,
+        cleanUserId,
         opts.role ?? null,
       ),
     );
@@ -445,17 +477,33 @@ export async function hasBlockingPendingRecoveryForSignOut(opts?: {
     };
   }
 
-  // Fallback when signed in without active tenant context (e.g. session lost):
-  // block only if any pending record is held without confirmation.
+  if (opts?.userId?.trim()) {
+    const cleanUserId = opts.userId.trim();
+    const ownedByUser = allDurable.filter((r) => r.userId === cleanUserId);
+    if (ownedByUser.length > 0) {
+      return {
+        blocked: true,
+        warningOnly: false,
+        reason: `Complete local save recovery for cloud-committed invoice ${ownedByUser[0].invoiceNumber} before signing out.`,
+        reasonCode: "RECOVERY_LOCAL_PENDING",
+        reasonParams: { invoice: ownedByUser[0].invoiceNumber },
+        volatileCount: 0,
+        recoverableCount: ownedByUser.length,
+        otherUserCount: allDurable.length - ownedByUser.length,
+      };
+    }
+  }
+
+  // Fail closed when active tenant/user/role recovery context cannot be established.
   return {
-    blocked: false,
-    warningOnly: true,
-    reason: `${allDurable.length} pending cloud-committed sale recovery record(s) exist on this device. Make sure an owner/manager or the original pharmacist signs in next to complete local recovery.`,
+    blocked: true,
+    warningOnly: false,
+    reason: `${allDurable.length} pending cloud-committed sale recovery record(s) exist on this device and your recovery context could not be verified. Unlock and restore store access before signing out.`,
     reasonCode: "RECOVERY_CONTEXT_MISSING_PENDING",
     reasonParams: { count: allDurable.length },
     volatileCount: 0,
-    recoverableCount: 0,
-    otherUserCount: allDurable.length,
+    recoverableCount: allDurable.length,
+    otherUserCount: 0,
   };
 }
 

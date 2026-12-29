@@ -21,7 +21,6 @@ import {
   validateGstin,
 } from "../../utils/gst";
 import { escapeCsvCell } from "../../utils/csv";
-import { formatLocalDateKey } from "../../utils/format";
 import type {
   AuditLogRecord,
   BatchRecord,
@@ -132,10 +131,36 @@ export function addYearsToIsoDate(isoDate: string, years: number): string {
   return `${y + years}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
 
+export const IST_OFFSET_MS = 330 * 60 * 1000;
+
+export function getIstDateParts(atDateMs = Date.now()): {
+  year: number;
+  month: number;
+  day: number;
+} {
+  const shifted = new Date(atDateMs + IST_OFFSET_MS);
+  return {
+    year: shifted.getUTCFullYear(),
+    month: shifted.getUTCMonth() + 1,
+    day: shifted.getUTCDate(),
+  };
+}
+
+export function formatIstDateKey(atDateMs = Date.now()): string {
+  const { year, month, day } = getIstDateParts(atDateMs);
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+export function getIstEndOfMonthMs(
+  expiryYear: number,
+  expiryMonth: number,
+): number {
+  // Last calendar day 23:59:59.999 IST of the printed expiry month.
+  return Date.UTC(expiryYear, expiryMonth, 0, 23, 59, 59, 999) - IST_OFFSET_MS;
+}
+
 export function isBatchExpired(batch: Pick<BatchRecord, "expiryYear" | "expiryMonth">, atDateMs = Date.now()): boolean {
-  const ref = new Date(atDateMs);
-  const year = ref.getFullYear();
-  const month = ref.getMonth() + 1;
+  const { year, month } = getIstDateParts(atDateMs);
   return batch.expiryYear < year || (batch.expiryYear === year && batch.expiryMonth < month);
 }
 
@@ -147,8 +172,8 @@ export function getDaysToBatchExpiry(
   batch: Pick<BatchRecord, "expiryYear" | "expiryMonth">,
   atDateMs = Date.now(),
 ): number {
-  // Last calendar day of the printed expiry month (standard Indian pharma convention).
-  const expiryEnd = new Date(batch.expiryYear, batch.expiryMonth, 0, 23, 59, 59, 999).getTime();
+  // Last calendar day of the printed expiry month in IST (standard Indian pharma convention).
+  const expiryEnd = getIstEndOfMonthMs(batch.expiryYear, batch.expiryMonth);
   return Math.floor((expiryEnd - atDateMs) / 86_400_000);
 }
 
@@ -647,7 +672,7 @@ export async function createGstNote(
         input.referenceType === "sale"
           ? (refDoc as SaleRecord).saleDate
           : (refDoc as PurchaseRecord).purchaseDate;
-      const refDateKey = formatLocalDateKey(refDateMs);
+      const refDateKey = formatIstDateKey(refDateMs);
       if (normalizedNoteDate < refDateKey) {
         throw new Error(
           `GST note date (${normalizedNoteDate}) cannot precede the referenced invoice date (${refDateKey}).`,
@@ -1030,7 +1055,7 @@ export function aggregateGstReport(
 
   for (const sale of sales) {
     if (sale.status === "cancelled") continue;
-    const dateKey = formatLocalDateKey(sale.saleDate);
+    const dateKey = formatIstDateKey(sale.saleDate);
     const saleFy = sale.financialYear || getIndianFinancialYear(sale.saleDate);
     if (!matches(dateKey, saleFy)) continue;
 
@@ -1083,7 +1108,7 @@ export function aggregateGstReport(
 
   for (const purchase of purchases) {
     if (purchase.status === "cancelled") continue;
-    const dateKey = formatLocalDateKey(purchase.purchaseDate);
+    const dateKey = formatIstDateKey(purchase.purchaseDate);
     const purFy =
       purchase.financialYear || getIndianFinancialYear(purchase.purchaseDate);
     if (!matches(dateKey, purFy)) continue;

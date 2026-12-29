@@ -1,5 +1,5 @@
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useAccessibleDialog } from "./useAccessibleDialog";
 import {
   AlertTriangle,
@@ -14,7 +14,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 
-import { useStoreAccess } from "./AccessGate";
+import { useStoreAccess } from "./storeAccessContext";
 import { canAccessPage, canDeleteStoreRecord, canManagePage } from "./permissions";
 import { getMedicines } from "../database/local/medicineService";
 import {
@@ -32,6 +32,10 @@ import {
   type StockValuationReport,
 } from "../database/local/financialReportsService";
 import { addAuditLog } from "../database/local/auditService";
+import {
+  getIstDateParts,
+  isBatchExpired,
+} from "../database/local/complianceService";
 import type {
   BatchRecord,
   MedicineRecord,
@@ -52,15 +56,18 @@ const money = (paise: number, lang: "en" | "hi" = "en") =>
 const expiryLabel = (month: number, year: number) =>
   `${String(month).padStart(2, "0")}/${year}`;
 
-const initialForm = {
-  medicineId: "",
-  batchNumber: "",
-  expiryMonth: String(new Date().getMonth() + 1),
-  expiryYear: String(new Date().getFullYear() + 1),
-  mrp: "",
-  purchasePrice: "",
-  quantity: "",
-};
+function createInitialForm() {
+  const ist = getIstDateParts();
+  return {
+    medicineId: "",
+    batchNumber: "",
+    expiryMonth: String(ist.month),
+    expiryYear: String(ist.year + 1),
+    mrp: "",
+    purchasePrice: "",
+    quantity: "",
+  };
+}
 
 const initialAdjustment = {
   quantityChange: "",
@@ -91,7 +98,7 @@ export default function InventoryPage() {
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<BatchRecord | null>(null);
-  const [form, setForm] = useState(initialForm);
+  const [form, setForm] = useState(createInitialForm);
 
   const [adjusting, setAdjusting] = useState<BatchRecord | null>(null);
   const [adjustment, setAdjustment] = useState(initialAdjustment);
@@ -126,7 +133,7 @@ export default function InventoryPage() {
     onClose: () => setConfirmDeleteBatch(null),
   });
 
-  async function loadData() {
+  const loadData = useCallback(async () => {
     if (!tenantId) {
       setLoading(false);
       return;
@@ -154,11 +161,19 @@ export default function InventoryPage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [tenantId, canViewValuation, tx]);
 
   useEffect(() => {
-    void loadData();
-  }, [tenantId]);
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadData();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadData]);
 
   const medicineMap = useMemo(
     () => new Map(medicines.map((medicine) => [medicine.id, medicine.name])),
@@ -208,7 +223,7 @@ export default function InventoryPage() {
   function openAddForm() {
     setEditing(null);
     setForm({
-      ...initialForm,
+      ...createInitialForm(),
       medicineId: medicines[0]?.id || "",
     });
     setError("");
@@ -357,7 +372,7 @@ export default function InventoryPage() {
 
       setShowForm(false);
       setEditing(null);
-      setForm(initialForm);
+      setForm(createInitialForm());
       await loadData();
     } catch (err) {
       setError(
@@ -475,21 +490,15 @@ export default function InventoryPage() {
   }
 
   function isExpired(batch: BatchRecord) {
-    const now = new Date();
-
-    return (
-      batch.expiryYear < now.getFullYear() ||
-      (batch.expiryYear === now.getFullYear() &&
-        batch.expiryMonth < now.getMonth() + 1)
-    );
+    return isBatchExpired(batch);
   }
 
   function isExpiringSoon(batch: BatchRecord) {
     if (isExpired(batch)) return false;
 
-    const now = new Date();
+    const ist = getIstDateParts();
     const expiry = batch.expiryYear * 12 + batch.expiryMonth;
-    const current = now.getFullYear() * 12 + now.getMonth() + 1;
+    const current = ist.year * 12 + ist.month;
 
     return expiry <= current + 3;
   }
@@ -586,6 +595,7 @@ export default function InventoryPage() {
           <div className="inventory-search">
             <Search size={17} />
             <input
+              aria-label={tx("searchPlaceholder")}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder={tx("searchPlaceholder")}
@@ -833,9 +843,13 @@ export default function InventoryPage() {
                     {Array.from({ length: 12 }, (_, index) => index + 1).map(
                       (month) => (
                         <option key={month} value={month}>
-                          {new Date(2000, month - 1).toLocaleString(lang === "hi" ? "hi-IN" : "en-IN", {
-                            month: "long",
-                          })}
+                          {new Date(Date.UTC(2000, month - 1, 15)).toLocaleString(
+                            lang === "hi" ? "hi-IN" : "en-IN",
+                            {
+                              month: "long",
+                              timeZone: "Asia/Kolkata",
+                            },
+                          )}
                         </option>
                       ),
                     )}
@@ -847,7 +861,7 @@ export default function InventoryPage() {
                   <input
                     required
                     type="number"
-                    min={new Date().getFullYear()}
+                    min={getIstDateParts().year}
                     value={form.expiryYear}
                     onChange={(event) =>
                       setForm({ ...form, expiryYear: event.target.value })
@@ -1064,7 +1078,10 @@ export default function InventoryPage() {
                     </div>
 
                     <time>
-                      {new Date(movement.createdAt).toLocaleString(lang === "hi" ? "hi-IN" : "en-IN")}
+                      {new Date(movement.createdAt).toLocaleString(
+                        lang === "hi" ? "hi-IN" : "en-IN",
+                        { timeZone: "Asia/Kolkata" },
+                      )}
                     </time>
                   </article>
                 ))}

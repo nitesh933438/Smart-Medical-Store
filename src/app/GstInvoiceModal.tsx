@@ -6,7 +6,7 @@ import {
   formatPaiseAsInr,
   getIndianFinancialYear,
 } from "../utils/gst";
-import { formatLocalDateKey } from "../utils/format";
+import { formatIstDateKey } from "../utils/format";
 import type { AppLang } from "../utils/i18n";
 import { GST_INVOICE_DICT } from "../utils/i18nCore";
 import { translateDict, useModuleT } from "../utils/useAppLang";
@@ -78,7 +78,7 @@ function buildDownloadHtml(
     const s = doc.record;
     docTitle = tr("badgeSaleHtml");
     docNo = s.invoiceNumber;
-    docDate = formatLocalDateKey(s.saleDate);
+    docDate = formatIstDateKey(s.saleDate);
     fy = s.financialYear || getIndianFinancialYear(s.saleDate);
     partyLabel = tr("billedToHtml");
     partyName = s.customerName;
@@ -112,13 +112,14 @@ function buildDownloadHtml(
         </tr>`;
       })
       .join("");
-    roundOff = s.roundOffPaise ?? 0;
+    const settledTotal = s.paidPaise + s.duePaise;
+    roundOff = settledTotal !== s.totalPaise ? settledTotal - s.totalPaise : 0;
     grandTotal = s.totalPaise + roundOff;
   } else if (doc.kind === "purchase") {
     const p = doc.record;
     docTitle = tr("badgePurchase");
     docNo = p.invoiceNumber;
-    docDate = formatLocalDateKey(p.purchaseDate);
+    docDate = formatIstDateKey(p.purchaseDate);
     fy = p.financialYear || getIndianFinancialYear(p.purchaseDate);
     partyLabel = tr("supplier");
     partyName = p.supplierName;
@@ -149,7 +150,8 @@ function buildDownloadHtml(
         </tr>`;
       })
       .join("");
-    roundOff = p.roundOffPaise ?? 0;
+    const settledTotal = p.paidPaise + p.duePaise;
+    roundOff = settledTotal !== p.totalPaise ? settledTotal - p.totalPaise : 0;
     grandTotal = p.totalPaise + roundOff;
   } else {
     const n = doc.record;
@@ -262,7 +264,7 @@ export default function GstInvoiceModal({
     const s = doc.record;
     badge = tx("badgeSale");
     docNo = s.invoiceNumber;
-    docDate = formatLocalDateKey(s.saleDate);
+    docDate = formatIstDateKey(s.saleDate);
     financialYear = s.financialYear || getIndianFinancialYear(s.saleDate);
     partyLabel = tx("billedTo");
     partyName = s.customerName;
@@ -300,13 +302,14 @@ export default function GstInvoiceModal({
         totalPaise: item.lineTotalPaise,
       };
     });
-    roundOffPaise = s.roundOffPaise ?? 0;
+    const settledTotal = s.paidPaise + s.duePaise;
+    roundOffPaise = settledTotal !== s.totalPaise ? settledTotal - s.totalPaise : 0;
     grandTotalPaise = s.totalPaise + roundOffPaise;
   } else if (doc.kind === "purchase") {
     const p = doc.record;
     badge = tx("badgePurchase");
     docNo = p.invoiceNumber;
-    docDate = formatLocalDateKey(p.purchaseDate);
+    docDate = formatIstDateKey(p.purchaseDate);
     financialYear = p.financialYear || getIndianFinancialYear(p.purchaseDate);
     partyLabel = tx("supplier");
     partyName = p.supplierName;
@@ -341,7 +344,8 @@ export default function GstInvoiceModal({
         totalPaise: item.lineTotalPaise,
       };
     });
-    roundOffPaise = p.roundOffPaise ?? 0;
+    const settledTotal = p.paidPaise + p.duePaise;
+    roundOffPaise = settledTotal !== p.totalPaise ? settledTotal - p.totalPaise : 0;
     grandTotalPaise = p.totalPaise + roundOffPaise;
   } else {
     const n = doc.record;

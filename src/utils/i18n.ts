@@ -239,6 +239,14 @@ const APP_LABELS = {
     en: "Unable to verify your credentials. Please try again.",
     hi: "आपकी पहचान सत्यापित नहीं हो सकी। कृपया पुनः प्रयास करें।",
   },
+  sessionLockOfflineNotice: {
+    en: "Offline mode: Internet access is required to re-authenticate and unlock without signing out.",
+    hi: "ऑफ़लाइन स्थिति: बिना साइन आउट किए अनलॉक और पुनः सत्यापन के लिए इंटरनेट कनेक्शन आवश्यक है।",
+  },
+  sessionLockOfflineFailed: {
+    en: "Internet connection required to verify credentials while locked. Reconnect to unlock, or use Switch Account safely (your offline queue and pending recovery records remain preserved).",
+    hi: "लॉक की गई स्थिति में पहचान सत्यापित करने के लिए इंटरनेट कनेक्शन आवश्यक है। अनलॉक करने के लिए पुनः कनेक्ट करें, या सुरक्षित रूप से खाता बदलें (आपकी ऑफ़लाइन कतार और लंबित रिकवरी रिकॉर्ड सुरक्षित रहेंगे)।",
+  },
   // Auth & AccessGate
   authSecuringWorkspace: { en: "Securing your workspace...", hi: "आपका कार्यक्षेत्र सुरक्षित किया जा रहा है..." },
   authSignInTitle: { en: "Sign in to your account", hi: "अपने खाते में साइन इन करें" },
@@ -448,6 +456,46 @@ const APP_LABELS = {
     en: "Failed to resolve conflict.",
     hi: "विवाद हल करने में विफल।",
   },
+  syncConflictPendingLocal: {
+    en: "Pending local edit",
+    hi: "लंबित स्थानीय बदलाव",
+  },
+  syncConflictImmutable: {
+    en: "Immutable record mismatch",
+    hi: "अपरिवर्तनीय रिकॉर्ड बेमेल",
+  },
+  syncConflictDivergence: {
+    en: "Stock or balance divergence",
+    hi: "स्टॉक या शेष अंतर",
+  },
+  syncConflictVersion: {
+    en: "Version conflict",
+    hi: "संस्करण विवाद",
+  },
+  syncConflictTenantMismatch: {
+    en: "Tenant mismatch",
+    hi: "टेनेंट बेमेल",
+  },
+  syncConflictInvalidRemote: {
+    en: "Invalid cloud record",
+    hi: "अमान्य क्लाउड रिकॉर्ड",
+  },
+  pwaUpdateTitle: {
+    en: "New application update ready",
+    hi: "नया एप्लिकेशन अपडेट तैयार है",
+  },
+  pwaUpdateBody: {
+    en: "A newer version is ready offline. Finish any open billing before reloading to apply the update.",
+    hi: "नया संस्करण ऑफ़लाइन तैयार है। अपडेट लागू करने के लिए रीलोड करने से पहले खुला बिल पूरा करें।",
+  },
+  pwaUpdateNow: {
+    en: "Update Now",
+    hi: "अभी अपडेट करें",
+  },
+  pwaUpdateLater: {
+    en: "Later",
+    hi: "बाद में",
+  },
 } as const;
 
 export type AppLabelKey = keyof typeof APP_LABELS;
@@ -578,6 +626,7 @@ export function formatLocalizedDate(
       month: "short",
       hour: "2-digit",
       minute: "2-digit",
+      timeZone: "Asia/Kolkata",
     }).format(new Date(timestamp));
   } catch {
     return lang === "hi" ? "अज्ञात" : "Unknown";

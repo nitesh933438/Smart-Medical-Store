@@ -4874,6 +4874,137 @@ describe("Firestore security rules", () => {
         }),
       ),
     );
+
+    // Negative cash round-off settlement (1040 -> 1000 paid cash, due 0) succeeds
+    await assertSucceeds(
+      setDoc(
+        doc(cashier, "tenants", TENANT_A, "sales", "sale-sec170-down-40"),
+        makeSaleDoc("sale-sec170-down-40", TENANT_A, USERS.cashierA.uid, {
+          subtotalPaise: 1040,
+          discountPaise: 0,
+          taxPaise: 0,
+          totalPaise: 1040,
+          roundOffPaise: -40,
+          paidPaise: 1000,
+          duePaise: 0,
+          paymentMethod: "cash",
+        }),
+      ),
+    );
+
+    // Zero-paid negative round-off on sub-rupee invoice (40 -> paid 0, due 0) rejected
+    await assertFails(
+      setDoc(
+        doc(cashier, "tenants", TENANT_A, "sales", "sale-sec170-subrupee-zero"),
+        makeSaleDoc("sale-sec170-subrupee-zero", TENANT_A, USERS.cashierA.uid, {
+          subtotalPaise: 40,
+          discountPaise: 0,
+          taxPaise: 0,
+          totalPaise: 40,
+          roundOffPaise: -40,
+          paidPaise: 0,
+          duePaise: 0,
+          paymentMethod: "cash",
+        }),
+      ),
+    );
+
+    // Non-cash (UPI) negative round-off (1040 -> 1000, due 0) rejected
+    await assertFails(
+      setDoc(
+        doc(cashier, "tenants", TENANT_A, "sales", "sale-sec170-down-upi-bad"),
+        makeSaleDoc("sale-sec170-down-upi-bad", TENANT_A, USERS.cashierA.uid, {
+          subtotalPaise: 1040,
+          discountPaise: 0,
+          taxPaise: 0,
+          totalPaise: 1040,
+          roundOffPaise: -40,
+          paidPaise: 1000,
+          duePaise: 0,
+          paymentMethod: "upi",
+        }),
+      ),
+    );
+
+    // Remainder >= 50 cannot round down (1050 with -50 -> 1000)
+    await assertFails(
+      setDoc(
+        doc(cashier, "tenants", TENANT_A, "sales", "sale-sec170-over50-down"),
+        makeSaleDoc("sale-sec170-over50-down", TENANT_A, USERS.cashierA.uid, {
+          subtotalPaise: 1050,
+          discountPaise: 0,
+          taxPaise: 0,
+          totalPaise: 1050,
+          roundOffPaise: -50,
+          paidPaise: 1000,
+          duePaise: 0,
+          paymentMethod: "cash",
+        }),
+      ),
+    );
+
+    // Purchase Sec. 170 positive & negative cash round-off settlements succeed; UPI & manipulated rejected
+    const pharmacist = dbFor(USERS.pharmacistA);
+    await assertSucceeds(
+      setDoc(
+        doc(pharmacist, "tenants", TENANT_A, "purchases", "pur-sec170-up-50"),
+        makePurchaseDoc("pur-sec170-up-50", TENANT_A, USERS.pharmacistA.uid, {
+          subtotalPaise: 1050,
+          discountPaise: 0,
+          taxPaise: 0,
+          totalPaise: 1050,
+          roundOffPaise: 50,
+          paidPaise: 1100,
+          duePaise: 0,
+          paymentMethod: "cash",
+        }),
+      ),
+    );
+    await assertSucceeds(
+      setDoc(
+        doc(pharmacist, "tenants", TENANT_A, "purchases", "pur-sec170-down-40"),
+        makePurchaseDoc("pur-sec170-down-40", TENANT_A, USERS.pharmacistA.uid, {
+          subtotalPaise: 1040,
+          discountPaise: 0,
+          taxPaise: 0,
+          totalPaise: 1040,
+          roundOffPaise: -40,
+          paidPaise: 1000,
+          duePaise: 0,
+          paymentMethod: "cash",
+        }),
+      ),
+    );
+    await assertFails(
+      setDoc(
+        doc(pharmacist, "tenants", TENANT_A, "purchases", "pur-sec170-upi-over"),
+        makePurchaseDoc("pur-sec170-upi-over", TENANT_A, USERS.pharmacistA.uid, {
+          subtotalPaise: 1050,
+          discountPaise: 0,
+          taxPaise: 0,
+          totalPaise: 1050,
+          roundOffPaise: 50,
+          paidPaise: 1100,
+          duePaise: 0,
+          paymentMethod: "upi",
+        }),
+      ),
+    );
+    await assertFails(
+      setDoc(
+        doc(pharmacist, "tenants", TENANT_A, "purchases", "pur-sec170-bad-round"),
+        makePurchaseDoc("pur-sec170-bad-round", TENANT_A, USERS.pharmacistA.uid, {
+          subtotalPaise: 1040,
+          discountPaise: 0,
+          taxPaise: 0,
+          totalPaise: 1040,
+          roundOffPaise: -80,
+          paidPaise: 960,
+          duePaise: 0,
+          paymentMethod: "cash",
+        }),
+      ),
+    );
   });
 
   it("DEF-03: denies pharmacist read and create on paymentLedger and paymentAllocations while preserving owner, manager, and accountant access", async () => {
@@ -5066,6 +5197,137 @@ describe("Firestore security rules", () => {
         createdAt: NOW,
         createdBy: USERS.accountantA.uid,
       }),
+    );
+  });
+
+  it("OBS-04: denies staff auditLogs create/read and blocks pharmacist/accountant performedBy spoofing", async () => {
+    const staff = dbFor(USERS.staffA);
+    const pharmacist = dbFor(USERS.pharmacistA);
+    const accountant = dbFor(USERS.accountantA);
+
+    await assertFails(getDoc(doc(staff, "tenants", TENANT_A, "auditLogs", "audit-1")));
+    await assertFails(
+      setDoc(
+        doc(staff, "tenants", TENANT_A, "auditLogs", "audit-staff-create"),
+        makeAuditLogDoc("audit-staff-create", TENANT_A, USERS.staffA.uid),
+      ),
+    );
+    await assertFails(
+      setDoc(
+        doc(pharmacist, "tenants", TENANT_A, "auditLogs", "audit-pharm-spoof"),
+        makeAuditLogDoc("audit-pharm-spoof", TENANT_A, USERS.ownerA.uid),
+      ),
+    );
+    await assertFails(
+      setDoc(
+        doc(accountant, "tenants", TENANT_A, "auditLogs", "audit-acct-spoof"),
+        makeAuditLogDoc("audit-acct-spoof", TENANT_A, USERS.managerA.uid),
+      ),
+    );
+  });
+
+  it("HIGH-01: computes GST Section 34 financial year and noteDate end-of-day in IST across April 1 and November 30 boundaries", async () => {
+    const owner = dbFor(USERS.ownerA);
+
+    const apr1IstSaleTs = Date.UTC(2026, 2, 31, 20, 30, 0); // 2026-04-01 02:00 IST -> FY 2026-27 (deadline 2027-11-30)
+    const mar31IstSaleTs = Date.UTC(2026, 2, 31, 18, 0, 0); // 2026-03-31 23:30 IST -> FY 2025-26 (deadline 2026-11-30)
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const adminDb = ctx.firestore();
+      await setDoc(
+        doc(adminDb, "tenants", TENANT_A, "sales", "sale-hi01-apr1"),
+        makeSaleDoc("sale-hi01-apr1", TENANT_A, USERS.ownerA.uid, {
+          saleDate: apr1IstSaleTs,
+          financialYear: "2026-27",
+          totalPaise: 2000,
+          taxPaise: 180,
+          paidPaise: 2000,
+          duePaise: 0,
+        }),
+      );
+      await setDoc(
+        doc(adminDb, "tenants", TENANT_A, "sales", "sale-hi01-mar31"),
+        makeSaleDoc("sale-hi01-mar31", TENANT_A, USERS.ownerA.uid, {
+          saleDate: mar31IstSaleTs,
+          financialYear: "2025-26",
+          totalPaise: 2000,
+          taxPaise: 180,
+          paidPaise: 2000,
+          duePaise: 0,
+        }),
+      );
+    });
+
+    const commitNoteBatch = (
+      id: string,
+      noteNumber: string,
+      noteDate: string,
+      financialYear: string,
+      referenceId: string,
+      referenceInvoiceNumber: string,
+    ) => {
+      const key = buildGstNoteNumberKey("credit_note", financialYear, noteNumber);
+      const batch = writeBatch(owner);
+      batch.set(doc(owner, "tenants", TENANT_A, "gstNotes", id), {
+        id,
+        tenantId: TENANT_A,
+        operationId: `op-${id}`,
+        noteType: "credit_note",
+        noteNumber,
+        noteDate,
+        financialYear,
+        referenceType: "sale",
+        referenceId,
+        referenceInvoiceNumber,
+        partyType: "customer",
+        partyId: "cust-1",
+        partyName: "Rohan",
+        supplyType: "intra_state",
+        taxableValuePaise: 1000,
+        cgstPaise: 45,
+        sgstPaise: 45,
+        igstPaise: 0,
+        totalTaxPaise: 90,
+        roundOffPaise: 0,
+        totalPaise: 1090,
+        reason: "IST Section 34 test",
+        createdAt: NOW,
+        createdBy: USERS.ownerA.uid,
+      });
+      batch.set(doc(owner, "tenants", TENANT_A, "gstNoteNumbers", key), {
+        tenantId: TENANT_A,
+        noteId: id,
+        noteNumber: noteNumber.toUpperCase(),
+        financialYear,
+        noteType: "credit_note",
+        createdAt: NOW,
+        createdBy: USERS.ownerA.uid,
+      });
+      return batch.commit();
+    };
+
+    // Backdated 2026-03-31 note against 2026-04-01 02:00 IST invoice MUST be denied
+    await assertFails(
+      commitNoteBatch("cn-hi01-backdate", "CN/2627/90001", "2026-03-31", "2026-27", "sale-hi01-apr1", "INV-sale-hi01-apr1"),
+    );
+    // Same IST day (2026-04-01) and Nov 30 of following FY (2027-11-30) succeed
+    await assertSucceeds(
+      commitNoteBatch("cn-hi01-apr1-ok", "CN/2627/90002", "2026-04-01", "2026-27", "sale-hi01-apr1", "INV-sale-hi01-apr1"),
+    );
+    await assertSucceeds(
+      commitNoteBatch("cn-hi01-apr1-nov30", "CN/2627/90003", "2027-11-30", "2026-27", "sale-hi01-apr1", "INV-sale-hi01-apr1"),
+    );
+    // 2027-12-01 exceeds Section 34 deadline for FY 2026-27
+    await assertFails(
+      commitNoteBatch("cn-hi01-apr1-dec1", "CN/2627/90004", "2027-12-01", "2026-27", "sale-hi01-apr1", "INV-sale-hi01-apr1"),
+    );
+
+    // 2026-03-31 23:30 IST belongs to FY 2025-26 -> allowed on 2026-11-30, denied on 2026-12-01
+    await assertSucceeds(
+      commitNoteBatch("cn-hi01-mar31-nov30", "CN/2526/90005", "2026-11-30", "2025-26", "sale-hi01-mar31", "INV-sale-hi01-mar31"),
+    );
+    await assertFails(
+      commitNoteBatch("cn-hi01-mar31-dec1", "CN/2526/90006", "2026-12-01", "2025-26", "sale-hi01-mar31", "INV-sale-hi01-mar31"),
     );
   });
 });

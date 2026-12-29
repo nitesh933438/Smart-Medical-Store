@@ -22,7 +22,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { useStoreAccess } from "./AccessGate";
+import { useStoreAccess } from "./storeAccessContext";
 import {
   canManageDrugLicences,
   canManagePrescriptions,
@@ -70,7 +70,7 @@ import {
   getIndianFinancialYear,
   parseRupeesToPaise,
 } from "../utils/gst";
-import { formatLocalDateKey } from "../utils/format";
+import { formatIstDateKey } from "../utils/format";
 import {
   saveComplianceLang,
   tCompliance,
@@ -229,6 +229,12 @@ export default function CompliancePage({
           return tx("statusCritical30d");
         case "ok":
           return tx("statusOk");
+        case "pending":
+          return tx("statusPending");
+        case "completed":
+          return tx("statusCompleted");
+        case "auto_verified":
+          return tx("statusAutoVerified");
         default:
           return status.replace("_", " ");
       }
@@ -278,7 +284,7 @@ export default function CompliancePage({
   const [previewDoc, setPreviewDoc] = useState<GstDocumentPayload | null>(null);
 
   // Filters
-  const defaultFy = getIndianFinancialYear(Date.now());
+  const [defaultFy] = useState(() => getIndianFinancialYear(Date.now()));
   const [fyFilter, setFyFilter] = useState(defaultFy);
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
@@ -289,7 +295,7 @@ export default function CompliancePage({
   const [licCategory, setLicCategory] = useState<DrugLicenceCategory>("form_20");
   const [licAuthority, setLicAuthority] = useState("");
   const [licState, setLicState] = useState("");
-  const [licIssueDate, setLicIssueDate] = useState(formatLocalDateKey(Date.now()));
+  const [licIssueDate, setLicIssueDate] = useState(() => formatIstDateKey(Date.now()));
   const [licValidUntil, setLicValidUntil] = useState("");
   const [licRetentionDue, setLicRetentionDue] = useState("");
   const [licDocRef, setLicDocRef] = useState("");
@@ -301,7 +307,7 @@ export default function CompliancePage({
 
   // Prescription form
   const [rxRefNo, setRxRefNo] = useState("");
-  const [rxDate, setRxDate] = useState(formatLocalDateKey(Date.now()));
+  const [rxDate, setRxDate] = useState(() => formatIstDateKey(Date.now()));
   const [rxDoctor, setRxDoctor] = useState("");
   const [rxDoctorReg, setRxDoctorReg] = useState("");
   const [rxDoctorAddr, setRxDoctorAddr] = useState("");
@@ -340,14 +346,21 @@ export default function CompliancePage({
 
   useEffect(() => {
     if (!initialGstNoteSeed) return;
-    setActiveTab("notes");
-    setNoteType(initialGstNoteSeed.noteType);
-    setNoteInvoiceId(initialGstNoteSeed.referenceId);
-    setNoteReturnId(initialGstNoteSeed.returnId);
-    if (initialGstNoteSeed.reason) {
-      setNoteReason(initialGstNoteSeed.reason);
-    }
-    onClearGstNoteSeed?.();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      setActiveTab("notes");
+      setNoteType(initialGstNoteSeed.noteType);
+      setNoteInvoiceId(initialGstNoteSeed.referenceId);
+      setNoteReturnId(initialGstNoteSeed.returnId);
+      if (initialGstNoteSeed.reason) {
+        setNoteReason(initialGstNoteSeed.reason);
+      }
+      onClearGstNoteSeed?.();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [initialGstNoteSeed, onClearGstNoteSeed]);
 
   const refreshData = useCallback(async () => {
@@ -404,10 +417,18 @@ export default function CompliancePage({
     } finally {
       setLoading(false);
     }
-  }, [access.tenantName, canSeeRegister, fromDate, fyFilter, registerFilter, tenantId, toDate, tx]);
+  }, [access.tenantName, canSeeRegister, fromDate, fyFilter, lang, registerFilter, tenantId, toDate, tx]);
 
   useEffect(() => {
-    void refreshData();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void refreshData();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [refreshData]);
 
   useEffect(() => {
@@ -466,7 +487,7 @@ export default function CompliancePage({
         setError(logAndLocalizeError("CompliancePage.barcode", err, lang, tx("errBarcodeLookup")));
       }
     },
-    [tenantId, tx],
+    [lang, tenantId, tx],
   );
 
   // USB HID barcode scanner burst listener active when on Barcode tab
@@ -655,7 +676,7 @@ export default function CompliancePage({
       const created = await createGstNote({
         tenantId,
         noteType,
-        noteDate: formatLocalDateKey(Date.now()),
+        noteDate: formatIstDateKey(Date.now()),
         referenceType: noteType === "credit_note" ? "sale" : "purchase",
         referenceId: sourceRecord.id,
         referenceInvoiceNumber: sourceRecord.invoiceNumber,
@@ -1183,6 +1204,7 @@ export default function CompliancePage({
                                   {verifyTargetId === lic.id ? (
                                     <div style={{ display: "grid", gap: 4 }}>
                                       <input
+                                        aria-label={tx("placeholderVerifyNote")}
                                         value={verifyNote}
                                         onChange={(e) => setVerifyNote(e.target.value)}
                                         placeholder={tx("placeholderVerifyNote")}
@@ -1338,6 +1360,7 @@ export default function CompliancePage({
                     {rxDraftItems.map((row, idx) => (
                       <div key={idx} className="cp-rx-row">
                         <select
+                          aria-label={tx("labelSelectMedicine")}
                           required
                           value={row.medicineId}
                           onChange={(e) => {
@@ -1354,6 +1377,7 @@ export default function CompliancePage({
                           ))}
                         </select>
                         <input
+                          aria-label={tx("thQty")}
                           type="number"
                           min={1}
                           required
@@ -1739,7 +1763,7 @@ export default function CompliancePage({
                     {sales.slice(0, 12).map((sale) => (
                       <tr key={sale.id}>
                         <td><strong>{sale.invoiceNumber}</strong></td>
-                        <td>{formatLocalDateKey(sale.saleDate)}</td>
+                        <td>{formatIstDateKey(sale.saleDate)}</td>
                         <td>{sale.customerName}</td>
                         <td>{formatPaiseAsInr(sale.taxPaise)}</td>
                         <td>{formatPaiseAsInr(sale.totalPaise)}</td>
@@ -1995,7 +2019,13 @@ export default function CompliancePage({
                 <span>{tx("labelMedicine")}</span>
                 <strong>{barcodeResult.medicineName}</strong>
                 <span>{tx("labelMatchedBy")}</span>
-                <strong>{barcodeResult.matchedBy.replace("_", " ")}</strong>
+                <strong>
+                  {barcodeResult.matchedBy === "batch_barcode"
+                    ? tx("matchBatchBarcode")
+                    : barcodeResult.matchedBy === "medicine_barcode"
+                      ? tx("matchMedicineBarcode")
+                      : tx("matchSku")}
+                </strong>
                 <span>{tx("labelSchedule")}</span>
                 <strong>{barcodeResult.schedule ?? "OTC"}</strong>
                 <span>{tx("labelHsnGst")}</span>

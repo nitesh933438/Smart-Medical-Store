@@ -9,6 +9,7 @@ import {
   assertTenantAccess,
 } from "./serviceAccess";
 import { canDeleteStoreRecord } from "../../app/permissions";
+import { getIstDateParts } from "./complianceService";
 import type {
   BatchRecord,
   StockMovementRecord,
@@ -61,7 +62,7 @@ function validateBatch(input: {
 
   if (
     !Number.isInteger(input.expiryYear) ||
-    input.expiryYear < new Date().getFullYear()
+    input.expiryYear < getIstDateParts().year
   ) {
     throw new Error("Please enter a valid expiry year.");
   }
@@ -531,12 +532,12 @@ export async function deleteBatch(
   );
 }
 
-export async function getInventorySummary(tenantId: string) {
+export async function getInventorySummary(
+  tenantId: string,
+  atDateMs = Date.now(),
+) {
   const batches = await getBatches(tenantId);
-  const now = new Date();
-
-  const currentMonth = now.getMonth() + 1;
-  const currentYear = now.getFullYear();
+  const { month: currentMonth, year: currentYear } = getIstDateParts(atDateMs);
 
   const activeBatches = batches.filter((batch) => batch.quantity > 0);
 
@@ -576,11 +577,10 @@ export async function getInventorySummary(tenantId: string) {
 export async function getFefoBatches(
   tenantId: string,
   medicineId: string,
+  atDateMs = Date.now(),
 ) {
   const batches = await getMedicineBatches(tenantId, medicineId);
-  const now = new Date();
-  const currentMonth = now.getMonth() + 1;
-  const currentYear = now.getFullYear();
+  const { month: currentMonth, year: currentYear } = getIstDateParts(atDateMs);
 
   return batches
     .filter(

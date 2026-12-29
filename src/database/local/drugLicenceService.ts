@@ -6,6 +6,7 @@ import {
 } from "./serviceAccess";
 import { buildSyncOperation } from "./syncQueueService";
 import { canManageDrugLicences } from "../../app/permissions";
+import { IST_OFFSET_MS, tryIstDateKeyToNoonMs } from "../../utils/format";
 import type { AuditLogRecord } from "../../types/domain";
 import type {
   DrugLicenceCategory,
@@ -210,9 +211,7 @@ function validateIsoDate(value: string, label: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
     throw new Error(`${label} must be in YYYY-MM-DD format.`);
   }
-  const [y, m, d] = clean.split("-").map(Number);
-  const dt = new Date(y, m - 1, d);
-  if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) {
+  if (tryIstDateKeyToNoonMs(clean) === null) {
     throw new Error(`${label} is not a valid calendar date.`);
   }
   return clean;
@@ -220,8 +219,8 @@ function validateIsoDate(value: string, label: string): string {
 
 function daysBetween(targetIso: string, nowMs: number): number {
   const [y, m, d] = targetIso.split("-").map(Number);
-  const target = new Date(y, m - 1, d).setHours(23, 59, 59, 999);
-  return Math.floor((target - nowMs) / 86_400_000);
+  const targetIstEndMs = Date.UTC(y, m - 1, d, 23, 59, 59, 999) - IST_OFFSET_MS;
+  return Math.floor((targetIstEndMs - nowMs) / 86_400_000);
 }
 
 /**
@@ -545,10 +544,26 @@ export async function updateDrugLicence(
         nextQualification !== existing.pharmacistQualification ||
         nextPharmacistUserId !== existing.pharmacistUserId;
 
+      const nextLicenceNumber =
+        changes.licenceNumber?.trim().toUpperCase() || existing.licenceNumber;
+      if (nextLicenceNumber !== existing.licenceNumber) {
+        const duplicateLicence = await localDb.drugLicences
+          .where("tenantId")
+          .equals(access.tenantId)
+          .filter(
+            (item) =>
+              item.id !== licenceId &&
+              item.licenceNumber.trim().toUpperCase() === nextLicenceNumber,
+          )
+          .first();
+        if (duplicateLicence) {
+          throw new Error(`Drug licence ${nextLicenceNumber} already exists.`);
+        }
+      }
+
       updated = {
         ...existing,
-        licenceNumber:
-          changes.licenceNumber?.trim().toUpperCase() || existing.licenceNumber,
+        licenceNumber: nextLicenceNumber,
         category: nextCategory,
         licenceType: changes.licenceType ?? inferLicenceType(nextCategory),
         permittedActivities:

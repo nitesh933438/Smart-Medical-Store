@@ -41,6 +41,11 @@ export const ERROR_EXACT_PART_A: Record<string, ErrorTranslationEntry> = {
     en: "You do not have permission to modify this information.",
     hi: "आपको यह जानकारी बदलने की अनुमति नहीं है।",
   },
+  "useStoreAccess must be used inside AccessGate": {
+    code: "STORE_ACCESS_CONTEXT_REQUIRED",
+    en: "Store access context is unavailable. Please reload the app.",
+    hi: "स्टोर एक्सेस संदर्भ उपलब्ध नहीं है। कृपया ऐप पुनः लोड करें।",
+  },
   "Authentication required. Please sign in again.": {
     code: "AUTH_REQUIRED",
     en: "Authentication required. Please sign in again.",
@@ -490,6 +495,16 @@ export const ERROR_EXACT_PART_A: Record<string, ErrorTranslationEntry> = {
     code: "BACKUP_FILE_EMPTY",
     en: "Backup file is empty.",
     hi: "बैकअप फ़ाइल खाली है।",
+  },
+  "Backup database version is not supported.": {
+    code: "BACKUP_DB_VERSION_UNSUPPORTED",
+    en: "Backup database version is not supported.",
+    hi: "इस बैकअप का डेटाबेस संस्करण समर्थित नहीं है।",
+  },
+  "Backup manifest database version does not match header database version.": {
+    code: "BACKUP_DB_VERSION_MISMATCH",
+    en: "Backup manifest database version does not match the header database version.",
+    hi: "बैकअप मेनिफ़ेस्ट डेटाबेस संस्करण हेडर डेटाबेस संस्करण से मेल नहीं खाता।",
   },
   "Backup manifest schema version does not match header schema version.": {
     code: "BACKUP_SCHEMA_MISMATCH",

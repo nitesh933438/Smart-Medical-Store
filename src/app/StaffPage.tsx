@@ -13,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 
-import { useStoreAccess } from "./AccessGate";
+import { useStoreAccess } from "./storeAccessContext";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { canAccessPage, canManagePage } from "./permissions";
 
@@ -37,6 +37,7 @@ import { addAuditLog } from "../database/local/auditService";
 import { useModuleT } from "../utils/useAppLang";
 import { logAndLocalizeError } from "../utils/errorLocalization";
 import { STAFF_DICT } from "../utils/i18nFinanceAdmin";
+import "./StaffPage.css";
 
 const roles: InvitationRole[] = [
   "manager",
@@ -186,10 +187,18 @@ export default function StaffPage() {
     } finally {
       setLoading(false);
     }
-  }, [tenantId, canView, tx]);
+  }, [tenantId, canView, lang, tx]);
 
   useEffect(() => {
-    void loadData();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadData();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadData]);
 
   async function handleCreateInvitation(

@@ -149,13 +149,26 @@ export interface SyncRunResult {
  * sales) never attempts and permanently fails an owner/manager/pharmacist-only
  * queued operation. Skipped operations remain cleanly `pending`.
  */
+const VALID_STORE_SYNC_ROLES = new Set<StoreRole>([
+  "owner",
+  "manager",
+  "pharmacist",
+  "cashier",
+  "accountant",
+  "staff",
+]);
+
 export function canRoleSyncOperation(
   role: StoreRole | null | undefined,
   collection: string,
   op: SyncOperation,
 ): boolean {
-  if (!role) return true;
-  if (role === "super_admin") return false;
+  if (!role || role === "super_admin" || !VALID_STORE_SYNC_ROLES.has(role)) {
+    return false;
+  }
+  if (role === "staff") {
+    return false;
+  }
 
   if (op.operation === "delete") {
     if (collection === "journalEntries") {

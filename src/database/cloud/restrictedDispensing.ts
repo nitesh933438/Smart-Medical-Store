@@ -19,6 +19,7 @@ import type { JournalEntryRecord } from "../../types/accountingTypes";
 import { localDb } from "../local/db";
 import { getServiceAccess } from "../local/serviceAccess";
 import { sanitizeSyncPayload } from "../local/syncQueueService";
+import { formatIstDateKey } from "../../utils/format";
 import { createFirestoreSyncAdapter } from "./syncAdapter";
 import { syncPendingOperations, waitForActiveSync, type SyncRunResult } from "./syncEngine";
 import { getActiveSyncScheduler } from "./syncScheduler";
@@ -538,8 +539,7 @@ export async function commitRestrictedSaleAtomically(
       throw new Error("Prescription does not belong to this store.");
     }
 
-    const saleDateObj = new Date(input.sale.saleDate);
-    const saleDateKey = `${saleDateObj.getFullYear()}-${String(saleDateObj.getMonth() + 1).padStart(2, "0")}-${String(saleDateObj.getDate()).padStart(2, "0")}`;
+    const saleDateKey = formatIstDateKey(input.sale.saleDate);
     if (rx.prescriptionDate && saleDateKey < rx.prescriptionDate) {
       throw new Error(
         `Sale date (${saleDateKey}) cannot precede prescription date (${rx.prescriptionDate}) for ${rx.referenceNumber}.`,

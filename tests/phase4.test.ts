@@ -56,6 +56,7 @@ import {
   unmatchStatementLine,
 } from "../src/database/local/reconciliationService";
 import {
+  BACKUP_DB_VERSION,
   BACKUP_TABLES,
   BACKUP_VERSION,
   computeBackupChecksum,
@@ -1990,6 +1991,208 @@ describe("Phase 4 — Double-Entry Accounting, 20 Financial Reports, Bank Reconc
     expect(pnl.netIncomePaise).toBe(86);
     expect(gp.totalRevenueExclTaxPaise).toBe(pnl.netIncomePaise);
     expect(gp.totalGrossProfitPaise).toBe(pnl.grossProfitPaise);
+  });
+
+  it("OBS-05: exports dbVersion 16 aligned with Dexie v16, preserves legacy <=16 restores, and rejects future/invalid dbVersions", async () => {
+    asRole(OWNER_A, TENANT_A, "owner");
+    const med = await addMedicine({
+      tenantId: TENANT_A,
+      name: "Backup v16 Med",
+      schedule: "OTC",
+      prescriptionRequired: false,
+      gstRateBps: 500,
+      gstInclusive: true,
+      createdBy: OWNER_A,
+    });
+
+    const exported = await createStoreBackup(TENANT_A);
+    expect(BACKUP_DB_VERSION).toBe(16);
+    expect(exported.dbVersion).toBe(16);
+    expect(exported.manifest?.dbVersion).toBe(16);
+
+    const preview16 = await validateAndPreviewStoreBackup(
+      JSON.stringify(exported),
+      TENANT_A,
+    );
+    expect(preview16.checksumStatus).toBe("verified");
+    expect(preview16.manifest.dbVersion).toBe(16);
+
+    // Simulate legacy dbVersion 15 backup with valid checksum
+    const legacy15Data = exported.data;
+    const legacy15ManifestCounts = exported.manifest!.recordCounts;
+    const legacy15Checksum = await computeBackupChecksum({
+      format: exported.format,
+      schemaVersion: exported.schemaVersion,
+      dbVersion: 15,
+      tenantId: TENANT_A,
+      exportedAt: exported.exportedAt,
+      recordCounts: legacy15ManifestCounts,
+      data: legacy15Data,
+    });
+    const legacy15Backup: StoreBackup = {
+      ...exported,
+      dbVersion: 15,
+      manifest: {
+        ...exported.manifest!,
+        dbVersion: 15,
+        sha256Checksum: legacy15Checksum,
+      },
+    };
+
+    const legacyPreview = await validateAndPreviewStoreBackup(
+      JSON.stringify(legacy15Backup),
+      TENANT_A,
+    );
+    expect(legacyPreview.checksumStatus).toBe("verified");
+    expect(legacyPreview.manifest.dbVersion).toBe(15);
+
+    // Clear medicines then restore legacy v15 backup cleanly
+    await localDb.medicines.where("tenantId").equals(TENANT_A).delete();
+    await restoreStoreBackupFromJson(TENANT_A, JSON.stringify(legacy15Backup));
+    expect((await localDb.medicines.get(med.id))?.name).toBe("Backup v16 Med");
+
+    // Reject future/unsupported dbVersion (17)
+    const futureBackup = {
+      ...exported,
+      dbVersion: 17,
+      manifest: { ...exported.manifest!, dbVersion: 17 },
+    };
+    expect(() => parseStoreBackup(JSON.stringify(futureBackup), TENANT_A)).toThrow(
+      /database version is not supported/i,
+    );
+
+    // Reject mismatched header vs manifest dbVersion
+    const mismatchedDbBackup = {
+      ...exported,
+      dbVersion: 15,
+      manifest: { ...exported.manifest!, dbVersion: 16 },
+    };
+    expect(() =>
+      parseStoreBackup(JSON.stringify(mismatchedDbBackup), TENANT_A),
+    ).toThrow(/database version does not match/i);
+  });
+
+  it("HIGH-04 & MED-01: posts balanced ROUND_OFF journal entries for negative cash sales and positive/negative cash purchases", async () => {
+    setServiceAccess({ tenantId: TENANT_A, userId: OWNER_A, role: "owner" });
+
+    const med = await addMedicine({
+      tenantId: TENANT_A,
+      name: "RoundOff Journal Capsule",
+      createdBy: OWNER_A,
+      schedule: "OTC",
+      prescriptionRequired: false,
+      gstRateBps: 0,
+      gstInclusive: false,
+    });
+    const supplier = await addSupplier({
+      tenantId: TENANT_A,
+      name: "RoundOff Journal Pharma",
+      phone: "9999900088",
+      createdBy: OWNER_A,
+    });
+    await addBatch(
+      {
+        tenantId: TENANT_A,
+        medicineId: med.id,
+        batchNumber: "RJ-B1",
+        expiryMonth: 12,
+        expiryYear: 2029,
+        mrpPaise: 1200,
+        purchasePaise: 500,
+        quantity: 10,
+      },
+      OWNER_A,
+    );
+
+    const negSale = await createSale({
+      tenantId: TENANT_A,
+      invoiceNumber: "INV-JE-RND-DOWN",
+      saleDate: Date.parse("2026-12-20T06:00:00Z"),
+      items: [{ medicineId: med.id, quantity: 1, unitPricePaise: 1040, gstRateBps: 0 }],
+      paymentMethod: "cash",
+      paidPaise: 1000,
+      createdBy: OWNER_A,
+    });
+    expect(negSale.duePaise).toBe(0);
+
+    const posPurchase = await createPurchase({
+      tenantId: TENANT_A,
+      invoiceNumber: "PUR-JE-RND-UP",
+      supplierId: supplier.id,
+      purchaseDate: Date.parse("2026-12-20T06:00:00Z"),
+      items: [
+        {
+          medicineId: med.id,
+          batchNumber: "RJ-B2",
+          expiryMonth: 12,
+          expiryYear: 2029,
+          quantity: 1,
+          purchasePricePaise: 1050,
+          mrpPaise: 1500,
+          gstRateBps: 0,
+          gstInclusive: false,
+        },
+      ],
+      paidPaise: 1100,
+      paymentMethod: "cash",
+      createdBy: OWNER_A,
+    });
+    expect(posPurchase.duePaise).toBe(0);
+
+    const negPurchase = await createPurchase({
+      tenantId: TENANT_A,
+      invoiceNumber: "PUR-JE-RND-DOWN",
+      supplierId: supplier.id,
+      purchaseDate: Date.parse("2026-12-20T06:00:00Z"),
+      items: [
+        {
+          medicineId: med.id,
+          batchNumber: "RJ-B3",
+          expiryMonth: 12,
+          expiryYear: 2029,
+          quantity: 1,
+          purchasePricePaise: 1040,
+          mrpPaise: 1500,
+          gstRateBps: 0,
+          gstInclusive: false,
+        },
+      ],
+      paidPaise: 1000,
+      paymentMethod: "cash",
+      createdBy: OWNER_A,
+    });
+    expect(negPurchase.duePaise).toBe(0);
+
+    const entries = await getJournalEntries(TENANT_A);
+    const roundOffId = systemAccountId(TENANT_A, SYSTEM_ACCOUNT_CODES.ROUND_OFF);
+
+    const saleJe = entries.find((e) => e.sourceType === "sale" && e.sourceId === negSale.id);
+    expect(saleJe).toBeDefined();
+    expect(saleJe!.totalDebitPaise).toBe(saleJe!.totalCreditPaise);
+    expect(saleJe!.lines.find((l) => l.accountId === roundOffId)).toMatchObject({
+      debitPaise: 40,
+      creditPaise: 0,
+    });
+
+    const posPurJe = entries.find((e) => e.sourceType === "purchase" && e.sourceId === posPurchase.id);
+    expect(posPurJe).toBeDefined();
+    expect(posPurJe!.totalDebitPaise).toBe(posPurJe!.totalCreditPaise);
+    expect(posPurJe!.lines.find((l) => l.accountId === roundOffId)).toMatchObject({
+      debitPaise: 50,
+      creditPaise: 0,
+    });
+
+    const negPurJe = entries.find((e) => e.sourceType === "purchase" && e.sourceId === negPurchase.id);
+    expect(negPurJe).toBeDefined();
+    expect(negPurJe!.totalDebitPaise).toBe(negPurJe!.totalCreditPaise);
+    expect(negPurJe!.lines.find((l) => l.accountId === roundOffId)).toMatchObject({
+      debitPaise: 0,
+      creditPaise: 40,
+    });
+
+    const integrity = await verifyLedgerIntegrity(TENANT_A);
+    expect(integrity.trialBalanceBalanced).toBe(true);
+    expect(integrity.totalDebitPaise).toBe(integrity.totalCreditPaise);
   });
 });
 

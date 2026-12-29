@@ -31,7 +31,7 @@
   - Refcounted ancestor-chain `inert` + `aria-hidden="true"` background isolation and modal stack coordination (no nested trap collisions),
   - Ref-stabilized callbacks so re-renders while typing never steal focus,
   - Initial focus entry and focus restoration.
-- All **24 modal dialogs** across `AccountingPage.tsx` (6), `ReconciliationPage.tsx` (4), `InventoryPage.tsx` (4), `SalesPage.tsx` (2 — `activeRecovery` lock preserved), `PurchasesPage.tsx` (2), `MedicinesPage.tsx` (1), `ExpensesPage.tsx` (1), `CustomersPage.tsx` (1), `SuppliersPage.tsx` (1), `GstInvoiceModal.tsx` (1), `PWAInstallButton.tsx` (1), and `App.tsx` (Help dialog + mobile drawer) declare `role="dialog"`, `aria-modal="true"`, accessible names (`aria-labelledby` or `aria-label`), and wire `useAccessibleDialog`. `SyncStatusPanel.tsx` remains intentionally non-modal and restores trigger focus on Escape/close.
+- All **24 modal dialogs** across `AccountingPage.tsx` (6), `ReconciliationPage.tsx` (4), `InventoryPage.tsx` (4), `SalesPage.tsx` (2 — `activeRecovery` lock preserved), `PurchasesPage.tsx` (2), `MedicinesPage.tsx` (1), `ExpensesPage.tsx` (1), `CustomersPage.tsx` (1), `SuppliersPage.tsx` (1), `GstInvoiceModal.tsx` (1), `PWAInstallButton.tsx` (1), and `AuthenticatedWorkspace.tsx` (Help dialog + mobile drawer) declare `role="dialog"`, `aria-modal="true"`, accessible names (`aria-labelledby` or `aria-label`), and wire `useAccessibleDialog`. `SyncStatusPanel.tsx` remains intentionally non-modal and restores trigger focus on Escape/close.
 - Remaining low-priority enhancement (not blocking QA): systematic `aria-invalid`/`aria-describedby` and `<th scope="col">` annotations across legacy module forms/tables, and replacing `window.confirm` in legacy delete/approve prompts.
 - Shared accessible state primitives (`src/app/StateFeedback.tsx`): `LoadingState`, `EmptyState`, `StatusBanner`, `PermissionDeniedCard`.
 
@@ -51,7 +51,7 @@
 - **Removed Superseded Manual Files:** Deleted `public/sw.js` and `public/manifest.json`; `vite-plugin-pwa` generates `dist/manifest.webmanifest` and `dist/sw.js` with `registerType: "autoUpdate"` and `devOptions.enabled: true`.
 - **Fail-Closed Caching Security Policy:**
   - Workbox precaches only app-shell static assets (`**/*.{js,css,html,ico,png,svg,woff2}`).
-  - Removed overlapping `includeAssets` and set `includeManifestIcons: false` in `vite.config.ts`, producing **54 unique precache entries (0 duplicates)** in `dist/sw.js`.
+  - Removed overlapping `includeAssets` and set `includeManifestIcons: false` in `vite.config.ts`, producing **79 unique precache entries (0 duplicates)** in `dist/sw.js` (`3005.83 KiB`).
   - Firebase Auth, Firestore, and all sensitive endpoints (`firestore.googleapis.com`, `identitytoolkit.googleapis.com`, `securetoken.googleapis.com`, `firebase.googleapis.com`, `firebaseinstallations.googleapis.com`, `*.firebaseio.com`) are explicitly set to **`NetworkOnly`**.
   - Customer records, prescriptions, restricted registers, and financial documents are **never** runtime-cached by the service worker.
   - `OfflineBanner` clearly informs users that local work stays available while Schedule `H`/`H1`/`X`/Rx dispensing remains **fail-closed offline**.
@@ -59,8 +59,8 @@
 
 ## 6. Performance & Code Splitting
 
-- Converted `SuperAdminDashboard` and all 19 workspace modules in `src/app/App.tsx` to `React.lazy` + `<Suspense fallback={<LoadingState />}>` wrapped inside `ModuleErrorBoundary` for graceful offline/post-update chunk-failure recovery.
-- Added Rollup `manualChunks` (`vendor-react`, `vendor-firebase`, `vendor-dexie`, `vendor-icons`) in `vite.config.ts`.
+- Converted `AuthenticatedWorkspace`, `SuperAdminDashboard`, and all 19 workspace modules (`src/app/App.tsx` + `src/app/AuthenticatedWorkspace.tsx`) to `React.lazy` + `<Suspense fallback={<LoadingState />}>` wrapped inside `ModuleErrorBoundary` for graceful offline/post-update chunk-failure recovery, keeping the initial `index` chunk at `298.66 kB` (`66.54 kB` gzip) with zero `>500 kB` chunk warnings.
+- Added Rollup `manualChunks` (`vendor-react`, `vendor-firebase-app`, `vendor-firebase-auth`, `vendor-firebase-firestore`, `vendor-dexie`, `vendor-icons`) in `vite.config.ts`.
 
 ---
 

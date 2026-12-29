@@ -6,6 +6,7 @@ import {
 } from "./serviceAccess";
 import { buildSyncOperation } from "./syncQueueService";
 import { canManagePrescriptions } from "../../app/permissions";
+import { tryIstDateKeyToNoonMs } from "../../utils/format";
 import type { AuditLogRecord } from "../../types/domain";
 import type {
   PrescribedItem,
@@ -37,9 +38,7 @@ function validateIsoDate(value: string, label: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
     throw new Error(`${label} must be in YYYY-MM-DD format.`);
   }
-  const [y, m, d] = clean.split("-").map(Number);
-  const dt = new Date(y, m - 1, d);
-  if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) {
+  if (tryIstDateKeyToNoonMs(clean) === null) {
     throw new Error(`${label} is not a valid calendar date.`);
   }
   return clean;

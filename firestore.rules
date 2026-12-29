@@ -93,15 +93,27 @@ service cloud.firestore {
         ));
     }
 
-    function isValidSaleRoundOffCashSettlement(data) {
-      return data.paymentMethod == "cash"
+    function isValidRoundOffCashSettlement(data) {
+      return ("paymentMethod" in data)
+        && data.paymentMethod == "cash"
         && ("roundOffPaise" in data)
         && data.roundOffPaise is int
-        && (data.totalPaise % 100) >= 50
-        && data.roundOffPaise == (100 - (data.totalPaise % 100))
         && data.duePaise == 0
-        && data.paidPaise > data.totalPaise
-        && data.paidPaise <= (data.totalPaise + data.roundOffPaise);
+        && data.paidPaise > 0
+        && (
+          (
+            (data.totalPaise % 100) >= 50
+            && data.roundOffPaise == (100 - (data.totalPaise % 100))
+            && data.paidPaise > data.totalPaise
+            && data.paidPaise <= (data.totalPaise + data.roundOffPaise)
+          )
+          || (
+            (data.totalPaise % 100) > 0
+            && (data.totalPaise % 100) < 50
+            && data.roundOffPaise == -(data.totalPaise % 100)
+            && data.paidPaise == (data.totalPaise + data.roundOffPaise)
+          )
+        );
     }
 
     function isStaffRole(roleValue) {
@@ -325,10 +337,15 @@ service cloud.firestore {
         + int(dateStr[8:10]);
     }
 
+    function nowIst() {
+      return request.time + duration.value(19800, "s");
+    }
+
     function todayInt() {
-      return request.time.year() * 10000
-        + request.time.month() * 100
-        + request.time.day();
+      let ist = nowIst();
+      return ist.year() * 10000
+        + ist.month() * 100
+        + ist.day();
     }
 
     function dateKeyToTimestamp(dateStr) {
@@ -336,10 +353,11 @@ service cloud.firestore {
     }
 
     function isBatchSellable(batchData, medicineId) {
+      let ist = nowIst();
       return batchData.medicineId == medicineId
         && batchData.get("status", "active") == "active"
         && (batchData.expiryYear * 100 + batchData.expiryMonth)
-          >= (request.time.year() * 100 + request.time.month());
+          >= (ist.year() * 100 + ist.month());
     }
 
     function isLicenceNotExpired(licData) {
@@ -455,8 +473,9 @@ service cloud.firestore {
       let refPartyGstin = reqData.referenceType == "sale"
         ? refData.get("customerGstin", "")
         : refData.get("supplierGstin", "");
-      let sec34DeadlineInt = (refTs.month() >= 4 ? (refTs.year() + 1) : refTs.year()) * 10000 + 1130;
-      let noteTsEndOfDay = dateKeyToTimestamp(reqData.noteDate) + duration.value(1, "d");
+      let refIst = refTs + duration.value(19800, "s");
+      let sec34DeadlineInt = (refIst.month() >= 4 ? (refIst.year() + 1) : refIst.year()) * 10000 + 1130;
+      let noteTsEndOfDay = dateKeyToTimestamp(reqData.noteDate) + duration.value(1, "d") - duration.value(19800, "s");
       let sec34Ok = reqData.noteType != "credit_note" || dateKeyToInt(reqData.noteDate) <= sec34DeadlineInt;
       let taxOk = (refData.taxPaise == 0 && reqData.totalTaxPaise == 0)
         || (refData.taxPaise > 0 && reqData.totalTaxPaise <= (refData.taxPaise + 100));
@@ -1154,7 +1173,7 @@ service cloud.firestore {
           && (request.resource.data.subtotalPaise - request.resource.data.discountPaise + request.resource.data.taxPaise == request.resource.data.totalPaise)
           && (
             (request.resource.data.paidPaise + request.resource.data.duePaise == request.resource.data.totalPaise)
-            || isValidSaleRoundOffCashSettlement(request.resource.data)
+            || isValidRoundOffCashSettlement(request.resource.data)
           )
           && (!("customerId" in request.resource.data)
             || (request.resource.data.customerId is string
@@ -1296,7 +1315,10 @@ service cloud.firestore {
           && isNonNegInt(request.resource.data.duePaise)
           && request.resource.data.discountPaise <= request.resource.data.subtotalPaise
           && (request.resource.data.subtotalPaise - request.resource.data.discountPaise + request.resource.data.taxPaise == request.resource.data.totalPaise)
-          && (request.resource.data.paidPaise + request.resource.data.duePaise == request.resource.data.totalPaise)
+          && (
+            (request.resource.data.paidPaise + request.resource.data.duePaise == request.resource.data.totalPaise)
+            || isValidRoundOffCashSettlement(request.resource.data)
+          )
           && request.resource.data.status in ["draft", "completed", "cancelled"]
           && isTimestampMs(request.resource.data.createdAt)
           && isTimestampMs(request.resource.data.updatedAt)
@@ -1749,7 +1771,7 @@ service cloud.firestore {
       match /auditLogs/{documentId} {
         allow read: if hasRole(tenantId, ["owner", "manager"]);
 
-        allow create: if isMember(tenantId)
+        allow create: if hasRole(tenantId, ["owner", "manager", "pharmacist", "cashier", "accountant"])
           && request.resource.data.keys().hasAll([
             "id", "tenantId", "entity", "entityId", "action",
             "description", "performedBy", "performedByName", "createdAt"

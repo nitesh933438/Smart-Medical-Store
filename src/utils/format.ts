@@ -1,4 +1,5 @@
 const IST_TIME_ZONE = "Asia/Kolkata";
+export const IST_OFFSET_MS = 330 * 60 * 1000;
 
 const inrFormatter = new Intl.NumberFormat("en-IN", {
   style: "currency",
@@ -42,6 +43,89 @@ export function formatIstDateKey(input: Date | number = new Date()): string {
   const month = parts.find((part) => part.type === "month")?.value ?? "";
   const day = parts.find((part) => part.type === "day")?.value ?? "";
   return `${year}-${month}-${day}`;
+}
+
+export function isValidIsoDateKey(dateKey: string): boolean {
+  const clean = dateKey.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(clean);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const check = new Date(Date.UTC(year, month - 1, day));
+  return (
+    check.getUTCFullYear() === year &&
+    check.getUTCMonth() === month - 1 &&
+    check.getUTCDate() === day
+  );
+}
+
+/**
+ * Converts a strict YYYY-MM-DD calendar date into exact [00:00:00.000 IST, next-day 00:00:00.000 IST)
+ * UTC epoch bounds regardless of host/browser timezone. Returns null if invalid.
+ */
+export function istDateKeyToBoundsMs(dateKey: string): {
+  startMs: number;
+  endMs: number;
+  inclusiveEndMs: number;
+} | null {
+  if (!isValidIsoDateKey(dateKey)) return null;
+  const [year, month, day] = dateKey.trim().split("-").map(Number);
+  const startMs = Date.UTC(year, month - 1, day, 0, 0, 0, 0) - IST_OFFSET_MS;
+  const endMs = startMs + 86_400_000;
+  return {
+    startMs,
+    endMs,
+    inclusiveEndMs: endMs - 1,
+  };
+}
+
+/**
+ * Converts a strict YYYY-MM-DD calendar date into 12:00:00 IST epoch milliseconds
+ * without using browser-local timezone constructors. Returns null if invalid.
+ */
+export function tryIstDateKeyToNoonMs(dateKey: string): number | null {
+  const bounds = istDateKeyToBoundsMs(dateKey);
+  if (!bounds) return null;
+  return bounds.startMs + 12 * 3_600_000;
+}
+
+export function istDateKeyToNoonMs(dateKey: string): number {
+  const parsed = tryIstDateKeyToNoonMs(dateKey);
+  if (parsed === null) {
+    throw new Error("Please enter a valid calendar date.");
+  }
+  return parsed;
+}
+
+/**
+ * Computes exact [00:00:00.000 IST, next-day 00:00:00.000 IST) UTC epoch bounds
+ * regardless of host/browser timezone (UTC, Asia/Kolkata, America/New_York, Asia/Tokyo).
+ */
+export function getIstDayBoundsMs(atDateMs = Date.now()): {
+  startMs: number;
+  endMs: number;
+  dateKey: string;
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+} {
+  const shifted = new Date(atDateMs + IST_OFFSET_MS);
+  const year = shifted.getUTCFullYear();
+  const month = shifted.getUTCMonth() + 1;
+  const day = shifted.getUTCDate();
+  const hour = shifted.getUTCHours();
+  const startMs = Date.UTC(year, month - 1, day, 0, 0, 0, 0) - IST_OFFSET_MS;
+  return {
+    startMs,
+    endMs: startMs + 86_400_000,
+    dateKey: `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`,
+    year,
+    month,
+    day,
+    hour,
+  };
 }
 
 /**

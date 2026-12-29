@@ -5,6 +5,8 @@ import { derivePurchaseBalance } from "./accountingService";
 import { postPurchaseReturnJournalInTx } from "./accountingEngine";
 import { buildSyncOperation } from "./syncQueueService";
 import { assertTenantAccess } from "./serviceAccess";
+import { tryIstDateKeyToNoonMs } from "../../utils/format";
+import { calculateSection170RoundOff } from "../../utils/gst";
 
 import type {
   AuditLogRecord,
@@ -31,22 +33,11 @@ function createId(): string {
 }
 
 function validateDate(value: string, fieldName: string): void {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-
-  if (!match) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     throw new Error(`${fieldName} must be in YYYY-MM-DD format.`);
   }
 
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const date = new Date(year, month - 1, day);
-
-  if (
-    date.getFullYear() !== year ||
-    date.getMonth() !== month - 1 ||
-    date.getDate() !== day
-  ) {
+  if (tryIstDateKeyToNoonMs(value) === null) {
     throw new Error(`${fieldName} is not a valid calendar date.`);
   }
 }
@@ -184,6 +175,23 @@ export async function createPurchaseReturn(
         throw new Error("Only completed purchases can be returned.");
       }
 
+      const roundedTotalPaise = purchase.totalPaise + (purchase.roundOffPaise ?? 0);
+      const { roundOffPaise: sec170RoundOff, roundedTotalPaise: sec170RoundedTotal } =
+        calculateSection170RoundOff(purchase.totalPaise);
+      const validExact = purchase.paidPaise + purchase.duePaise === purchase.totalPaise;
+      const validRoundedCash =
+        purchase.paymentMethod === "cash" &&
+        purchase.roundOffPaise !== undefined &&
+        purchase.roundOffPaise === sec170RoundOff &&
+        sec170RoundOff !== 0 &&
+        sec170RoundedTotal > 0 &&
+        purchase.duePaise === 0 &&
+        (
+          (sec170RoundOff > 0 &&
+            purchase.paidPaise > purchase.totalPaise &&
+            purchase.paidPaise <= roundedTotalPaise) ||
+          (sec170RoundOff < 0 && purchase.paidPaise === roundedTotalPaise)
+        );
       if (
         !Number.isSafeInteger(purchase.totalPaise) ||
         !Number.isSafeInteger(purchase.paidPaise) ||
@@ -191,7 +199,7 @@ export async function createPurchaseReturn(
         purchase.totalPaise < 0 ||
         purchase.paidPaise < 0 ||
         purchase.duePaise < 0 ||
-        purchase.paidPaise + purchase.duePaise !== purchase.totalPaise
+        (!validExact && !validRoundedCash)
       ) {
         throw new Error("The original purchase has invalid accounting values.");
       }

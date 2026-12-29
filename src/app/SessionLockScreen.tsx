@@ -1,5 +1,5 @@
-import { useId, useState, type FormEvent } from "react";
-import { LockKeyhole, LogOut, ShieldCheck } from "lucide-react";
+import { useEffect, useId, useState, type FormEvent } from "react";
+import { LockKeyhole, LogOut, ShieldCheck, WifiOff } from "lucide-react";
 import {
   EmailAuthProvider,
   GoogleAuthProvider,
@@ -31,9 +31,15 @@ export interface SessionLockScreenProps {
   signOutPrompt?: SessionLockSignOutPromptProps | null;
 }
 
+function isDeviceOffline(): boolean {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
 /**
  * Shared-device idle lock overlay. Protects visible store/patient records without
  * deleting IndexedDB pending sync operations or restricted recovery records.
+ * Re-authentication intentionally remains fail-closed against Firebase Auth
+ * (no local password/PIN hashes are persisted).
  */
 export function SessionLockScreen({
   user,
@@ -47,6 +53,19 @@ export function SessionLockScreen({
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [offline, setOffline] = useState<boolean>(isDeviceOffline);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleOnline = () => setOffline(false);
+    const handleOffline = () => setOffline(true);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, []);
 
   const dialogRef = useAccessibleDialog<HTMLDivElement>({
     open: true,
@@ -65,6 +84,12 @@ export function SessionLockScreen({
     event.preventDefault();
     if (!user.email || !password || busy) return;
 
+    if (isDeviceOffline()) {
+      setOffline(true);
+      setError(t("sessionLockOfflineFailed", lang));
+      return;
+    }
+
     setBusy(true);
     setError("");
     try {
@@ -74,7 +99,13 @@ export function SessionLockScreen({
       onUnlock();
     } catch (err) {
       console.error("[SessionLockScreen.passwordUnlock]", err);
-      setError(t("sessionLockFailed", lang));
+      const code = (err as { code?: string }).code;
+      if (code === "auth/network-request-failed" || isDeviceOffline()) {
+        setOffline(true);
+        setError(t("sessionLockOfflineFailed", lang));
+      } else {
+        setError(t("sessionLockFailed", lang));
+      }
     } finally {
       setBusy(false);
     }
@@ -82,6 +113,13 @@ export function SessionLockScreen({
 
   async function handleGoogleUnlock() {
     if (busy) return;
+
+    if (isDeviceOffline()) {
+      setOffline(true);
+      setError(t("sessionLockOfflineFailed", lang));
+      return;
+    }
+
     setBusy(true);
     setError("");
     try {
@@ -98,6 +136,9 @@ export function SessionLockScreen({
       const code = (err as { code?: string }).code;
       if (code === "auth/user-mismatch") {
         setError(t("sessionLockWrongAccount", lang));
+      } else if (code === "auth/network-request-failed" || isDeviceOffline()) {
+        setOffline(true);
+        setError(t("sessionLockOfflineFailed", lang));
       } else {
         setError(t("sessionLockFailed", lang));
       }
@@ -152,6 +193,17 @@ export function SessionLockScreen({
             </div>
           </div>
         </div>
+
+        {offline && (
+          <div className="sms-banner tone-warning" role="status" style={{ textAlign: "left", marginTop: 12 }}>
+            <div className="sms-banner-body">
+              <div className="sms-banner-text" style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+                <WifiOff size={15} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                <span>{t("sessionLockOfflineNotice", lang)}</span>
+              </div>
+            </div>
+          </div>
+        )}
 
         {signOutPrompt && (
           <div

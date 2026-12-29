@@ -24,7 +24,7 @@ import {
   buildExpensesReportCsv,
   buildPurchasesReportCsv,
   buildSalesReportCsv,
-} from "../src/app/ReportsPage";
+} from "../src/app/reportsCsv";
 import {
   buildEan13BarRects,
   computeEan13CheckDigit,
@@ -47,7 +47,11 @@ import {
   addMedicine,
   updateMedicine,
 } from "../src/database/local/medicineService";
-import { addBatch } from "../src/database/local/inventoryService";
+import {
+  addBatch,
+  getFefoBatches,
+  getInventorySummary,
+} from "../src/database/local/inventoryService";
 import { addSupplier } from "../src/database/local/supplierService";
 import { addCustomer } from "../src/database/local/customerService";
 import { createPurchase } from "../src/database/local/purchaseService";
@@ -84,10 +88,14 @@ import {
   aggregateGstReport,
   buildRestrictedRegisterCsv,
   createGstNote,
+  formatIstDateKey,
+  getDaysToBatchExpiry,
   getExpiryAndRecallAlerts,
   getGstNotes,
   getGstSummaryReport,
+  getIstDateParts,
   getRestrictedRegister,
+  isBatchExpired,
   lookupByBarcode,
   selectFefoBatches,
   updateBatchComplianceStatus,
@@ -3701,5 +3709,70 @@ describe("Phase 3 — Final Security & Recovery Gap Remediation", () => {
     expect(ownerSync.skippedUnauthorized).toBe(0);
     expect(cloudDocs.has(`tenants/${TENANT_A}/drugLicences/${lic.id}`)).toBe(true);
     expect(cloudDocs.has(`tenants/${TENANT_A}/batches/${otcBatch.id}`)).toBe(true);
+  });
+
+  it("OBS-07: evaluates batch expiry, FEFO eligibility, and inventory summary strictly in IST across month-end, year-boundary, and leap years", async () => {
+    asRole(OWNER_A, TENANT_A, "owner");
+
+    // 1. Month-end / year-boundary in IST (Dec 31 23:59:59.999 IST == Dec 31 18:29:59.999 UTC)
+    const dec2026 = { expiryYear: 2026, expiryMonth: 12 };
+    const beforeIstYearEnd = Date.parse("2026-12-31T18:29:59.999Z"); // 2026-12-31 23:59:59.999 IST
+    const afterIstYearEnd = Date.parse("2026-12-31T18:30:00.000Z");  // 2027-01-01 00:00:00.000 IST
+
+    expect(getIstDateParts(beforeIstYearEnd)).toEqual({ year: 2026, month: 12, day: 31 });
+    expect(formatIstDateKey(beforeIstYearEnd)).toBe("2026-12-31");
+    expect(getIstDateParts(afterIstYearEnd)).toEqual({ year: 2027, month: 1, day: 1 });
+    expect(formatIstDateKey(afterIstYearEnd)).toBe("2027-01-01");
+
+    expect(isBatchExpired(dec2026, beforeIstYearEnd)).toBe(false);
+    expect(getDaysToBatchExpiry(dec2026, beforeIstYearEnd)).toBe(0);
+    expect(isBatchExpired(dec2026, afterIstYearEnd)).toBe(true);
+    expect(getDaysToBatchExpiry(dec2026, afterIstYearEnd)).toBeLessThan(0);
+
+    // 2. Leap year Feb 2024 vs non-leap Feb 2026 boundaries in IST
+    const feb2024 = { expiryYear: 2024, expiryMonth: 2 };
+    const beforeLeapEnd = Date.parse("2024-02-29T18:29:59.999Z"); // 2024-02-29 23:59:59.999 IST
+    const afterLeapEnd = Date.parse("2024-02-29T18:30:00.000Z");  // 2024-03-01 00:00:00.000 IST
+    expect(isBatchExpired(feb2024, beforeLeapEnd)).toBe(false);
+    expect(getDaysToBatchExpiry(feb2024, beforeLeapEnd)).toBe(0);
+    expect(isBatchExpired(feb2024, afterLeapEnd)).toBe(true);
+
+    const feb2026 = { expiryYear: 2026, expiryMonth: 2 };
+    const beforeNonLeapEnd = Date.parse("2026-02-28T18:29:59.999Z"); // 2026-02-28 23:59:59.999 IST
+    const afterNonLeapEnd = Date.parse("2026-02-28T18:30:00.000Z");  // 2026-03-01 00:00:00.000 IST
+    expect(isBatchExpired(feb2026, beforeNonLeapEnd)).toBe(false);
+    expect(isBatchExpired(feb2026, afterNonLeapEnd)).toBe(true);
+
+    // 3. Inventory summary & FEFO follow identical IST rollover
+    const med = await addMedicine({
+      tenantId: TENANT_A,
+      name: "IST Boundary Tab",
+      schedule: "OTC",
+      prescriptionRequired: false,
+      gstRateBps: 500,
+      gstInclusive: true,
+      createdBy: OWNER_A,
+    });
+    await addBatch(
+      {
+        tenantId: TENANT_A,
+        medicineId: med.id,
+        batchNumber: "IST-DEC26",
+        expiryMonth: 12,
+        expiryYear: 2026,
+        mrpPaise: 1000,
+        purchasePaise: 700,
+        quantity: 5,
+      },
+      OWNER_A,
+    );
+
+    const summaryBefore = await getInventorySummary(TENANT_A, beforeIstYearEnd);
+    expect(summaryBefore.expiredBatches).toBe(0);
+    expect((await getFefoBatches(TENANT_A, med.id, beforeIstYearEnd))).toHaveLength(1);
+
+    const summaryAfter = await getInventorySummary(TENANT_A, afterIstYearEnd);
+    expect(summaryAfter.expiredBatches).toBe(1);
+    expect((await getFefoBatches(TENANT_A, med.id, afterIstYearEnd))).toHaveLength(0);
   });
 });

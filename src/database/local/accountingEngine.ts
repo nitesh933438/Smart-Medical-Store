@@ -16,7 +16,7 @@ import {
   getIndianFinancialYear,
   isValidIsoDateKey,
 } from "../../utils/gst";
-import { formatLocalDateKey } from "../../utils/format";
+import { formatIstDateKey } from "../../utils/format";
 import {
   derivePurchaseBalance,
   deriveSaleBalance,
@@ -515,7 +515,7 @@ export async function createAccount(
     input.openingBalancePaise ?? 0,
     "Opening balance",
   );
-  const openingDate = input.openingDate?.trim() || formatLocalDateKey();
+  const openingDate = input.openingDate?.trim() || formatIstDateKey();
   if (openingPaise > 0 && !isValidIsoDateKey(openingDate)) {
     throw new Error("Opening balance date must be a valid YYYY-MM-DD date.");
   }
@@ -1851,7 +1851,7 @@ export function buildSaleJournalEntry(params: {
   const { totalDebitPaise, totalCreditPaise } = validateJournalLinesBalance(
     finalLines,
   );
-  const entryDate = formatLocalDateKey(sale.saleDate);
+  const entryDate = formatIstDateKey(sale.saleDate);
   if (!isValidIsoDateKey(entryDate)) {
     throw new Error(`Invalid journal entry date "${entryDate}".`);
   }
@@ -1951,6 +1951,10 @@ export async function postPurchaseJournalInTx(params: {
     purchase.igstPaise ??
     (purchase.supplyType === "inter_state" ? purchase.taxPaise : 0);
 
+  const settlementTotal = purchase.paidPaise + purchase.duePaise;
+  const invoicePreRoundTotal = taxablePaise + cgst + sgst + igst;
+  const roundDiff = settlementTotal - invoicePreRoundTotal;
+
   const lines: JournalLine[] = [];
   const party = {
     partyType: "supplier" as const,
@@ -1999,6 +2003,26 @@ export async function postPurchaseJournalInTx(params: {
     );
   }
 
+  if (roundDiff > 0) {
+    lines.push(
+      buildJournalLine(
+        accounts.get(SYSTEM_ACCOUNT_CODES.ROUND_OFF)!,
+        roundDiff,
+        0,
+        `Sec. 170 round-off ${purchase.invoiceNumber}`,
+      ),
+    );
+  } else if (roundDiff < 0) {
+    lines.push(
+      buildJournalLine(
+        accounts.get(SYSTEM_ACCOUNT_CODES.ROUND_OFF)!,
+        0,
+        Math.abs(roundDiff),
+        `Sec. 170 round-off ${purchase.invoiceNumber}`,
+      ),
+    );
+  }
+
   if (purchase.paidPaise > 0) {
     const effectiveMethod = paymentMethod ?? purchase.paymentMethod ?? "cash";
     const payAcc = accounts.get(
@@ -2033,7 +2057,7 @@ export async function postPurchaseJournalInTx(params: {
   return postJournalEntryInTx({
     tenantId: purchase.tenantId,
     operationId: `je:purchase:${purchase.id}`,
-    entryDate: formatLocalDateKey(purchase.purchaseDate),
+    entryDate: formatIstDateKey(purchase.purchaseDate),
     sourceType: "purchase",
     sourceId: purchase.id,
     referenceNumber: purchase.invoiceNumber,
@@ -2457,7 +2481,7 @@ export async function postExpenseJournalInTx(params: {
   return postJournalEntryInTx({
     tenantId: expense.tenantId,
     operationId: `je:expense:${expense.id}${operationSuffix ? `:${operationSuffix}` : ""}`,
-    entryDate: formatLocalDateKey(expense.expenseDate),
+    entryDate: formatIstDateKey(expense.expenseDate),
     sourceType: "expense",
     sourceId: expense.id,
     referenceNumber: expense.referenceNumber,
@@ -2492,7 +2516,7 @@ export async function reverseExpenseJournalInTx(params: {
   // inside the original month/FY while preserving `params.now` as audit metadata.
   const reversalDate =
     params.originalExpenseDate !== undefined
-      ? formatLocalDateKey(params.originalExpenseDate)
+      ? formatIstDateKey(params.originalExpenseDate)
       : active.entryDate;
 
   const reversal = await postJournalEntryInTx({
@@ -3008,7 +3032,7 @@ export async function postInventoryAdjustmentJournalInTx(params: {
   return postJournalEntryInTx({
     tenantId: movement.tenantId,
     operationId: `je:stock_mov:${movement.id}`,
-    entryDate: formatLocalDateKey(movement.createdAt),
+    entryDate: formatIstDateKey(movement.createdAt),
     sourceType: isOpeningStock ? "opening_balance" : "inventory_adjustment",
     sourceId: movement.id,
     referenceNumber: movement.batchId.slice(0, 8).toUpperCase(),

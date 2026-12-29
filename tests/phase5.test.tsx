@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-vi.mock("../src/app/AccessGate", () => ({
+vi.mock("../src/app/storeAccessContext", () => ({
   useStoreAccess: () => ({
     access: {
       tenantId: "tenant-p5",
@@ -210,7 +210,7 @@ describe("Phase 5 dialog accessibility, mobile drawer, theme CSS, and PWA invari
       ["src/app/SuppliersPage.tsx", 1],
       ["src/app/GstInvoiceModal.tsx", 1],
       ["src/app/PWAInstallButton.tsx", 1],
-      ["src/app/App.tsx", 2], // Help dialog + mobile sidebar drawer
+      ["src/app/AuthenticatedWorkspace.tsx", 2], // Help dialog + mobile sidebar drawer
     ];
 
     for (const [relPath, minCalls] of expectedHookCalls) {
@@ -253,7 +253,10 @@ describe("Phase 5 dialog accessibility, mobile drawer, theme CSS, and PWA invari
   });
 
   it("guards closed mobile sidebar with inert and aria-hidden while preserving desktop navigation", () => {
-    const appSrc = readFileSync(resolve(process.cwd(), "src/app/App.tsx"), "utf8");
+    const appSrc = readFileSync(
+      resolve(process.cwd(), "src/app/AuthenticatedWorkspace.tsx"),
+      "utf8",
+    );
     expect(appSrc).toContain('matchMedia("(max-width: 760px)")');
     expect(appSrc).toContain("open: isMobileViewport && menuOpen");
     expect(appSrc).toContain("restoreFocusRef: menuToggleRef");
@@ -456,10 +459,16 @@ describe("Phase 5 dialog accessibility, mobile drawer, theme CSS, and PWA invari
     expect(staffSrc).toContain("<ConfirmDialog");
 
     const appSrc = readFileSync(resolve(appDir, "App.tsx"), "utf8");
-    expect(appSrc).toContain('openPage("Accounting")');
-    expect(appSrc).toContain('openPage("Bank Reconciliation")');
-    expect(appSrc).toContain('openPage("Expenses")');
-    expect(appSrc).toContain('openPage("Payment Ledger")');
-    expect(appSrc).toContain('openPage("Inventory & Batches")');
+    expect(appSrc).toContain('lazy(() => import("./AuthenticatedWorkspace"))');
+
+    const workspaceSrc = readFileSync(
+      resolve(appDir, "AuthenticatedWorkspace.tsx"),
+      "utf8",
+    );
+    expect(workspaceSrc).toContain('openPage("Accounting")');
+    expect(workspaceSrc).toContain('openPage("Bank Reconciliation")');
+    expect(workspaceSrc).toContain('openPage("Expenses")');
+    expect(workspaceSrc).toContain('openPage("Payment Ledger")');
+    expect(workspaceSrc).toContain('openPage("Inventory & Batches")');
   });
 });

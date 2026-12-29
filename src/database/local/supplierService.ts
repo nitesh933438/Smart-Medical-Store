@@ -6,6 +6,7 @@ import { localDb } from "./db";
 import { deriveOpeningBalance } from "./accountingService";
 import { postPaymentLedgerJournalInTx } from "./accountingEngine";
 import { buildSyncOperation } from "./syncQueueService";
+import { formatIstDateKey } from "../../utils/format";
 
 import type {
   AuditLogRecord,
@@ -40,8 +41,7 @@ function createId(): string {
 }
 
 function getLocalDate(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  return formatIstDateKey();
 }
 
 function validateSupplier(

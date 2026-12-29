@@ -1,9 +1,9 @@
-
 import {
-  createContext,
+  lazy,
+  Suspense,
   useCallback,
-  useContext,
   useEffect,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -23,9 +23,6 @@ import {
 } from "firebase/auth";
 
 import { auth, firebaseConfigured } from "../database/cloud/firebase";
-import { logAndLocalizeError } from "../utils/errorLocalization";
-import { stopTenantSyncScheduler } from "../database/cloud/syncScheduler";
-import { hasBlockingPendingRecoveryForSignOut } from "../database/local/restrictedRecoveryStore";
 import {
   formatSignOutRecoveryMessage,
   type SignOutPromptState,
@@ -43,10 +40,17 @@ import {
 import { AUTH_GATE_DICT } from "../utils/i18nShellAdmin";
 import { translateDict } from "../utils/useAppLang";
 import {
+  clearPersistedSessionLockState,
+  evaluatePersistedSessionLock,
+  persistSessionLockState,
+  readPersistedSessionLockState,
   readSessionLockMinutes,
+  reconcileSessionLockFromStorage,
   SESSION_LOCK_CHANGE_EVENT,
+  SESSION_LOCK_STATE_STORAGE_KEY,
   type SessionLockMinutes,
 } from "../utils/sessionLock";
+import type { StoreRole } from "../types/domain";
 import {
   applyResolvedThemeToDocument,
   getSystemPrefersDark,
@@ -56,27 +60,26 @@ import {
   THEME_CHANGE_EVENT,
   type ThemePreference,
 } from "../utils/theme";
+import {
+  AuthActionsContext,
+  type SignOutContextOverride,
+} from "./authActionsContext";
+import {
+  getActiveSessionBinding,
+  setActiveSessionBinding,
+  subscribeActiveSessionBinding,
+} from "./storeAccessContext";
 import "./AuthGate.css";
-import AccessGate from "./AccessGate";
 import { SessionLockScreen } from "./SessionLockScreen";
+
+const AccessGate = lazy(() => import("./AccessGate"));
 
 type Mode = "login" | "signup" | "reset";
 type Theme = ThemePreference;
 
-interface AuthActionsContextValue {
-  signOutSafely: () => Promise<void>;
-  userLabel: string;
-}
-
-const AuthActionsContext = createContext<AuthActionsContextValue | null>(null);
-
-export function useAuthActions(): AuthActionsContextValue | null {
-  return useContext(AuthActionsContext);
-}
-
 export default function AuthGate({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
-  const [checking, setChecking] = useState(true);
+  const [checking, setChecking] = useState<boolean>(() => Boolean(auth));
   const [mode, setMode] = useState<Mode>("login");
   const [theme, setTheme] = useState<Theme>(readSavedThemePreference);
 
@@ -94,6 +97,13 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     readSessionLockMinutes,
   );
   const [sessionLocked, setSessionLocked] = useState(false);
+  const trustedRecoveryContextRef = useRef<{
+    userId: string;
+    tenantId: string | null;
+    role: StoreRole | null;
+  } | null>(null);
+  const lastAuthUidRef = useRef<string | null>(null);
+  const pendingBeforeSignOutRef = useRef<(() => void) | undefined>(undefined);
   const tx = useCallback(
     (key: keyof typeof AUTH_GATE_DICT, vars?: Record<string, string | number>) =>
       translateDict(AUTH_GATE_DICT, key, lang, vars),
@@ -117,12 +127,78 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // Cross-tab sync for persisted lock state without touching IndexedDB recovery/sync data.
   useEffect(() => {
-    if (!user) {
-      setSessionLocked(false);
-      return;
+    if (!user) return;
+    const syncFromStorage = () => {
+      const persisted = readPersistedSessionLockState();
+      const binding = getActiveSessionBinding();
+      if (binding && binding.userId === user.uid && binding.tenantId) {
+        trustedRecoveryContextRef.current = {
+          userId: binding.userId,
+          tenantId: binding.tenantId,
+          role: binding.role ?? null,
+        };
+      }
+
+      const reconciliation = reconcileSessionLockFromStorage(false, persisted, {
+        userId: user.uid,
+        tenantId: binding?.tenantId ?? null,
+        role: binding?.role ?? null,
+        tenantResolved: binding?.userId === user.uid,
+      });
+
+      if (reconciliation.shouldClearPersisted) {
+        clearPersistedSessionLockState();
+      }
+      if (reconciliation.shouldStopSync) {
+        void import("../database/cloud/syncScheduler").then((m) =>
+          m.stopTenantSyncScheduler(),
+        );
+      }
+
+      setSessionLocked((currentlyLocked) =>
+        reconcileSessionLockFromStorage(currentlyLocked, persisted, {
+          userId: user.uid,
+          tenantId: binding?.tenantId ?? null,
+          role: binding?.role ?? null,
+          tenantResolved: binding?.userId === user.uid,
+        }).nextLocked,
+      );
+    };
+
+    // Capture current verified binding immediately in case AccessGate resolved before effect ran.
+    const currentBinding = getActiveSessionBinding();
+    if (
+      currentBinding &&
+      currentBinding.userId === user.uid &&
+      currentBinding.tenantId
+    ) {
+      trustedRecoveryContextRef.current = {
+        userId: currentBinding.userId,
+        tenantId: currentBinding.tenantId,
+        role: currentBinding.role ?? null,
+      };
     }
-    if (idleLockMinutes <= 0 || sessionLocked) return;
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === SESSION_LOCK_STATE_STORAGE_KEY || event.key === null) {
+        syncFromStorage();
+      }
+    };
+
+    window.addEventListener("storage", handleStorage);
+    const unsubscribeBinding = subscribeActiveSessionBinding(() => {
+      syncFromStorage();
+    });
+    return () => {
+      window.removeEventListener("storage", handleStorage);
+      unsubscribeBinding();
+    };
+  }, [user]);
+
+  useEffect(() => {
+    if (!user || idleLockMinutes <= 0 || sessionLocked) return;
 
     const timeoutMs = idleLockMinutes * 60 * 1000;
     let timerId: number | null = null;
@@ -131,7 +207,35 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     const scheduleLock = () => {
       if (timerId !== null) window.clearTimeout(timerId);
       timerId = window.setTimeout(() => {
-        stopTenantSyncScheduler();
+        void import("../database/cloud/syncScheduler").then((m) =>
+          m.stopTenantSyncScheduler(),
+        );
+        const binding = getActiveSessionBinding();
+        let fallbackTenantId: string | null = binding?.tenantId ?? null;
+        let fallbackRole = binding?.role ?? null;
+        if (!binding || binding.userId !== user.uid) {
+          try {
+            const access = getServiceAccess();
+            if (access.userId === user.uid) {
+              fallbackTenantId = access.tenantId;
+              fallbackRole = access.role;
+            }
+          } catch {
+            // Unbound session prior to AccessGate readiness keeps tenantId/role null.
+          }
+        }
+        if (fallbackTenantId) {
+          trustedRecoveryContextRef.current = {
+            userId: user.uid,
+            tenantId: fallbackTenantId,
+            role: fallbackRole,
+          };
+        }
+        persistSessionLockState({
+          userId: user.uid,
+          tenantId: fallbackTenantId,
+          role: fallbackRole,
+        });
         setSessionLocked(true);
       }, timeoutMs);
     };
@@ -164,7 +268,6 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!auth) {
-      setChecking(false);
       return;
     }
 
@@ -176,6 +279,40 @@ export default function AuthGate({ children }: { children: ReactNode }) {
       auth,
       (currentUser) => {
         window.clearTimeout(fallbackTimer);
+        if (!currentUser) {
+          lastAuthUidRef.current = null;
+          trustedRecoveryContextRef.current = null;
+          clearPersistedSessionLockState();
+          setActiveSessionBinding(null);
+          setSessionLocked(false);
+        } else {
+          const prevUid = lastAuthUidRef.current;
+          const sameUser = prevUid === currentUser.uid;
+          lastAuthUidRef.current = currentUser.uid;
+          if (!sameUser) {
+            trustedRecoveryContextRef.current = null;
+          }
+
+          const persisted = readPersistedSessionLockState();
+          if (persisted && persisted.userId !== currentUser.uid) {
+            clearPersistedSessionLockState();
+            setActiveSessionBinding(null);
+            setSessionLocked((prevLocked) => (sameUser ? prevLocked : false));
+          } else {
+            const lockedForUser = evaluatePersistedSessionLock(persisted, {
+              userId: currentUser.uid,
+              tenantResolved: false,
+            }).locked;
+            if (lockedForUser) {
+              void import("../database/cloud/syncScheduler").then((m) =>
+                m.stopTenantSyncScheduler(),
+              );
+            }
+            setSessionLocked((prevLocked) =>
+              sameUser && prevLocked ? true : lockedForUser,
+            );
+          }
+        }
         setUser(currentUser);
         setChecking(false);
       },
@@ -225,8 +362,17 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   const executeSignOut = useCallback(async () => {
     if (!auth) return;
     try {
+      const beforeSignOut = pendingBeforeSignOutRef.current;
+      pendingBeforeSignOutRef.current = undefined;
+      beforeSignOut?.();
       setSignOutPrompt(null);
+      trustedRecoveryContextRef.current = null;
+      clearPersistedSessionLockState();
+      setActiveSessionBinding(null);
       setSessionLocked(false);
+      const { stopTenantSyncScheduler } = await import(
+        "../database/cloud/syncScheduler"
+      );
       stopTenantSyncScheduler();
       clearServiceAccess();
       await signOut(auth);
@@ -236,61 +382,106 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const handleSignOutClick = useCallback(async () => {
-    if (!auth) return;
-    let sessionOpts:
-      | {
-          tenantId?: string;
-          userId?: string;
-          role?: ReturnType<typeof getServiceAccess>["role"];
-        }
-      | undefined;
-    try {
-      const access = getServiceAccess();
-      sessionOpts = {
-        tenantId: access.tenantId,
-        userId: access.userId,
-        role: access.role,
-      };
-    } catch {
-      sessionOpts = undefined;
-    }
+  const handleSignOutClick = useCallback(
+    async (override?: SignOutContextOverride) => {
+      if (!auth) return;
+      pendingBeforeSignOutRef.current = override?.onBeforeSignOut;
 
-    try {
-      const check = await hasBlockingPendingRecoveryForSignOut(sessionOpts);
-      if (check.blocked) {
-        if (check.reason) {
-          console.warn("[AuthGate.signOutBlocked]", check.reasonCode, check.reason);
+      let sessionOpts:
+        | {
+            tenantId?: string;
+            userId?: string;
+            role?: StoreRole | null;
+          }
+        | undefined;
+
+      const currentUid = user?.uid ?? auth.currentUser?.uid;
+      try {
+        const access = getServiceAccess();
+        if (!currentUid || access.userId === currentUid) {
+          sessionOpts = {
+            tenantId: access.tenantId,
+            userId: access.userId,
+            role: access.role,
+          };
         }
+      } catch {
+        sessionOpts = undefined;
+      }
+
+      if (!sessionOpts && currentUid) {
+        const preserved = trustedRecoveryContextRef.current;
+        const resolvedTenantId =
+          override?.tenantId?.trim() ||
+          (preserved && preserved.userId === currentUid
+            ? preserved.tenantId
+            : undefined);
+        const resolvedRole =
+          override?.role !== undefined
+            ? override.role
+            : preserved && preserved.userId === currentUid
+              ? preserved.role
+              : null;
+
+        if (resolvedTenantId) {
+          trustedRecoveryContextRef.current = {
+            userId: currentUid,
+            tenantId: resolvedTenantId,
+            role: resolvedRole,
+          };
+          sessionOpts = {
+            tenantId: resolvedTenantId,
+            userId: override?.userId ?? currentUid,
+            role: resolvedRole,
+          };
+        } else {
+          sessionOpts = {
+            userId: override?.userId ?? currentUid,
+            role: override?.role ?? null,
+          };
+        }
+      }
+
+      try {
+        const { hasBlockingPendingRecoveryForSignOut } = await import(
+          "../database/local/restrictedRecoveryStore"
+        );
+        const check = await hasBlockingPendingRecoveryForSignOut(sessionOpts);
+        if (check.blocked) {
+          if (check.reason) {
+            console.warn("[AuthGate.signOutBlocked]", check.reasonCode, check.reason);
+          }
+          setSignOutPrompt({
+            blocked: true,
+            reasonCode: check.reasonCode,
+            reasonParams: check.reasonParams,
+          });
+          return;
+        }
+        if (check.warningOnly) {
+          if (check.reason) {
+            console.warn("[AuthGate.signOutWarning]", check.reasonCode, check.reason);
+          }
+          setSignOutPrompt({
+            blocked: false,
+            reasonCode: check.reasonCode,
+            reasonParams: check.reasonParams,
+          });
+          return;
+        }
+      } catch (err) {
+        console.error("[AuthGate.signOutRecoveryCheck]", err);
         setSignOutPrompt({
           blocked: true,
-          reasonCode: check.reasonCode,
-          reasonParams: check.reasonParams,
+          reasonCode: "RECOVERY_STORE_UNAVAILABLE",
         });
         return;
       }
-      if (check.warningOnly) {
-        if (check.reason) {
-          console.warn("[AuthGate.signOutWarning]", check.reasonCode, check.reason);
-        }
-        setSignOutPrompt({
-          blocked: false,
-          reasonCode: check.reasonCode,
-          reasonParams: check.reasonParams,
-        });
-        return;
-      }
-    } catch (err) {
-      console.error("[AuthGate.signOutRecoveryCheck]", err);
-      setSignOutPrompt({
-        blocked: true,
-        reasonCode: "RECOVERY_STORE_UNAVAILABLE",
-      });
-      return;
-    }
 
-    await executeSignOut();
-  }, [executeSignOut]);
+      await executeSignOut();
+    },
+    [executeSignOut, user],
+  );
 
   function notify(text: string, isError = false) {
     setMessage(text);
@@ -354,11 +545,17 @@ export default function AuthGate({ children }: { children: ReactNode }) {
         "auth/network-request-failed": t("authErrNetwork", lang),
       };
 
-      notify(
-        (code && messages[code]) ||
-          logAndLocalizeError("AuthGate.submit", err, lang, t("authErrGeneric", lang)),
-        true
-      );
+      let fallbackMessage: string | null = code ? (messages[code] ?? null) : null;
+      if (!fallbackMessage) {
+        const { logAndLocalizeError } = await import("../utils/errorLocalization");
+        fallbackMessage = logAndLocalizeError(
+          "AuthGate.submit",
+          err,
+          lang,
+          t("authErrGeneric", lang),
+        );
+      }
+      notify(fallbackMessage, true);
     } finally {
       setBusy(false);
     }
@@ -386,11 +583,17 @@ export default function AuthGate({ children }: { children: ReactNode }) {
         "auth/network-request-failed": t("authErrNetwork", lang),
       };
 
-      notify(
-        (code && messages[code]) ||
-          logAndLocalizeError("AuthGate.google", err, lang, t("authErrGoogleFailed", lang)),
-        true
-      );
+      let fallbackMessage: string | null = code ? (messages[code] ?? null) : null;
+      if (!fallbackMessage) {
+        const { logAndLocalizeError } = await import("../utils/errorLocalization");
+        fallbackMessage = logAndLocalizeError(
+          "AuthGate.google",
+          err,
+          lang,
+          t("authErrGoogleFailed", lang),
+        );
+      }
+      notify(fallbackMessage, true);
     } finally {
       setBusy(false);
     }
@@ -415,21 +618,14 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
   if (user) {
     const userLabel = user.displayName || user.email || tx("fallbackAccountName");
-    const promptProps = signOutPrompt
-      ? {
-          blocked: signOutPrompt.blocked,
-          title: signOutPrompt.blocked
-            ? t("authSignOutBlocked", lang)
-            : t("authSignOutWarning", lang),
-          message: formatSignOutRecoveryMessage(signOutPrompt, lang),
-          stayLabel: t("authStaySignedIn", lang),
-          signOutAnywayLabel: t("authSignOutAnyway", lang),
-          onStaySignedIn: () => setSignOutPrompt(null),
-          onConfirmSignOut: () => {
-            void executeSignOut();
-          },
-        }
-      : null;
+    const promptTitle = signOutPrompt?.blocked
+      ? t("authSignOutBlocked", lang)
+      : t("authSignOutWarning", lang);
+    const promptMessage = signOutPrompt
+      ? formatSignOutRecoveryMessage(signOutPrompt, lang)
+      : "";
+    const stayLabel = t("authStaySignedIn", lang);
+    const signOutAnywayLabel = t("authSignOutAnyway", lang);
 
     if (sessionLocked) {
       return (
@@ -437,11 +633,26 @@ export default function AuthGate({ children }: { children: ReactNode }) {
           user={user}
           lang={lang}
           onUnlock={() => {
+            clearPersistedSessionLockState();
             setSignOutPrompt(null);
             setSessionLocked(false);
           }}
           onSignOut={() => void handleSignOutClick()}
-          signOutPrompt={promptProps}
+          signOutPrompt={
+            signOutPrompt
+              ? {
+                  blocked: signOutPrompt.blocked,
+                  title: promptTitle,
+                  message: promptMessage,
+                  stayLabel,
+                  signOutAnywayLabel,
+                  onStaySignedIn: () => setSignOutPrompt(null),
+                  onConfirmSignOut: () => {
+                    void executeSignOut();
+                  },
+                }
+              : null
+          }
         />
       );
     }
@@ -450,39 +661,53 @@ export default function AuthGate({ children }: { children: ReactNode }) {
       <AuthActionsContext.Provider
         value={{ signOutSafely: handleSignOutClick, userLabel }}
       >
-        <AccessGate key={user.uid} user={user}>
-          <div className="authenticated-app">
-            {children}
-            {promptProps && (
-              <div
-                className="sms-signout-prompt"
-                role="alert"
-                aria-live="assertive"
+        <Suspense
+          fallback={
+            <div className="auth-loading">
+              <div className="auth-spinner" />
+              <span>{t("gateVerifyingAccess", lang)}</span>
+            </div>
+          }
+        >
+          <AccessGate key={user.uid} user={user}>
+            <div className="authenticated-app">
+              {children}
+            </div>
+          </AccessGate>
+        </Suspense>
+        {signOutPrompt && (
+          <div
+            className="sms-signout-prompt"
+            role="alert"
+            aria-live="assertive"
+          >
+            <strong>{promptTitle}</strong>
+            <p>{promptMessage}</p>
+            <div className="sms-signout-prompt-actions">
+              <button
+                type="button"
+                className="sms-btn-secondary"
+                onClick={() => {
+                  pendingBeforeSignOutRef.current = undefined;
+                  setSignOutPrompt(null);
+                }}
               >
-                <strong>{promptProps.title}</strong>
-                <p>{promptProps.message}</p>
-                <div className="sms-signout-prompt-actions">
-                  <button
-                    type="button"
-                    className="sms-btn-secondary"
-                    onClick={promptProps.onStaySignedIn}
-                  >
-                    {promptProps.stayLabel}
-                  </button>
-                  {!promptProps.blocked && (
-                    <button
-                      type="button"
-                      className="sms-btn-primary"
-                      onClick={promptProps.onConfirmSignOut}
-                    >
-                      {promptProps.signOutAnywayLabel}
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
+                {stayLabel}
+              </button>
+              {!signOutPrompt.blocked && (
+                <button
+                  type="button"
+                  className="sms-btn-primary"
+                  onClick={() => {
+                    void executeSignOut();
+                  }}
+                >
+                  {signOutAnywayLabel}
+                </button>
+              )}
+            </div>
           </div>
-        </AccessGate>
+        )}
       </AuthActionsContext.Provider>
     );
   }

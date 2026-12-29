@@ -1,5 +1,5 @@
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAccessibleDialog } from "./useAccessibleDialog";
 import {
   Activity,
@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 
-import { useStoreAccess } from "./AccessGate";
+import { useStoreAccess } from "./storeAccessContext";
 import { ConfirmDialog } from "./ConfirmDialog";
 import {
   canDeleteStoreRecord,
@@ -103,30 +103,41 @@ export default function MedicinesPage() {
     access.role,
   );
 
-  async function loadMedicines(term = "") {
-    if (!tenantId) return;
+  const loadMedicines = useCallback(
+    async (term = "") => {
+      if (!tenantId) return;
 
-    setLoading(true);
-    setError("");
+      setLoading(true);
+      setError("");
 
-    try {
-      const result = term.trim()
-        ? await searchMedicines(tenantId, term)
-        : await getMedicines(tenantId);
+      try {
+        const result = term.trim()
+          ? await searchMedicines(tenantId, term)
+          : await getMedicines(tenantId);
 
-      setMedicines(result.sort((a, b) => a.name.localeCompare(b.name)));
-    } catch (err) {
-      setError(
-        logAndLocalizeError("MedicinesPage.load", err, lang, tx("errLoad")),
-      );
-    } finally {
-      setLoading(false);
-    }
-  }
+        setMedicines(result.sort((a, b) => a.name.localeCompare(b.name)));
+      } catch (err) {
+        setError(
+          logAndLocalizeError("MedicinesPage.load", err, lang, tx("errLoad")),
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [tenantId, lang, tx],
+  );
 
   useEffect(() => {
-    void loadMedicines();
-  }, [tenantId]);
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadMedicines();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadMedicines]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -134,7 +145,7 @@ export default function MedicinesPage() {
     }, 250);
 
     return () => window.clearTimeout(timer);
-  }, [search, tenantId]);
+  }, [loadMedicines, search]);
 
   const activeCount = useMemo(
     () => medicines.filter((item) => item.status !== "inactive").length,
@@ -368,7 +379,7 @@ export default function MedicinesPage() {
         </div>
 
         {canManage && (
-          <button className="primary-btn" onClick={openAddForm}>
+          <button type="button" className="primary-btn" onClick={openAddForm}>
             <Plus size={17} /> {tx("addMedicine")}
           </button>
         )}
@@ -400,8 +411,8 @@ export default function MedicinesPage() {
         </article>
       </section>
 
-      {notice && <div className="medicine-notice">{notice}</div>}
-      {error && <div className="medicine-error">{error}</div>}
+      {notice && <div className="medicine-notice" role="status">{notice}</div>}
+      {error && <div className="medicine-error" role="alert">{error}</div>}
 
       <section className="panel medicine-list-panel">
         <div className="medicine-toolbar">
@@ -413,6 +424,7 @@ export default function MedicinesPage() {
           <div className="medicine-search">
             <Search size={17} />
             <input
+              aria-label={tx("searchPlaceholder")}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder={tx("searchPlaceholder")}
@@ -432,7 +444,7 @@ export default function MedicinesPage() {
                 : tx("emptyDefault")}
             </p>
             {canManage && !search && (
-              <button className="primary-btn" onClick={openAddForm}>
+              <button type="button" className="primary-btn" onClick={openAddForm}>
                 <Plus size={16} /> {tx("addFirst")}
               </button>
             )}
@@ -497,6 +509,7 @@ export default function MedicinesPage() {
                       <td>
                         <div className="medicine-actions">
                           <button
+                            type="button"
                             title={tx("editMedicine")}
                             aria-label={`${tx("editMedicine")}: ${medicine.name}`}
                             onClick={() => openEditForm(medicine)}
@@ -505,6 +518,7 @@ export default function MedicinesPage() {
                           </button>
                           {canDelete && (
                             <button
+                              type="button"
                               title={tx("deleteMedicine")}
                               aria-label={`${tx("deleteMedicine")}: ${medicine.name}`}
                               onClick={() => void handleDelete(medicine)}
@@ -541,6 +555,7 @@ export default function MedicinesPage() {
               </div>
 
               <button
+                type="button"
                 className="medicine-close"
                 aria-label={tx("closeForm")}
                 onClick={() => setShowForm(false)}

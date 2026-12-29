@@ -17,7 +17,7 @@ import {
   validateSupplierInvoiceNumber,
 } from "../../utils/gst";
 import { isBatchExpired, isBatchRecalled } from "./complianceService";
-import { formatLocalDateKey } from "../../utils/format";
+import { getIstDayBoundsMs } from "../../utils/format";
 import type {
   BatchRecord,
   PaymentMethod,
@@ -481,16 +481,7 @@ export async function createPurchase(
         const totalPaise =
           subtotalPaise - discountPaise + taxPaise;
         const paidPaise = input.paidPaise ?? 0;
-
-        if (
-          !Number.isSafeInteger(totalPaise) ||
-          !Number.isSafeInteger(paidPaise) ||
-          paidPaise > totalPaise
-        ) {
-          throw new Error("Invalid purchase total or paid amount.");
-        }
-
-        const { roundOffPaise } = calculateSection170RoundOff(totalPaise);
+        const { roundOffPaise, roundedTotalPaise } = calculateSection170RoundOff(totalPaise);
 
         const resolvedPaymentMethod: PaymentMethod | undefined =
           paidPaise > 0
@@ -498,6 +489,29 @@ export async function createPurchase(
               ? input.paymentMethod
               : "cash"
             : input.paymentMethod ?? "credit";
+
+        const maxSettleablePaise =
+          resolvedPaymentMethod === "cash"
+            ? Math.max(totalPaise, roundedTotalPaise)
+            : totalPaise;
+
+        if (
+          !Number.isSafeInteger(totalPaise) ||
+          !Number.isSafeInteger(paidPaise) ||
+          paidPaise < 0 ||
+          paidPaise > maxSettleablePaise
+        ) {
+          throw new Error("Invalid purchase total or paid amount.");
+        }
+
+        const isSection170CashSettlement =
+          resolvedPaymentMethod === "cash" &&
+          roundOffPaise !== 0 &&
+          roundedTotalPaise > 0 &&
+          paidPaise === roundedTotalPaise;
+        const duePaise = isSection170CashSettlement
+          ? 0
+          : Math.max(0, totalPaise - paidPaise);
 
         const purchase: PurchaseRecord = {
           id: purchaseId,
@@ -521,7 +535,7 @@ export async function createPurchase(
           roundOffPaise,
           totalPaise,
           paidPaise,
-          duePaise: totalPaise - paidPaise,
+          duePaise,
           paymentMethod: resolvedPaymentMethod,
           status: "completed",
           notes: input.notes?.trim() || undefined,
@@ -577,24 +591,15 @@ export async function getDailyPurchaseSummary(
 
   const safeDays = Math.max(1, Math.min(31, Math.floor(days)));
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  const startDate = new Date(today);
-  startDate.setDate(today.getDate() - safeDays + 1);
+  const todayBounds = getIstDayBoundsMs();
 
   const purchases = await getPurchases(tenantId);
 
   return Array.from({ length: safeDays }, (_, index) => {
-    const date = new Date(startDate);
-    date.setDate(startDate.getDate() + index);
-
-    const dayStart = date.getTime();
-
-    const nextDay = new Date(date);
-    nextDay.setDate(date.getDate() + 1);
-
-    const dayEnd = nextDay.getTime();
+    const offsetDays = index - (safeDays - 1);
+    const dayStart = todayBounds.startMs + offsetDays * 86_400_000;
+    const dayEnd = dayStart + 86_400_000;
+    const dayBounds = getIstDayBoundsMs(dayStart + 12 * 3600_000);
 
     const dayPurchases = purchases.filter(
       (purchase) =>
@@ -604,10 +609,11 @@ export async function getDailyPurchaseSummary(
     );
 
     return {
-      date: formatLocalDateKey(date),
-      label: date.toLocaleDateString("en-IN", {
+      date: dayBounds.dateKey,
+      label: new Date(dayStart + 12 * 3600_000).toLocaleDateString("en-IN", {
         day: "2-digit",
         month: "short",
+        timeZone: "Asia/Kolkata",
       }),
       purchaseCount: dayPurchases.length,
       purchasePaise: dayPurchases.reduce(

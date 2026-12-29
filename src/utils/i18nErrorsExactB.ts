@@ -138,6 +138,11 @@ export const ERROR_EXACT_PART_B: Record<string, ErrorTranslationEntry> = {
     en: "Please enter a valid sale date.",
     hi: "कृपया मान्य बिक्री तिथि दर्ज करें।",
   },
+  "Sale date cannot be in the future; please enter a valid sale date.": {
+    code: "SALE_DATE_FUTURE",
+    en: "Sale date cannot be in the future; please enter a valid sale date.",
+    hi: "बिक्री तिथि भविष्य की नहीं हो सकती; कृपया आज या पिछली मान्य तिथि दर्ज करें।",
+  },
   "Please enter a valid calendar date.": {
     code: "CALENDAR_DATE_INVALID",
     en: "Please enter a valid calendar date.",

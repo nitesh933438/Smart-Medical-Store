@@ -10,6 +10,10 @@ import {
   resolveTheme,
 } from "./utils/theme";
 import { applyLangToDocument, readAppLang } from "./utils/i18n";
+import {
+  notifyPwaNeedRefresh,
+  registerPwaUpdateHandler,
+} from "./utils/pwaUpdate";
 import "./styles/global.css";
 
 // Apply theme and language synchronously before initial paint to prevent flash.
@@ -18,17 +22,21 @@ applyResolvedThemeToDocument(
 );
 applyLangToDocument(readAppLang());
 
-// Register shell-only PWA service worker in production builds (autoUpdate; never caches Firebase/Firestore).
+// Register shell-only PWA service worker in production builds (prompted update; never caches Firebase/Firestore).
 // In dev mode, unregister any previously installed dev SW so it cannot serve raw index.html
 // missing Vite's @vitejs/plugin-react preamble.
 if (typeof window !== "undefined" && "serviceWorker" in navigator) {
   if (import.meta.env.PROD) {
-    registerSW({
+    const updateSW = registerSW({
       immediate: true,
+      onNeedRefresh() {
+        notifyPwaNeedRefresh();
+      },
       onRegisterError(error) {
         console.warn("Service worker registration skipped:", error);
       },
     });
+    registerPwaUpdateHandler(updateSW);
   } else {
     void navigator.serviceWorker
       .getRegistrations()

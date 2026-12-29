@@ -11,7 +11,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 
-import { useStoreAccess } from "./AccessGate";
+import { useStoreAccess } from "./storeAccessContext";
 import { canManagePage } from "./permissions";
 import {
   getStoreSettings,
@@ -57,19 +57,10 @@ const DEFAULT_SETTINGS: StoreSettings = {
   theme: "system",
 };
 
-function applyTheme(theme: StoreSettings["theme"]) {
-  try {
-    localStorage.setItem("sms-auth-theme", theme);
-  } catch {
-    // Continue with the current session preference.
-  }
-
-  window.dispatchEvent(
-    new CustomEvent("sms-theme-change", {
-      detail: theme,
-    }),
-  );
-}
+import {
+  hasExplicitSavedThemePreference,
+  setGlobalThemePreference,
+} from "../utils/theme";
 
 export default function SettingsPage() {
   const { access } = useStoreAccess();
@@ -109,7 +100,9 @@ export default function SettingsPage() {
 
       if (cloudSettings) {
         setSettings(cloudSettings);
-        applyTheme(cloudSettings.theme);
+        if (!hasExplicitSavedThemePreference()) {
+          setGlobalThemePreference(cloudSettings.theme);
+        }
       } else {
         const currentUser = auth?.currentUser;
 
@@ -130,7 +123,15 @@ export default function SettingsPage() {
   }, [access.tenantId, access.tenantName]);
 
   useEffect(() => {
-    void loadSettings();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadSettings();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadSettings]);
 
   async function handleCheckPendingWork() {
@@ -235,7 +236,7 @@ export default function SettingsPage() {
       );
 
       setSettings(cleanedSettings);
-      applyTheme(cleanedSettings.theme);
+      setGlobalThemePreference(cleanedSettings.theme);
 
       setNotice(t("settingsSaveSuccess", lang));
     } catch (err) {

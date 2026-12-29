@@ -10,7 +10,7 @@ import {
   Landmark,
 } from "lucide-react";
 
-import { useStoreAccess } from "./AccessGate";
+import { useStoreAccess } from "./storeAccessContext";
 import {
   canRecordCustomerPayment,
   canRecordSupplierPayment,
@@ -39,6 +39,7 @@ import type {
   PaymentLedgerRecord,
 } from "../types/paymentLedgerTypes";
 
+import { formatIstDateKey, tryIstDateKeyToNoonMs } from "../utils/format";
 import { useModuleT } from "../utils/useAppLang";
 import { logAndLocalizeError } from "../utils/errorLocalization";
 import { PAYMENT_LEDGER_DICT } from "../utils/i18nFinanceAdmin";
@@ -46,12 +47,7 @@ import { PAYMENT_LEDGER_DICT } from "../utils/i18nFinanceAdmin";
 import "./ReturnsLedgerPage.css";
 
 function today(): string {
-  const date = new Date();
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
+  return formatIstDateKey();
 }
 
 function formatMoney(paise: number, lang: "en" | "hi" = "en"): string {
@@ -190,10 +186,18 @@ export default function PaymentLedgerPage() {
     } finally {
       setLoading(false);
     }
-  }, [tenantId, canViewSuppliers, tx]);
+  }, [tenantId, canViewSuppliers, lang, tx]);
 
   useEffect(() => {
-    void loadData();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadData();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadData]);
 
   async function handleSubmit(
@@ -242,7 +246,7 @@ export default function PaymentLedgerPage() {
       return;
     }
 
-    if (!transactionDate || Number.isNaN(new Date(`${transactionDate}T00:00:00`).getTime())) {
+    if (!transactionDate || tryIstDateKeyToNoonMs(transactionDate) === null) {
       setError(tx("errValidDate"));
       return;
     }

@@ -16,7 +16,7 @@ import {
   IndianRupee,
 } from "lucide-react";
 
-import { useStoreAccess } from "./AccessGate";
+import { useStoreAccess } from "./storeAccessContext";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { canDeleteStoreRecord, canManagePage } from "./permissions";
 import {
@@ -109,10 +109,18 @@ export default function CustomersPage() {
     } finally {
       setLoading(false);
     }
-  }, [tenantId, tx]);
+  }, [tenantId, lang, tx]);
 
   useEffect(() => {
-    void loadCustomers();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadCustomers();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadCustomers]);
 
 
@@ -304,7 +312,7 @@ export default function CustomersPage() {
         </div>
 
         {canManage && (
-          <button className="customer-primary-btn" onClick={openAddModal}>
+          <button type="button" className="customer-primary-btn" onClick={openAddModal}>
             <Plus size={18} />
             {tx("addCustomer")}
           </button>
@@ -312,18 +320,18 @@ export default function CustomersPage() {
       </div>
 
       {notice && !modalOpen && (
-        <div className="customer-alert">
+        <div className="customer-alert" role="status">
           {notice}
-          <button onClick={() => setNotice("")} aria-label={tx("dismissNotice")}>
+          <button type="button" onClick={() => setNotice("")} aria-label={tx("dismissNotice")}>
             <X size={16} />
           </button>
         </div>
       )}
 
       {error && !modalOpen && (
-        <div className="customer-alert">
+        <div className="customer-alert" role="alert">
           {error}
-          <button onClick={() => setError("")} aria-label={tx("dismissError")}>
+          <button type="button" onClick={() => setError("")} aria-label={tx("dismissError")}>
             <X size={16} />
           </button>
         </div>
@@ -359,6 +367,7 @@ export default function CustomersPage() {
         <div className="customer-search">
           <Search size={18} />
           <input
+            aria-label={tx("searchPlaceholder")}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder={tx("searchPlaceholder")}
@@ -366,6 +375,7 @@ export default function CustomersPage() {
         </div>
 
         <select
+          aria-label={tx("colStatus")}
           value={statusFilter}
           onChange={(event) =>
             setStatusFilter(event.target.value as "all" | "active" | "inactive")
@@ -448,21 +458,27 @@ export default function CustomersPage() {
                       <td>
                         <div className="customer-actions">
                           <button
+                            type="button"
                             title={tx("editTitle")}
+                            aria-label={`${tx("editTitle")}: ${customer.name}`}
                             onClick={() => openEditModal(customer)}
                           >
                             <Pencil size={16} />
                           </button>
                           <button
+                            type="button"
                             title={customer.status === "active" ? tx("deactivate") : tx("activate")}
+                            aria-label={`${customer.status === "active" ? tx("deactivate") : tx("activate")}: ${customer.name}`}
                             onClick={() => void toggleStatus(customer)}
                           >
                             {customer.status === "active" ? <UserX size={16} /> : <UserCheck size={16} />}
                           </button>
                           {canDelete && (
                             <button
+                              type="button"
                               className="danger"
                               title={tx("deleteTitle")}
+                              aria-label={`${tx("deleteTitle")}: ${customer.name}`}
                               onClick={() => void handleDelete(customer)}
                             >
                               <Trash2 size={16} />
@@ -494,7 +510,7 @@ export default function CustomersPage() {
                 <h2 id="customer-modal-title">{editingCustomer ? tx("editCustomer") : tx("addCustomer")}</h2>
                 <p>{tx("modalSubtitle")}</p>
               </div>
-              <button onClick={closeModal} aria-label={tx("closeModal")}>
+              <button type="button" onClick={closeModal} aria-label={tx("closeModal")}>
                 <X size={20} />
               </button>
             </div>

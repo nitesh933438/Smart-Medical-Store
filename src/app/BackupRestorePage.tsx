@@ -12,7 +12,7 @@ import {
   Upload,
 } from "lucide-react";
 
-import { useStoreAccess } from "./AccessGate";
+import { useStoreAccess } from "./storeAccessContext";
 import { canManagePage } from "./permissions";
 import {
   BACKUP_TABLES,
@@ -24,7 +24,7 @@ import {
   type BackupTableName,
 } from "../database/local/backupService";
 
-import { formatLocalDateKey } from "../utils/format";
+import { formatIstDateKey } from "../utils/format";
 import { useModuleT } from "../utils/useAppLang";
 import { logAndLocalizeError } from "../utils/errorLocalization";
 import { BACKUP_RESTORE_DICT } from "../utils/i18nFinanceAdmin";
@@ -94,7 +94,7 @@ export default function BackupRestorePage() {
     const link = document.createElement("a");
 
     link.href = url;
-    link.download = `${filenamePrefix}-${formatLocalDateKey()}.json`;
+    link.download = `${filenamePrefix}-${formatIstDateKey()}.json`;
 
     document.body.appendChild(link);
     link.click();

@@ -6,6 +6,8 @@ import { postSalesReturnJournalInTx } from "./accountingEngine";
 import { buildSyncOperation } from "./syncQueueService";
 import { assertTenantAccess } from "./serviceAccess";
 import { isBatchExpired, isBatchRecalled } from "./complianceService";
+import { istDateKeyToNoonMs } from "../../utils/format";
+import { calculateSection170RoundOff } from "../../utils/gst";
 
 import type {
   AuditLogRecord,
@@ -41,12 +43,12 @@ function validateDate(value: string, fieldName: string): void {
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
-  const date = new Date(year, month - 1, day);
+  const date = new Date(Date.UTC(year, month - 1, day));
 
   if (
-    date.getFullYear() !== year ||
-    date.getMonth() !== month - 1 ||
-    date.getDate() !== day
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
   ) {
     throw new Error(`${fieldName} is not a valid calendar date.`);
   }
@@ -184,12 +186,22 @@ export async function createSalesReturn(
       }
 
       const roundedTotalPaise = sale.totalPaise + (sale.roundOffPaise ?? 0);
+      const { roundOffPaise: sec170RoundOff, roundedTotalPaise: sec170RoundedTotal } =
+        calculateSection170RoundOff(sale.totalPaise);
       const validExact = sale.paidPaise + sale.duePaise === sale.totalPaise;
       const validRoundedCash =
+        sale.paymentMethod === "cash" &&
         sale.roundOffPaise !== undefined &&
-        sale.roundOffPaise > 0 &&
+        sale.roundOffPaise === sec170RoundOff &&
+        sec170RoundOff !== 0 &&
+        sec170RoundedTotal > 0 &&
         sale.duePaise === 0 &&
-        sale.paidPaise === roundedTotalPaise;
+        (
+          (sec170RoundOff > 0 &&
+            sale.paidPaise > sale.totalPaise &&
+            sale.paidPaise <= roundedTotalPaise) ||
+          (sec170RoundOff < 0 && sale.paidPaise === roundedTotalPaise)
+        );
       if (
         !Number.isSafeInteger(sale.totalPaise) ||
         !Number.isSafeInteger(sale.paidPaise) ||
@@ -358,8 +370,7 @@ export async function createSalesReturn(
             );
           }
 
-          const [ry, rm, rd] = input.returnDate.split("-").map(Number);
-          const returnDateMs = new Date(ry, rm - 1, rd).getTime();
+          const returnDateMs = istDateKeyToNoonMs(input.returnDate);
           if (isBatchExpired(currentBatch, returnDateMs)) {
             throw new Error(
               `Batch ${currentBatch.batchNumber} (${saleItem.medicineName}) is expired and cannot be restocked into sellable stock. Uncheck "Restockable" to record a non-restockable return.`,

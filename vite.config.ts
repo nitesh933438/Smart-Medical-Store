@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: "autoUpdate",
+      registerType: "prompt",
       // Icons in public/ are already matched once by workbox.globPatterns; omitting
       // includeAssets and disabling includeManifestIcons prevents duplicate precache entries.
       includeManifestIcons: false,
@@ -54,7 +54,6 @@ export default defineConfig({
         globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2}"],
         cleanupOutdatedCaches: true,
         clientsClaim: true,
-        skipWaiting: true,
         navigateFallback: "index.html",
         navigateFallbackDenylist: [
           /^\/__\/auth\//,
@@ -107,12 +106,15 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
-          "vendor-react": ["react", "react-dom"],
-          "vendor-firebase": [
-            "firebase/app",
-            "firebase/auth",
-            "firebase/firestore",
+          "vendor-react": [
+            "react",
+            "react-dom",
+            "react-dom/client",
+            "react/jsx-runtime",
           ],
+          "vendor-firebase-app": ["firebase/app"],
+          "vendor-firebase-auth": ["firebase/auth"],
+          "vendor-firebase-firestore": ["firebase/firestore"],
           "vendor-dexie": ["dexie"],
           "vendor-icons": ["lucide-react"],
         },

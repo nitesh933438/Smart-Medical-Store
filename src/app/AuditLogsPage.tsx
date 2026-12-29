@@ -1,5 +1,5 @@
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertCircle,
@@ -8,7 +8,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 
-import { useStoreAccess } from "./AccessGate";
+import { useStoreAccess } from "./storeAccessContext";
 import { canAccessPage } from "./permissions";
 import { getAuditLogs } from "../database/local/auditService";
 import type { AuditLogRecord } from "../types/domain";
@@ -28,7 +28,7 @@ export default function AuditLogsPage() {
 
   const canView = canAccessPage(access.role, "Audit Logs");
 
-  async function loadLogs() {
+  const loadLogs = useCallback(async () => {
     if (!access.tenantId || !canView) {
       setLoading(false);
       return;
@@ -47,11 +47,19 @@ export default function AuditLogsPage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [access.tenantId, canView, lang, tx]);
 
   useEffect(() => {
-    void loadLogs();
-  }, [access.tenantId, canView]);
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadLogs();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadLogs]);
 
   const filteredLogs = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -122,6 +130,7 @@ export default function AuditLogsPage() {
         <div className="audit-search">
           <Search size={17} />
           <input
+            aria-label={tx("searchPlaceholder")}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder={tx("searchPlaceholder")}

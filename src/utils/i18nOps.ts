@@ -311,6 +311,7 @@ export const PURCHASES_DICT = {
     hi: "अनुमानित कुल (सटीक)",
   },
   roundOffSec170: { en: "Round Off (Sec. 170)", hi: "राउंड ऑफ (धारा 170)" },
+  roundedPayable: { en: "Rounded Payable", hi: "राउंड किया देय मूल्य" },
   labelNotes: { en: "Notes", hi: "नोट्स" },
   phNotes: { en: "Optional purchase notes", hi: "वैकल्पिक खरीद नोट्स" },
   cancel: { en: "Cancel", hi: "रद्द करें" },
@@ -322,6 +323,8 @@ export const PURCHASES_DICT = {
   metaSupplier: { en: "Supplier:", hi: "सप्लायर:" },
   metaDate: { en: "Date:", hi: "तिथि:" },
   metaStatus: { en: "Status:", hi: "स्थिति:" },
+  statusCompleted: { en: "Completed", hi: "पूर्ण" },
+  statusCancelled: { en: "Cancelled", hi: "रद्द" },
   batchExpiryMeta: {
     en: "Batch {batch} · Expiry {month}/{year}",
     hi: "बैच {batch} · एक्सपायरी {month}/{year}",
@@ -442,6 +445,8 @@ export const PURCHASE_RETURNS_DICT = {
   colDate: { en: "Date", hi: "तिथि" },
   colCreditAmount: { en: "Credit amount", hi: "क्रेडिट राशि" },
   colStatus: { en: "Status", hi: "स्थिति" },
+  statusCompleted: { en: "Completed", hi: "पूर्ण" },
+  statusCancelled: { en: "Cancelled", hi: "रद्द" },
   colGstNote: { en: "GST Note", hi: "GST नोट" },
   issueDebitNote: { en: "Issue Debit Note", hi: "डेबिट नोट जारी करें" },
   errLoad: {
@@ -553,6 +558,8 @@ export const SALES_RETURNS_DICT = {
   colAmount: { en: "Amount", hi: "राशि" },
   colSettlement: { en: "Settlement", hi: "निपटान" },
   colStatus: { en: "Status", hi: "स्थिति" },
+  statusCompleted: { en: "Completed", hi: "पूर्ण" },
+  statusCancelled: { en: "Cancelled", hi: "रद्द" },
   colGstNote: { en: "GST Note", hi: "GST नोट" },
   issueCreditNote: { en: "Issue Credit Note", hi: "क्रेडिट नोट जारी करें" },
   errLoad: {
@@ -838,6 +845,8 @@ export const SALES_DICT = {
   metaPhone: { en: "Phone:", hi: "फ़ोन:" },
   metaDate: { en: "Date:", hi: "तिथि:" },
   metaStatus: { en: "Status:", hi: "स्थिति:" },
+  statusCompleted: { en: "Completed", hi: "पूर्ण" },
+  statusCancelled: { en: "Cancelled", hi: "रद्द" },
   metaCloudVerification: { en: "Cloud Verification:", hi: "क्लाउड सत्यापन:" },
   metaPayment: { en: "Payment:", hi: "भुगतान:" },
   batchExpiryMeta: {
@@ -947,6 +956,14 @@ export const SALES_DICT = {
   noticeRestrictedCommitted: {
     en: "Restricted sale {invoice} atomically committed — Cloud Verified.",
     hi: "प्रतिबंधित बिक्री {invoice} परमाणु रूप से कमिट हुई — क्लाउड सत्यापित।",
+  },
+  errInvalidSaleDate: {
+    en: "Please enter a valid sale date.",
+    hi: "कृपया मान्य बिक्री तिथि दर्ज करें।",
+  },
+  errFutureSaleDate: {
+    en: "Sale date cannot be in the future.",
+    hi: "बिक्री तिथि भविष्य की नहीं हो सकती।",
   },
   errSaveSale: { en: "Sale could not be saved.", hi: "बिक्री सहेजी नहीं जा सकी।" },
 } as const satisfies BilingualDict;

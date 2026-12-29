@@ -1,9 +1,9 @@
 # Smart Medical Store — Phase 4 Backup & Restore Hardening
 ## Backup Schema v5 Across 27 Dexie Stores & Rollback Safety
 
-**Date:** 2026-12-26  
+**Date:** 2026-12-27  
 **Format Identifier:** `smart-medical-store-backup`  
-**Schema Version:** `BACKUP_VERSION = 5` (`BACKUP_DB_VERSION = 15`)
+**Schema Version:** `BACKUP_VERSION = 5` (`BACKUP_DB_VERSION = 16`, aligned with Dexie `v16`; rejects invalid/negative/future `dbVersion > 16` and header/manifest `dbVersion` mismatches while preserving backward compatibility for legacy `schemaVersion` `1..5` exports with `dbVersion <= 16`)
 
 ---
 

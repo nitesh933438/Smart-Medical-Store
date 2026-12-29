@@ -18,6 +18,7 @@ import {
   canRecordSupplierPayment,
   canViewSupplierLedger,
 } from "../../app/permissions";
+import { formatIstDateKey, tryIstDateKeyToNoonMs } from "../../utils/format";
 
 import type {
   AuditAction,
@@ -55,30 +56,17 @@ function validateAmount(amountPaise: number): void {
 }
 
 function validateDate(value: string): void {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-
-  if (!match) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     throw new Error("Transaction date must be in YYYY-MM-DD format.");
   }
 
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const date = new Date(year, month - 1, day);
-
-  if (
-    date.getFullYear() !== year ||
-    date.getMonth() !== month - 1 ||
-    date.getDate() !== day
-  ) {
+  if (tryIstDateKeyToNoonMs(value) === null) {
     throw new Error("Please enter a valid calendar date.");
   }
 }
 
 function getLocalDate(timestamp = Date.now()): string {
-  const date = new Date(timestamp);
-
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  return formatIstDateKey(timestamp);
 }
 
 function createAuditRecord(

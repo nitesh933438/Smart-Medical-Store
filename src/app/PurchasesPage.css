@@ -214,8 +214,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 35px;
-  height: 35px;
+  width: 38px;
+  height: 38px;
   color: var(--text-primary, #526176);
   background: var(--surface-secondary, #f0f4f8);
   border: 1px solid var(--border-color, #e4eaf0);

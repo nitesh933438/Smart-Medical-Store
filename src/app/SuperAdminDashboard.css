@@ -1486,13 +1486,16 @@ html.dark .sa-btn.primary {
   }
 
   .sa-refresh {
-    width: 38px;
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
     padding: 0;
   }
 
   .sa-lang-btn {
-    min-height: 38px;
-    padding: 6px 9px;
+    min-height: 44px;
+    padding: 6px 11px;
   }
 
   .sa-theme-group {
@@ -1500,8 +1503,14 @@ html.dark .sa-btn.primary {
   }
 
   .sa-theme-btn {
-    width: 28px;
-    height: 30px;
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+
+  .sa-banner-btn {
+    min-height: 44px;
   }
 
   .sa-content {

@@ -11,14 +11,16 @@ import {
 } from "./accountingService";
 import {
   aggregateGstReport,
+  formatIstDateKey,
+  getIstDateParts,
   isBatchExpired,
   isBatchRecalled,
+  IST_OFFSET_MS,
 } from "./complianceService";
 import {
   ensureDefaultChartOfAccounts,
   getSettlementAccountCode,
 } from "./accountingEngine";
-import { formatLocalDateKey } from "../../utils/format";
 import { isValidIsoDateKey } from "../../utils/gst";
 import { buildSafeCsv } from "../../utils/csv";
 import type {
@@ -107,8 +109,8 @@ export function resolveReportDateBounds(
   return {
     startDate: start,
     endDate: end,
-    startMs: new Date(sy, sm - 1, sd, 0, 0, 0, 0).getTime(),
-    endMs: new Date(ey, em - 1, ed, 23, 59, 59, 999).getTime(),
+    startMs: Date.UTC(sy, sm - 1, sd, 0, 0, 0, 0) - IST_OFFSET_MS,
+    endMs: Date.UTC(ey, em - 1, ed, 23, 59, 59, 999) - IST_OFFSET_MS,
   };
 }
 
@@ -1179,7 +1181,7 @@ function resolveOpeningAgeTimestamp(
   );
   if (openingEntry && isValidIsoDateKey(openingEntry.transactionDate)) {
     const [oy, om, od] = openingEntry.transactionDate.split("-").map(Number);
-    return new Date(oy, om - 1, od, 0, 0, 0, 0).getTime();
+    return Date.UTC(oy, om - 1, od, 0, 0, 0, 0) - IST_OFFSET_MS;
   }
   return partyCreatedAt;
 }
@@ -1188,12 +1190,12 @@ export async function getReceivablesAgeingReport(
   filter: FinancialReportFilter,
 ): Promise<AgeingReport> {
   assertTenantAccess(filter.tenantId, "Reports", "view");
-  const asOfIso = filter.asOfDate?.trim() || filter.endDate?.trim() || formatLocalDateKey();
+  const asOfIso = filter.asOfDate?.trim() || filter.endDate?.trim() || formatIstDateKey();
   if (!isValidIsoDateKey(asOfIso)) {
     throw new Error(`Invalid ageing as-of date "${asOfIso}".`);
   }
   const [y, m, d] = asOfIso.split("-").map(Number);
-  const asOfMs = new Date(y, m - 1, d, 23, 59, 59, 999).getTime();
+  const asOfMs = Date.UTC(y, m - 1, d, 23, 59, 59, 999) - IST_OFFSET_MS;
 
   const [customers, derivedSales, ledger, allocations] = await Promise.all([
     localDb.customers.where("tenantId").equals(filter.tenantId).toArray() as Promise<CustomerRecord[]>,
@@ -1246,7 +1248,7 @@ export async function getReceivablesAgeingReport(
       rows.push({
         invoiceId: openingBalanceTargetId("customer", customer.id),
         invoiceNumber: "OPENING BALANCE",
-        invoiceDate: formatLocalDateKey(openingTs),
+        invoiceDate: formatIstDateKey(openingTs),
         partyId: customer.id,
         partyName: customer.name,
         totalPaise: opening.netOpeningPaise,
@@ -1276,7 +1278,7 @@ export async function getReceivablesAgeingReport(
     rows.push({
       invoiceId: sale.id,
       invoiceNumber: sale.invoiceNumber,
-      invoiceDate: formatLocalDateKey(sale.saleDate),
+      invoiceDate: formatIstDateKey(sale.saleDate),
       partyId: sale.customerId,
       partyName: sale.customerName,
       totalPaise: sale.derivedBalance.netTotalPaise,
@@ -1308,12 +1310,12 @@ export async function getPayablesAgeingReport(
   filter: FinancialReportFilter,
 ): Promise<AgeingReport> {
   assertTenantAccess(filter.tenantId, "Reports", "view");
-  const asOfIso = filter.asOfDate?.trim() || filter.endDate?.trim() || formatLocalDateKey();
+  const asOfIso = filter.asOfDate?.trim() || filter.endDate?.trim() || formatIstDateKey();
   if (!isValidIsoDateKey(asOfIso)) {
     throw new Error(`Invalid ageing as-of date "${asOfIso}".`);
   }
   const [y, m, d] = asOfIso.split("-").map(Number);
-  const asOfMs = new Date(y, m - 1, d, 23, 59, 59, 999).getTime();
+  const asOfMs = Date.UTC(y, m - 1, d, 23, 59, 59, 999) - IST_OFFSET_MS;
 
   const [suppliers, derivedPurchases, ledger, allocations] = await Promise.all([
     localDb.suppliers.where("tenantId").equals(filter.tenantId).toArray() as Promise<SupplierRecord[]>,
@@ -1366,7 +1368,7 @@ export async function getPayablesAgeingReport(
       rows.push({
         invoiceId: openingBalanceTargetId("supplier", supplier.id),
         invoiceNumber: "OPENING BALANCE",
-        invoiceDate: formatLocalDateKey(openingTs),
+        invoiceDate: formatIstDateKey(openingTs),
         partyId: supplier.id,
         partyName: supplier.name,
         totalPaise: opening.netOpeningPaise,
@@ -1396,7 +1398,7 @@ export async function getPayablesAgeingReport(
     rows.push({
       invoiceId: purchase.id,
       invoiceNumber: purchase.invoiceNumber,
-      invoiceDate: formatLocalDateKey(purchase.purchaseDate),
+      invoiceDate: formatIstDateKey(purchase.purchaseDate),
       partyId: purchase.supplierId,
       partyName: purchase.supplierName,
       totalPaise: purchase.derivedBalance.netTotalPaise,
@@ -1509,7 +1511,7 @@ export async function getDailySalesAndPurchaseSummaryReport(
     ) {
       continue;
     }
-    const row = ensureRow(formatLocalDateKey(s.saleDate));
+    const row = ensureRow(formatIstDateKey(s.saleDate));
     row.salesCount += 1;
     row.salesTaxablePaise +=
       s.taxableValuePaise ?? Math.max(0, s.subtotalPaise - s.discountPaise);
@@ -1521,7 +1523,7 @@ export async function getDailySalesAndPurchaseSummaryReport(
   for (const p of purchases) {
     if (p.status !== "completed" || !isTimestampWithin(p.purchaseDate, bounds)) continue;
     if (filter.supplierId && p.supplierId !== filter.supplierId) continue;
-    const row = ensureRow(formatLocalDateKey(p.purchaseDate));
+    const row = ensureRow(formatIstDateKey(p.purchaseDate));
     row.purchasesCount += 1;
     row.purchasesTaxablePaise +=
       p.taxableValuePaise ?? Math.max(0, p.subtotalPaise - p.discountPaise);
@@ -1888,11 +1890,12 @@ export async function getStockValuationReport(
   filter: FinancialReportFilter,
 ): Promise<StockValuationReport> {
   assertTenantAccess(filter.tenantId, "Reports", "view");
-  const asOfIso = filter.asOfDate?.trim() || filter.endDate?.trim() || formatLocalDateKey();
+  const asOfIso = filter.asOfDate?.trim() || filter.endDate?.trim() || formatIstDateKey();
+  const istNow = getIstDateParts();
   const [y, m, d] = isValidIsoDateKey(asOfIso)
     ? asOfIso.split("-").map(Number)
-    : [new Date().getFullYear(), new Date().getMonth() + 1, new Date().getDate()];
-  const refMs = new Date(y, m - 1, d, 12, 0, 0).getTime();
+    : [istNow.year, istNow.month, istNow.day];
+  const refMs = Date.UTC(y, m - 1, d, 12, 0, 0) - IST_OFFSET_MS;
 
   const [batches, medicines, stockRecon] = await Promise.all([
     localDb.batches.where("tenantId").equals(filter.tenantId).toArray(),
@@ -2037,7 +2040,7 @@ export async function getStockMovementReport(
 
     rows.push({
       id: m.id,
-      dateKey: formatLocalDateKey(m.createdAt),
+      dateKey: formatIstDateKey(m.createdAt),
       createdAt: m.createdAt,
       medicineName: medMap.get(m.medicineId)?.name ?? m.medicineId,
       batchNumber: batch?.batchNumber ?? m.batchId,
@@ -2235,7 +2238,7 @@ export async function getPaymentAndCollectionReport(
     }
     rows.push({
       id: `sale-${s.id}`,
-      dateKey: formatLocalDateKey(s.saleDate),
+      dateKey: formatIstDateKey(s.saleDate),
       source: "sale_counter",
       partyName: s.customerName,
       referenceNumber: s.invoiceNumber,
@@ -2264,7 +2267,7 @@ export async function getPaymentAndCollectionReport(
     }
     rows.push({
       id: `pur-${p.id}`,
-      dateKey: formatLocalDateKey(p.purchaseDate),
+      dateKey: formatIstDateKey(p.purchaseDate),
       source: "purchase_direct",
       partyName: p.supplierName,
       referenceNumber: p.invoiceNumber,

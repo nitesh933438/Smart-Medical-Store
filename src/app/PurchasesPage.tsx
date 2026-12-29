@@ -12,7 +12,7 @@ import {
   Printer,
 } from "lucide-react";
 
-import { useStoreAccess } from "./AccessGate";
+import { useStoreAccess } from "./storeAccessContext";
 import { canManagePage } from "./permissions";
 import { getMedicines } from "../database/local/medicineService";
 import { getSuppliers } from "../database/local/supplierService";
@@ -45,7 +45,11 @@ import type {
 } from "../types/domain";
 import type { DrugLicenceRecord, GstSupplyType } from "../types/complianceTypes";
 
-import { formatLocalDateKey } from "../utils/format";
+import {
+  formatIstDateKey,
+  getIstDayBoundsMs,
+  istDateKeyToNoonMs,
+} from "../utils/format";
 import { useModuleT } from "../utils/useAppLang";
 import { logAndLocalizeError } from "../utils/errorLocalization";
 import { PURCHASES_DICT } from "../utils/i18nOps";
@@ -101,7 +105,9 @@ function formatMoney(paise: number, lang: "en" | "hi" = "en"): string {
 }
 
 function formatDate(timestamp: number, lang: "en" | "hi" = "en"): string {
-  return new Date(timestamp).toLocaleDateString(lang === "hi" ? "hi-IN" : "en-IN");
+  return new Date(timestamp).toLocaleDateString(lang === "hi" ? "hi-IN" : "en-IN", {
+    timeZone: "Asia/Kolkata",
+  });
 }
 
 export default function PurchasesPage() {
@@ -140,7 +146,7 @@ export default function PurchasesPage() {
   const [supplierId, setSupplierId] = useState("");
   const [supplyType, setSupplyType] = useState<GstSupplyType>("intra_state");
   const [invoiceNumber, setInvoiceNumber] = useState("");
-  const [purchaseDate, setPurchaseDate] = useState(() => formatLocalDateKey());
+  const [purchaseDate, setPurchaseDate] = useState(() => formatIstDateKey());
   const [paidAmount, setPaidAmount] = useState("0");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
   const [notes, setNotes] = useState("");
@@ -216,10 +222,18 @@ export default function PurchasesPage() {
     } finally {
       setLoading(false);
     }
-  }, [tenantId, tx]);
+  }, [tenantId, lang, tx]);
 
   useEffect(() => {
-    void loadData();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadData();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadData]);
 
   const filteredPurchases = useMemo(() => {
@@ -338,7 +352,7 @@ export default function PurchasesPage() {
     setSupplierId("");
     setSupplyType("intra_state");
     setInvoiceNumber("");
-    setPurchaseDate(formatLocalDateKey());
+    setPurchaseDate(formatIstDateKey());
     setPaidAmount("0");
     setPaymentMethod("cash");
     setNotes("");
@@ -410,7 +424,7 @@ export default function PurchasesPage() {
         tenantId,
         supplierId: selectedSupplier.id,
         invoiceNumber: invoiceNumber.trim(),
-        purchaseDate: new Date(`${purchaseDate}T12:00:00`).getTime(),
+        purchaseDate: istDateKeyToNoonMs(purchaseDate),
         supplyType,
         items,
         paidPaise,
@@ -468,6 +482,7 @@ export default function PurchasesPage() {
 
         {canManage && (
           <button
+            type="button"
             className="purchase-primary-btn"
             onClick={() => {
               resetForm();
@@ -519,6 +534,7 @@ export default function PurchasesPage() {
           <div className="purchase-search">
             <Search size={17} />
             <input
+              aria-label={tx("searchPlaceholder")}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder={tx("searchPlaceholder")}
@@ -570,6 +586,7 @@ export default function PurchasesPage() {
                     </td>
                     <td>
                       <button
+                        type="button"
                         className="purchase-icon-btn"
                         title={tx("viewPurchase")}
                         aria-label={tx("viewPurchase")}
@@ -785,7 +802,7 @@ export default function PurchasesPage() {
                       <input
                         required
                         type="number"
-                        min={new Date().getFullYear()}
+                        min={getIstDayBoundsMs().year}
                         value={item.expiryYear}
                         onChange={(event) =>
                           updateItem(index, "expiryYear", event.target.value)
@@ -940,6 +957,10 @@ export default function PurchasesPage() {
                   {tx("roundOffSec170")}
                   <strong>{formatMoney(estimatedTotals.roundOffPaise, lang)}</strong>
                 </p>
+                <p>
+                  {tx("roundedPayable")}
+                  <strong>{formatMoney(estimatedTotals.roundedTotalPaise, lang)}</strong>
+                </p>
               </div>
 
               <label className="purchase-notes-field">
@@ -1003,7 +1024,10 @@ export default function PurchasesPage() {
             <div className="purchase-detail-meta">
               <p><strong>{tx("metaSupplier")}</strong> {selectedPurchase.supplierName}</p>
               <p><strong>{tx("metaDate")}</strong> {formatDate(selectedPurchase.purchaseDate, lang)}</p>
-              <p><strong>{tx("metaStatus")}</strong> {selectedPurchase.status}</p>
+              <p>
+                <strong>{tx("metaStatus")}</strong>{" "}
+                {selectedPurchase.status === "cancelled" ? tx("statusCancelled") : tx("statusCompleted")}
+              </p>
             </div>
 
             <div className="purchase-detail-items">
@@ -1033,7 +1057,17 @@ export default function PurchasesPage() {
               <p>{tx("tax")} <strong>{formatMoney(selectedPurchase.taxPaise, lang)}</strong></p>
               <p>{tx("totalExact")} <strong>{formatMoney(selectedPurchase.totalPaise, lang)}</strong></p>
               {selectedPurchase.roundOffPaise !== undefined && (
-                <p>{tx("roundOffSec170")} <strong>{formatMoney(selectedPurchase.roundOffPaise, lang)}</strong></p>
+                <p>
+                  {tx("roundOffSec170")}{" "}
+                  <strong>
+                    {formatMoney(
+                      selectedPurchase.paidPaise + selectedPurchase.duePaise !== selectedPurchase.totalPaise
+                        ? selectedPurchase.paidPaise + selectedPurchase.duePaise - selectedPurchase.totalPaise
+                        : 0,
+                      lang,
+                    )}
+                  </strong>
+                </p>
               )}
               <p>{tx("paid")} <strong>{formatMoney(selectedPurchase.paidPaise, lang)}</strong></p>
               <p>{tx("due")} <strong>{formatMoney(selectedPurchase.duePaise, lang)}</strong></p>

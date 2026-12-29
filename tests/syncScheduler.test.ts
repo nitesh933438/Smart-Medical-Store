@@ -16,6 +16,7 @@ import {
   type SyncSchedulerSnapshot,
 } from "../src/database/cloud/syncScheduler";
 import {
+  canRoleSyncOperation,
   requeueStrandedFinancialOperations,
   syncPendingOperations,
 } from "../src/database/cloud/syncEngine";
@@ -864,6 +865,55 @@ describe("Phase 2 Background Sync Scheduler & Recovery", () => {
     expect(dgResult.synced).toBe(1);
     const remaining = await listSyncOperations(TENANT_A, "pending");
     expect(remaining).toHaveLength(1);
+  });
+
+  it("OBS-08: canRoleSyncOperation and syncPendingOperations fail closed on missing, unknown, staff, and super_admin roles", async () => {
+    const sampleOp = {
+      id: "op-failclosed-1",
+      operationId: "op-failclosed-1",
+      tenantId: TENANT_A,
+      entity: "medicine" as const,
+      recordId: "med-fc-1",
+      operation: "create" as const,
+      payload: { id: "med-fc-1", tenantId: TENANT_A },
+      status: "pending" as const,
+      attempts: 0,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+
+    expect(canRoleSyncOperation(null, "medicines", sampleOp)).toBe(false);
+    expect(canRoleSyncOperation(undefined, "medicines", sampleOp)).toBe(false);
+    expect(canRoleSyncOperation("super_admin", "medicines", sampleOp)).toBe(false);
+    expect(canRoleSyncOperation("staff", "medicines", sampleOp)).toBe(false);
+    expect(
+      canRoleSyncOperation(
+        "unknown_role" as unknown as Parameters<typeof canRoleSyncOperation>[0],
+        "medicines",
+        sampleOp,
+      ),
+    ).toBe(false);
+    expect(canRoleSyncOperation("owner", "medicines", sampleOp)).toBe(true);
+
+    // Even with skipSessionCheck: true and no serviceAccess / no actorRole, zero cloud writes occur.
+    await clearServiceAccess();
+    await enqueueSyncOperation({
+      tenantId: TENANT_A,
+      entity: "medicine",
+      recordId: "med-fc-2",
+      operation: "create",
+      payload: { id: "med-fc-2", tenantId: TENANT_A, name: "NoRole" },
+    });
+
+    const cloud = createMockCloudAdapter();
+    const res = await syncPendingOperations(TENANT_A, {
+      adapter: cloud.adapter,
+      skipSessionCheck: true,
+    });
+    expect(res.synced).toBe(0);
+    expect(res.skippedUnauthorized).toBeGreaterThanOrEqual(1);
+    expect(cloud.docs.size).toBe(0);
+    expect(cloud.getTotalCalls()).toBe(0);
   });
 });
 

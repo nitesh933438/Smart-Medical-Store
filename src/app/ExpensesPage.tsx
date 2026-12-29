@@ -14,7 +14,7 @@ import {
   Wallet,
 } from "lucide-react";
 
-import { useStoreAccess } from "./AccessGate";
+import { useStoreAccess } from "./storeAccessContext";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { canDeleteStoreRecord, canManagePage } from "./permissions";
 
@@ -33,7 +33,11 @@ import type {
   PaymentMethod,
 } from "../types/domain";
 
-import { formatLocalDateKey } from "../utils/format";
+import {
+  formatIstDateKey,
+  getIstDayBoundsMs,
+  tryIstDateKeyToNoonMs,
+} from "../utils/format";
 import type { AppLang } from "../utils/i18n";
 import { EXPENSES_DICT } from "../utils/i18nMaster";
 import { translateDict, useModuleT } from "../utils/useAppLang";
@@ -89,10 +93,11 @@ const formatDate = (timestamp: number, lang: AppLang) =>
     day: "2-digit",
     month: "short",
     year: "numeric",
+    timeZone: "Asia/Kolkata",
   }).format(new Date(timestamp));
 
 function toDateInput(timestamp?: number) {
-  return formatLocalDateKey(timestamp ?? Date.now());
+  return formatIstDateKey(timestamp ?? Date.now());
 }
 
 function categoryLabel(category: ExpenseCategory, lang: AppLang) {
@@ -160,10 +165,18 @@ export default function ExpensesPage() {
     } finally {
       setLoading(false);
     }
-  }, [tenantId, tx]);
+  }, [tenantId, lang, tx]);
 
   useEffect(() => {
-    void loadExpenses();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadExpenses();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadExpenses]);
 
   const filteredExpenses = useMemo(() => {
@@ -190,12 +203,11 @@ export default function ExpensesPage() {
     0,
   );
 
+  const nowIst = getIstDayBoundsMs();
   const currentMonthTotal = expenses.reduce((total, expense) => {
-    const date = new Date(expense.expenseDate);
-    const now = new Date();
+    const expIst = getIstDayBoundsMs(expense.expenseDate);
 
-    return date.getMonth() === now.getMonth() &&
-      date.getFullYear() === now.getFullYear()
+    return expIst.month === nowIst.month && expIst.year === nowIst.year
       ? total + expense.amountPaise
       : total;
   }, 0);
@@ -279,9 +291,9 @@ export default function ExpensesPage() {
       return;
     }
 
-    const parsedDate = new Date(`${expenseDate}T12:00:00`).getTime();
+    const parsedDate = tryIstDateKeyToNoonMs(expenseDate);
 
-    if (!Number.isSafeInteger(parsedDate)) {
+    if (parsedDate === null) {
       setError(tx("errInvalidDate"));
       return;
     }

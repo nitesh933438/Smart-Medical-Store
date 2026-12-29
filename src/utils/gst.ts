@@ -190,11 +190,11 @@ export function isValidIsoDateKey(raw: string): boolean {
   const clean = raw.trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return false;
   const [y, m, d] = clean.split("-").map(Number);
-  const dt = new Date(y, m - 1, d);
+  const dt = new Date(Date.UTC(y, m - 1, d));
   return (
-    dt.getFullYear() === y &&
-    dt.getMonth() === m - 1 &&
-    dt.getDate() === d
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
   );
 }
 
@@ -229,13 +229,16 @@ export function validateSupplierInvoiceNumber(raw: string): {
   return { valid: true, normalized };
 }
 
+const IST_FY_OFFSET_MS = 330 * 60 * 1000;
+
 export function getIndianFinancialYear(dateInput: number | Date | string): string {
-  const date = new Date(dateInput);
+  const date = dateInput instanceof Date ? dateInput : new Date(dateInput);
   if (Number.isNaN(date.getTime())) {
     throw new Error("Invalid date for financial year calculation.");
   }
-  const year = date.getFullYear();
-  const month = date.getMonth() + 1; // 1..12
+  const shifted = new Date(date.getTime() + IST_FY_OFFSET_MS);
+  const year = shifted.getUTCFullYear();
+  const month = shifted.getUTCMonth() + 1; // 1..12 in IST
   const startYear = month >= 4 ? year : year - 1;
   const endShort = String((startYear + 1) % 100).padStart(2, "0");
   return `${startYear}-${endShort}`;

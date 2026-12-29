@@ -24,7 +24,7 @@ import {
   validateGstin,
   validateRule46InvoiceNumber,
 } from "../../utils/gst";
-import { formatLocalDateKey } from "../../utils/format";
+import { formatIstDateKey, getIstDayBoundsMs } from "../../utils/format";
 import { firestore } from "../cloud/firebase";
 import {
   commitRestrictedSaleAtomically,
@@ -257,6 +257,12 @@ function validateInput(input: CreateSaleInput) {
     throw new Error("Please enter a valid sale date.");
   }
 
+  if (formatIstDateKey(input.saleDate) > formatIstDateKey(Date.now())) {
+    throw new Error(
+      "Sale date cannot be in the future; please enter a valid sale date.",
+    );
+  }
+
   if (!Array.isArray(input.items) || input.items.length === 0) {
     throw new Error("Add at least one medicine to the sale.");
   }
@@ -387,7 +393,7 @@ async function buildValidatedSaleBundle(
 
       const saleId = options.stableIds?.saleId ?? createId();
       const now = Date.now();
-      const saleDateKey = formatLocalDateKey(input.saleDate);
+      const saleDateKey = formatIstDateKey(input.saleDate);
       const financialYear = getIndianFinancialYear(input.saleDate);
       const supplyType: GstSupplyType = input.supplyType ?? "intra_state";
 
@@ -640,7 +646,7 @@ async function buildValidatedSaleBundle(
           .equals([input.tenantId, item.medicineId])
           .toArray();
 
-        const fefo = selectFefoBatches(batches, item.quantity, input.saleDate);
+        const fefo = selectFefoBatches(batches, item.quantity, now);
         const eligibleBatches = fefo.eligible;
         const availableStock = fefo.totalAvailable;
 
@@ -922,7 +928,7 @@ async function buildValidatedSaleBundle(
 
       const { roundOffPaise, roundedTotalPaise } = calculateSection170RoundOff(totalPaise);
 
-      // Permit legitimate CGST Sec. 170 rounded-up cash settlement only (e.g., ₹11.00 paid on ₹10.50).
+      // Permit legitimate CGST Sec. 170 rounded cash settlement (up or down) only.
       const maxSettleablePaise =
         input.paymentMethod === "cash"
           ? Math.max(totalPaise, roundedTotalPaise)
@@ -930,6 +936,15 @@ async function buildValidatedSaleBundle(
       if (input.paidPaise > maxSettleablePaise) {
         throw new Error("Paid amount cannot exceed the payable sale total.");
       }
+
+      const isSection170CashSettlement =
+        input.paymentMethod === "cash" &&
+        roundOffPaise !== 0 &&
+        roundedTotalPaise > 0 &&
+        input.paidPaise === roundedTotalPaise;
+      const duePaise = isSection170CashSettlement
+        ? 0
+        : Math.max(0, totalPaise - input.paidPaise);
 
       const resolvedCloudAuthStatus: NonNullable<SaleRecord["cloudAuthStatus"]> =
         options.mode === "online_atomic" && hasRestrictedOrRxItems
@@ -961,7 +976,7 @@ async function buildValidatedSaleBundle(
         roundOffPaise,
         totalPaise,
         paidPaise: input.paidPaise,
-        duePaise: Math.max(0, totalPaise - input.paidPaise),
+        duePaise,
         paymentMethod: input.paymentMethod,
         status: "completed",
         cloudAuthStatus: resolvedCloudAuthStatus,
@@ -1808,22 +1823,14 @@ export async function getDailySalesSummary(
   if (!tenantId) return [];
 
   const safeDays = Math.max(1, Math.min(31, Math.floor(days)));
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  const startDate = new Date(today);
-  startDate.setDate(today.getDate() - safeDays + 1);
-
+  const todayBounds = getIstDayBoundsMs();
   const sales = await getSales(tenantId);
 
   return Array.from({ length: safeDays }, (_, index) => {
-    const date = new Date(startDate);
-    date.setDate(startDate.getDate() + index);
-
-    const dayStart = date.getTime();
-    const nextDay = new Date(date);
-    nextDay.setDate(date.getDate() + 1);
-    const dayEnd = nextDay.getTime();
+    const offsetDays = index - (safeDays - 1);
+    const dayStart = todayBounds.startMs + offsetDays * 86_400_000;
+    const dayEnd = dayStart + 86_400_000;
+    const dayBounds = getIstDayBoundsMs(dayStart + 12 * 3600_000);
 
     const daySales = sales.filter(
       (sale) =>
@@ -1833,10 +1840,11 @@ export async function getDailySalesSummary(
     );
 
     return {
-      date: formatLocalDateKey(date),
-      label: date.toLocaleDateString("en-IN", {
+      date: dayBounds.dateKey,
+      label: new Date(dayStart + 12 * 3600_000).toLocaleDateString("en-IN", {
         day: "2-digit",
         month: "short",
+        timeZone: "Asia/Kolkata",
       }),
       salesCount: daySales.length,
       revenuePaise: daySales.reduce(

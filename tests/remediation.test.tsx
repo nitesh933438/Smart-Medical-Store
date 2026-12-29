@@ -8,6 +8,14 @@ import { localDb } from "../src/database/local/db";
 import { addMedicine } from "../src/database/local/medicineService";
 import { addBatch } from "../src/database/local/inventoryService";
 import { createSale } from "../src/database/local/salesService";
+import { addSupplier } from "../src/database/local/supplierService";
+import { createPurchase } from "../src/database/local/purchaseService";
+import { createSalesReturn } from "../src/database/local/salesReturnService";
+import { createPurchaseReturn } from "../src/database/local/purchaseReturnService";
+import {
+  derivePurchaseBalance,
+  deriveSaleBalance,
+} from "../src/database/local/accountingService";
 import { clearServiceAccess, setServiceAccess } from "../src/database/local/serviceAccess";
 import {
   clearAllVolatileRestrictedRecoveries,
@@ -18,6 +26,20 @@ import {
 } from "../src/database/local/restrictedRecoveryStore";
 import { SessionLockScreen } from "../src/app/SessionLockScreen";
 import { formatSignOutRecoveryMessage } from "../src/app/signOutRecovery";
+import {
+  hasExplicitSavedThemePreference,
+  readSavedThemePreference,
+  setGlobalThemePreference,
+  THEME_STORAGE_KEY,
+} from "../src/utils/theme";
+import {
+  applyPwaUpdate,
+  dismissPwaUpdate,
+  getPwaUpdateState,
+  notifyPwaNeedRefresh,
+  registerPwaUpdateHandler,
+  resetPwaUpdateStateForTests,
+} from "../src/utils/pwaUpdate";
 import type { PreparedSaleBundle, StableSaleIds } from "../src/database/local/salesService";
 
 const TENANT_ID = "tenant-remediation-test";
@@ -195,10 +217,42 @@ describe("Release defect remediation regression suite (DEF-01, DEF-02, DEF-04, D
     expect(lockedWithBlockedHtml).toContain("साइन इन बने रहें");
     expect(lockedWithBlockedHtml).not.toContain("फिर भी साइन आउट करें");
 
-    // 3. Another user / missing context returns warningOnly with structured reasonCode and renders BOTH Stay Signed In & Sign Out Anyway
-    const otherCheck = await hasBlockingPendingRecoveryForSignOut(undefined);
+    // 3a. Missing tenant/user context fails closed to prevent accidental loss of pending cloud-committed recoveries
+    const missingContextCheck = await hasBlockingPendingRecoveryForSignOut(undefined);
+    expect(missingContextCheck.blocked).toBe(true);
+    expect(missingContextCheck.warningOnly).toBe(false);
+    expect(missingContextCheck.reasonCode).toBe("RECOVERY_CONTEXT_MISSING_PENDING");
+    const missingContextMsgEn = formatSignOutRecoveryMessage(missingContextCheck, "en");
+    const lockedWithMissingContextHtml = renderToStaticMarkup(
+      <SessionLockScreen
+        user={makeFakeUser({ email: "other@example.com" })}
+        lang="en"
+        onUnlock={() => {}}
+        onSignOut={() => {}}
+        signOutPrompt={{
+          blocked: true,
+          title: "Sign-out blocked",
+          message: missingContextMsgEn,
+          stayLabel: "Stay Signed In",
+          signOutAnywayLabel: "Sign Out Anyway",
+          onStaySignedIn: () => {},
+          onConfirmSignOut: () => {},
+        }}
+      />,
+    );
+    expect(lockedWithMissingContextHtml).toContain("Stay Signed In");
+    expect(lockedWithMissingContextHtml).not.toContain("Sign Out Anyway");
+    expect(lockedWithMissingContextHtml).toContain("1 pending cloud-committed");
+
+    // 3b. Another verified non-supervisor user sees warningOnly with RECOVERY_OTHER_USER_PENDING and renders BOTH buttons
+    const otherCheck = await hasBlockingPendingRecoveryForSignOut({
+      tenantId: TENANT_ID,
+      userId: "cashier-other",
+      role: "cashier",
+    });
+    expect(otherCheck.blocked).toBe(false);
     expect(otherCheck.warningOnly).toBe(true);
-    expect(otherCheck.reasonCode).toBe("RECOVERY_CONTEXT_MISSING_PENDING");
+    expect(otherCheck.reasonCode).toBe("RECOVERY_OTHER_USER_PENDING");
     const warningMsgEn = formatSignOutRecoveryMessage(otherCheck, "en");
     const lockedWithWarningHtml = renderToStaticMarkup(
       <SessionLockScreen
@@ -219,7 +273,7 @@ describe("Release defect remediation regression suite (DEF-01, DEF-02, DEF-04, D
     );
     expect(lockedWithWarningHtml).toContain("Stay Signed In");
     expect(lockedWithWarningHtml).toContain("Sign Out Anyway");
-    expect(lockedWithWarningHtml).toContain("1 pending cloud-committed");
+    expect(lockedWithWarningHtml).toContain("1 unresolved cloud-committed");
 
     // 4. Volatile recovery overrides and blocks with RECOVERY_VOLATILE_BLOCKED
     const vol = makeFakeBundle("INV-VOL-99", PHARM_ID);
@@ -345,5 +399,331 @@ describe("Release defect remediation regression suite (DEF-01, DEF-02, DEF-04, D
     });
     expect(exactUpi.paidPaise).toBe(1050);
     expect(exactUpi.duePaise).toBe(0);
+  });
+
+  it("HIGH-04 & MED-01: settles negative/positive CGST Sec. 170 cash round-off cleanly across sales, purchases, derived balances, and returns", async () => {
+    setServiceAccess({ tenantId: TENANT_ID, userId: OWNER_ID, role: "owner" });
+
+    const med = await addMedicine({
+      tenantId: TENANT_ID,
+      name: "RoundOff Down Tablet",
+      createdBy: OWNER_ID,
+      schedule: "OTC",
+      prescriptionRequired: false,
+      gstRateBps: 0,
+      gstInclusive: false,
+    });
+    const supplier = await addSupplier({
+      tenantId: TENANT_ID,
+      name: "RoundOff Distributor",
+      phone: "9999900077",
+      createdBy: OWNER_ID,
+    });
+    await addBatch(
+      {
+        tenantId: TENANT_ID,
+        medicineId: med.id,
+        batchNumber: "RND-DOWN-B1",
+        expiryMonth: 12,
+        expiryYear: 2029,
+        mrpPaise: 1200,
+        purchasePaise: 500,
+        quantity: 20,
+      },
+      OWNER_ID,
+    );
+
+    // 1) Negative cash round-off sale: ₹10.40 settled with ₹10.00 cash -> duePaise MUST be 0
+    const negCashSale = await createSale({
+      tenantId: TENANT_ID,
+      invoiceNumber: "INV-RND-DN-CSH",
+      saleDate: Date.parse("2026-12-20"),
+      items: [{ medicineId: med.id, quantity: 1, unitPricePaise: 1040, gstRateBps: 0 }],
+      paymentMethod: "cash",
+      paidPaise: 1000,
+      createdBy: OWNER_ID,
+    });
+    expect(negCashSale.totalPaise).toBe(1040);
+    expect(negCashSale.roundOffPaise).toBe(-40);
+    expect(negCashSale.paidPaise).toBe(1000);
+    expect(negCashSale.duePaise).toBe(0);
+    expect(deriveSaleBalance(negCashSale, [], []).duePaise).toBe(0);
+
+    // Partial cash (500 on 1040) must remain partial due (540)
+    const partialCashSale = await createSale({
+      tenantId: TENANT_ID,
+      invoiceNumber: "INV-RND-PT-CSH",
+      saleDate: Date.parse("2026-12-20"),
+      items: [{ medicineId: med.id, quantity: 1, unitPricePaise: 1040, gstRateBps: 0 }],
+      paymentMethod: "cash",
+      paidPaise: 500,
+      createdBy: OWNER_ID,
+    });
+    expect(partialCashSale.duePaise).toBe(540);
+    expect(deriveSaleBalance(partialCashSale, [], []).duePaise).toBe(540);
+
+    // Non-cash UPI paying 1000 on 1040 leaves 40 due
+    const upiSale = await createSale({
+      tenantId: TENANT_ID,
+      invoiceNumber: "INV-RND-DN-UPI",
+      saleDate: Date.parse("2026-12-20"),
+      items: [{ medicineId: med.id, quantity: 1, unitPricePaise: 1040, gstRateBps: 0 }],
+      paymentMethod: "upi",
+      paidPaise: 1000,
+      createdBy: OWNER_ID,
+    });
+    expect(upiSale.duePaise).toBe(40);
+
+    // ₹0.40 (40 paise) paid 0 must keep 40 due (no free goods)
+    const subRupeeSale = await createSale({
+      tenantId: TENANT_ID,
+      invoiceNumber: "INV-RND-SUBRP",
+      saleDate: Date.parse("2026-12-20"),
+      items: [{ medicineId: med.id, quantity: 1, unitPricePaise: 40, gstRateBps: 0 }],
+      paymentMethod: "cash",
+      paidPaise: 0,
+      createdBy: OWNER_ID,
+    });
+    expect(subRupeeSale.duePaise).toBe(40);
+
+    // Sales return against negative-rounded cash sale succeeds
+    const negCashReturn = await createSalesReturn({
+      tenantId: TENANT_ID,
+      saleId: negCashSale.id,
+      returnDate: "2026-12-21",
+      items: [{ saleItemId: negCashSale.items[0].id, quantity: 1, restockable: true }],
+      refundMethod: "cash",
+      reason: "Customer returned",
+      createdBy: OWNER_ID,
+    });
+    expect(negCashReturn.totalReturnPaise).toBe(1040);
+
+    // 2) Purchase positive Sec. 170 cash round-off (₹10.50 -> ₹11.00 paid cash -> due 0)
+    const posCashPurchase = await createPurchase({
+      tenantId: TENANT_ID,
+      invoiceNumber: "PUR-RND-UP",
+      supplierId: supplier.id,
+      purchaseDate: Date.parse("2026-12-20"),
+      items: [
+        {
+          medicineId: med.id,
+          batchNumber: "PUR-RND-B1",
+          expiryMonth: 12,
+          expiryYear: 2029,
+          quantity: 1,
+          purchasePricePaise: 1050,
+          mrpPaise: 1500,
+          gstRateBps: 0,
+          gstInclusive: false,
+        },
+      ],
+      paidPaise: 1100,
+      paymentMethod: "cash",
+      createdBy: OWNER_ID,
+    });
+    expect(posCashPurchase.totalPaise).toBe(1050);
+    expect(posCashPurchase.roundOffPaise).toBe(50);
+    expect(posCashPurchase.paidPaise).toBe(1100);
+    expect(posCashPurchase.duePaise).toBe(0);
+    expect(derivePurchaseBalance(posCashPurchase, [], []).duePaise).toBe(0);
+
+    // Purchase negative Sec. 170 cash round-off (₹10.40 -> ₹10.00 paid cash -> due 0)
+    const negCashPurchase = await createPurchase({
+      tenantId: TENANT_ID,
+      invoiceNumber: "PUR-RND-DOWN",
+      supplierId: supplier.id,
+      purchaseDate: Date.parse("2026-12-20"),
+      items: [
+        {
+          medicineId: med.id,
+          batchNumber: "PUR-RND-B2",
+          expiryMonth: 12,
+          expiryYear: 2029,
+          quantity: 1,
+          purchasePricePaise: 1040,
+          mrpPaise: 1500,
+          gstRateBps: 0,
+          gstInclusive: false,
+        },
+      ],
+      paidPaise: 1000,
+      paymentMethod: "cash",
+      createdBy: OWNER_ID,
+    });
+    expect(negCashPurchase.totalPaise).toBe(1040);
+    expect(negCashPurchase.roundOffPaise).toBe(-40);
+    expect(negCashPurchase.paidPaise).toBe(1000);
+    expect(negCashPurchase.duePaise).toBe(0);
+    expect(derivePurchaseBalance(negCashPurchase, [], []).duePaise).toBe(0);
+
+    // Non-cash (UPI) rounded-up purchase overpayment rejected
+    await expect(
+      createPurchase({
+        tenantId: TENANT_ID,
+        invoiceNumber: "PUR-RND-UPI-BAD",
+        supplierId: supplier.id,
+        purchaseDate: Date.parse("2026-12-20"),
+        items: [
+          {
+            medicineId: med.id,
+            batchNumber: "PUR-RND-B3",
+            expiryMonth: 12,
+            expiryYear: 2029,
+            quantity: 1,
+            purchasePricePaise: 1050,
+            mrpPaise: 1500,
+            gstRateBps: 0,
+            gstInclusive: false,
+          },
+        ],
+        paidPaise: 1100,
+        paymentMethod: "upi",
+        createdBy: OWNER_ID,
+      }),
+    ).rejects.toThrow(/invalid purchase total/i);
+
+    // Purchase return against rounded cash purchase succeeds
+    const negCashPurReturn = await createPurchaseReturn({
+      tenantId: TENANT_ID,
+      purchaseId: negCashPurchase.id,
+      returnDate: "2026-12-21",
+      items: [{ purchaseItemId: negCashPurchase.items[0].id, quantity: 1 }],
+      reason: "Damaged pack",
+      createdBy: OWNER_ID,
+    });
+    expect(negCashPurReturn.totalReturnPaise).toBe(1040);
+  });
+
+  it("OBS-02: SessionLockScreen renders localized offline notice in EN and HI without bypassing Firebase re-auth", () => {
+    const navigatorDescriptor = Object.getOwnPropertyDescriptor(
+      globalThis.navigator,
+      "onLine",
+    );
+    try {
+      Object.defineProperty(globalThis.navigator, "onLine", {
+        configurable: true,
+        get: () => false,
+      });
+
+      const user = makeFakeUser({ email: "cashier@example.com" });
+      const enOfflineHtml = renderToStaticMarkup(
+        <SessionLockScreen
+          user={user}
+          lang="en"
+          onUnlock={() => {}}
+          onSignOut={() => {}}
+        />,
+      );
+      const hiOfflineHtml = renderToStaticMarkup(
+        <SessionLockScreen
+          user={user}
+          lang="hi"
+          onUnlock={() => {}}
+          onSignOut={() => {}}
+        />,
+      );
+
+      expect(enOfflineHtml).toContain("Offline");
+      expect(enOfflineHtml).toContain("Internet access is required");
+      expect(enOfflineHtml).toContain("Sign out and switch account");
+      expect(hiOfflineHtml).toContain("ऑफ़लाइन");
+      expect(hiOfflineHtml).toContain("इंटरनेट");
+      expect(hiOfflineHtml).toContain("खाता बदलें");
+    } finally {
+      if (navigatorDescriptor) {
+        Object.defineProperty(globalThis.navigator, "onLine", navigatorDescriptor);
+      }
+    }
+  });
+
+  it("MED-02: respects explicit saved local theme preference over cloud/store defaults", () => {
+    const store = new Map<string, string>();
+    const originalStorageDescriptor = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "localStorage",
+    );
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          store.set(key, String(value));
+        },
+        removeItem: (key: string) => {
+          store.delete(key);
+        },
+      },
+    });
+
+    try {
+      expect(hasExplicitSavedThemePreference()).toBe(false);
+      expect(readSavedThemePreference()).toBe("system");
+
+      setGlobalThemePreference("dark");
+      expect(hasExplicitSavedThemePreference()).toBe(true);
+      expect(readSavedThemePreference()).toBe("dark");
+      expect(store.get(THEME_STORAGE_KEY)).toBe("dark");
+
+      setGlobalThemePreference("light");
+      expect(hasExplicitSavedThemePreference()).toBe(true);
+      expect(readSavedThemePreference()).toBe("light");
+
+      // Corrupt or invalid localStorage values do not count as an explicit preference
+      store.set(THEME_STORAGE_KEY, "neon");
+      expect(hasExplicitSavedThemePreference()).toBe(false);
+      expect(readSavedThemePreference()).toBe("system");
+    } finally {
+      if (originalStorageDescriptor) {
+        Object.defineProperty(globalThis, "localStorage", originalStorageDescriptor);
+      } else {
+        delete (globalThis as Record<string, unknown>).localStorage;
+      }
+    }
+  });
+
+  it("LOW-02: pwaUpdate coordinator prompts before applying update and recovers on failure", async () => {
+    resetPwaUpdateStateForTests();
+    expect(getPwaUpdateState()).toEqual({
+      updateAvailable: false,
+      refreshing: false,
+    });
+
+    let invokedReloadFlag: boolean | undefined;
+    registerPwaUpdateHandler(async (reloadPage) => {
+      invokedReloadFlag = reloadPage;
+    });
+
+    notifyPwaNeedRefresh();
+    expect(getPwaUpdateState()).toEqual({
+      updateAvailable: true,
+      refreshing: false,
+    });
+
+    dismissPwaUpdate();
+    expect(getPwaUpdateState()).toEqual({
+      updateAvailable: false,
+      refreshing: false,
+    });
+    expect(invokedReloadFlag).toBeUndefined();
+
+    notifyPwaNeedRefresh();
+    await applyPwaUpdate();
+    expect(invokedReloadFlag).toBe(true);
+    expect(getPwaUpdateState()).toEqual({
+      updateAvailable: true,
+      refreshing: true,
+    });
+
+    resetPwaUpdateStateForTests();
+    registerPwaUpdateHandler(async () => {
+      throw new Error("Activation aborted");
+    });
+    notifyPwaNeedRefresh();
+    await expect(applyPwaUpdate()).rejects.toThrow("Activation aborted");
+    expect(getPwaUpdateState()).toEqual({
+      updateAvailable: true,
+      refreshing: false,
+    });
+    resetPwaUpdateStateForTests();
   });
 });

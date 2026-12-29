@@ -26,7 +26,7 @@ import type { AuditLogRecord } from "../../types/domain";
 
 export const BACKUP_FORMAT = "smart-medical-store-backup";
 export const BACKUP_VERSION = 5;
-export const BACKUP_DB_VERSION = 15;
+export const BACKUP_DB_VERSION = 16;
 export const MAX_BACKUP_JSON_BYTES = 50 * 1024 * 1024; // 50 MB safety cap
 
 export const BACKUP_TABLES = [
@@ -695,6 +695,16 @@ export function parseStoreBackup(
     throw new Error("Backup version is not supported.");
   }
 
+  const isSupportedDbVersion = (value: unknown): value is number =>
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= BACKUP_DB_VERSION;
+
+  if (parsed.dbVersion !== undefined && !isSupportedDbVersion(parsed.dbVersion)) {
+    throw new Error("Backup database version is not supported.");
+  }
+
   if (parsed.tenantId !== currentTenantId) {
     throw new Error(
       "This backup belongs to another store. Restore is not allowed.",
@@ -713,6 +723,21 @@ export function parseStoreBackup(
     ) {
       throw new Error(
         "Backup manifest schema version does not match header schema version.",
+      );
+    }
+    if (
+      parsed.manifest.dbVersion !== undefined &&
+      !isSupportedDbVersion(parsed.manifest.dbVersion)
+    ) {
+      throw new Error("Backup database version is not supported.");
+    }
+    if (
+      typeof parsed.dbVersion === "number" &&
+      typeof parsed.manifest.dbVersion === "number" &&
+      parsed.manifest.dbVersion !== parsed.dbVersion
+    ) {
+      throw new Error(
+        "Backup manifest database version does not match header database version.",
       );
     }
   }

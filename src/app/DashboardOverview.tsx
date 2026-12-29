@@ -20,12 +20,14 @@ import {
   getBatches,
   getInventorySummary,
 } from "../database/local/inventoryService";
+import { isBatchExpired } from "../database/local/complianceService";
 import { getAuditLogs } from "../database/local/auditService";
 import { getMedicines } from "../database/local/medicineService";
-import { useStoreAccess } from "./AccessGate";
+import { useStoreAccess } from "./storeAccessContext";
 import { canAccessPage } from "./permissions";
 import type { AuditLogRecord } from "../types/domain";
 import type { AppLang } from "../utils/i18n";
+import { getIstDayBoundsMs } from "../utils/format";
 import { DASHBOARD_DICT } from "../utils/i18nCore";
 import { useModuleT } from "../utils/useAppLang";
 import { logAndLocalizeError } from "../utils/errorLocalization";
@@ -95,6 +97,7 @@ function formatDate(timestamp: number, lang: AppLang) {
     month: "short",
     hour: "2-digit",
     minute: "2-digit",
+    timeZone: "Asia/Kolkata",
   }).format(new Date(timestamp));
 }
 
@@ -155,19 +158,7 @@ export default function DashboardOverview({ tenantId }: Props) {
         canViewSales ? getDailySalesSummary(tenantId, 7) : Promise.resolve([]),
       ]);
 
-      const now = new Date();
-
-      const startOfDay = new Date(
-        now.getFullYear(),
-        now.getMonth(),
-        now.getDate(),
-      ).getTime();
-
-      const endOfDay = new Date(
-        now.getFullYear(),
-        now.getMonth(),
-        now.getDate() + 1,
-      ).getTime();
+      const { startMs: startOfDay, endMs: endOfDay } = getIstDayBoundsMs();
 
       const todaySales = sales.filter(
         (sale) =>
@@ -176,17 +167,10 @@ export default function DashboardOverview({ tenantId }: Props) {
           sale.saleDate < endOfDay,
       );
 
-      const currentMonth = now.getMonth() + 1;
-      const currentYear = now.getFullYear();
-
-      const usableStock = batches.filter((batch) => {
-        const notExpired =
-          batch.expiryYear > currentYear ||
-          (batch.expiryYear === currentYear &&
-            batch.expiryMonth >= currentMonth);
-
-        return notExpired && batch.quantity > 0;
-      });
+      const nowMs = Date.now();
+      const usableStock = batches.filter(
+        (batch) => !isBatchExpired(batch, nowMs) && batch.quantity > 0,
+      );
 
       const stockByMedicine = new Map<string, number>();
 
@@ -274,12 +258,17 @@ export default function DashboardOverview({ tenantId }: Props) {
         setLoading(false);
       }
     }
-  }, [tenantId, role, tx]);
+  }, [tenantId, role, lang, tx]);
 
   useEffect(() => {
     mounted.current = true;
+    let cancelled = false;
 
-    void loadDashboard();
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadDashboard();
+      }
+    });
 
     const refreshInterval = window.setInterval(() => {
       void loadDashboard();
@@ -292,6 +281,7 @@ export default function DashboardOverview({ tenantId }: Props) {
     window.addEventListener("focus", handleFocus);
 
     return () => {
+      cancelled = true;
       mounted.current = false;
       window.clearInterval(refreshInterval);
       window.removeEventListener("focus", handleFocus);

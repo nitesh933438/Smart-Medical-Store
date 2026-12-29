@@ -1,7 +1,7 @@
-# Smart Medical Store — Final Independent Release Readiness Audit & DEF-01..DEF-05 Remediation Report
+# Smart Medical Store — Final Independent Release Readiness Audit, DEF-01..DEF-05 & OBS-01..OBS-10 Remediation Report
 
 **Audit & Remediation Date:** 2026-12-27  
-**Executive Release Decision:** **NO-GO (HOLD FOR EXTERNAL JDK 21 EMULATOR CI & MANUAL QA)** — all 5 confirmed code/rules defects (`DEF-01`–`DEF-05`) are now remediated and covered by unit/SSR/rules regression tests (`16/16` test files, `131/131` unit tests PASS); **however**, `tests/firestore.rules.test.ts` (including new `DEF-01` and `DEF-04` rules tests) remains **`BLOCKED`** locally because Java/JDK 21 is not installed (`java: not found`), and real-device/browser manual QA remains unexecuted.  
+**Executive Release Decision:** **NO-GO (HOLD FOR EXTERNAL JDK 21 EMULATOR CI & MANUAL QA)** — all 5 confirmed defects (`DEF-01`–`DEF-05`) and all remaining hardening items (`OBS-01`–`OBS-10`, with `OBS-03` already fixed and verified) are now remediated in source and pass all local automated checks (`16/16` test files, `137/137` tests PASS; `0` TypeScript errors; `0` ESLint errors and `0` warnings; `0` >500 kB Vite chunk warnings; `bun run audit:check` PASS). **However**, `tests/firestore.rules.test.ts` remains **`BLOCKED`** locally because Java/JDK 21 is absent (`which java` returned empty), and real-device/browser manual QA remains unexecuted.  
 **Production Firebase (`smart-medical-store-33f28`):** Untouched. `.firebaserc` default remains `demo-smart-medical-store`.  
 **Package Manager:** Bun (`bun.lock`) exclusively; zero new dependencies or forced dependency overrides added; zero paid services introduced.  
 **Git Push / Firebase Deploy / Index Deploy / Publish:** None performed.
@@ -12,11 +12,11 @@
 
 **NO-GO (HOLD FOR EXTERNAL CI & MANUAL QA).**
 
-All five confirmed defects (`DEF-01`–`DEF-05`) from the independent end-to-end audit have been remediated cleanly with minimal, targeted changes and regression tests, without weakening Firestore security rules or bypassing RBAC permissions:
-- Local unit/SSR/parity/localization/security suites pass (`16/16` files, `131/131` tests).
-- `bun run audit:check`, `bun run typecheck`, `lint_applet` (`0` errors, `52` warnings), `bun run build`, and `compile_applet` all pass.
+All five confirmed defects (`DEF-01`–`DEF-05`) and all ten hardening observations (`OBS-01`–`OBS-10`) have been verified against actual source code, remediated without weakening Firestore security rules or bypassing RBAC permissions, and verified by regression suites:
+- Local unit/SSR/parity/localization/security suites pass (`16/16` files, `137/137` tests).
+- `bun run audit:check`, `bun run typecheck`, `bun run lint` (`0` errors, `0` warnings), `lint_applet`, `bun run build` (`0` chunk-size warnings, `79` unique precache entries / `3005.83 KiB`), and `compile_applet` all pass.
 - **External release blockers still open:**
-  1. **Firestore Emulator rules suite (`BLOCKED`):** Local container lacks Java/JDK 21 (`which java` returned empty). Run `.github/workflows/security-tests.yml` (`workflow_dispatch:`) in GitHub Actions under Temurin JDK 21 to verify `tests/firestore.rules.test.ts` (including the `DEF-01`, `DEF-03`, and `DEF-04` emulator test cases under unified `demo-smart-medical-store` single-project mode).
+  1. **Firestore Emulator rules suite (`BLOCKED`):** Local container lacks Java/JDK 21 (`which java` returned empty). Run `.github/workflows/security-tests.yml` (now triggered automatically on `push`/`pull_request` for `main`, `master`, `release/**`, plus `workflow_dispatch`) in GitHub Actions under Temurin JDK 21 to verify `tests/firestore.rules.test.ts` (including `DEF-01`, `DEF-03`, `DEF-04`, `OBS-04`, and `OBS-07` IST rules updates under `demo-smart-medical-store`).
   2. **Manual real-device/browser QA (`BLOCKED`):** Execute §7 manual QA checklist on staging before approving production.
 
 ---
@@ -33,71 +33,74 @@ All five confirmed defects (`DEF-01`–`DEF-05`) from the independent end-to-end
 
 ---
 
-## 3. Classification of `OBS-01` through `OBS-10`
+## 3. Verification & Remediation of `OBS-01` through `OBS-10`
 
-| ID | Description | Classification | Notes |
-|---|---|---|---|
-| **OBS-01** | `sessionLocked` is in-memory React state only; reloading (`F5`) bypasses the lock screen under Firebase Auth persistence. | **Accepted documented limitation** | Hardening requires server-verified lock cookies or `browserSessionPersistence`, changing session UX. |
-| **OBS-02** | `SessionLockScreen` relies on Firebase network re-auth (`reauthenticateWithCredential` / `reauthenticateWithPopup`); offline terminals cannot unlock without signing out. | **Accepted documented limitation** | Avoids storing local passcode hashes/secrets in browser storage. |
-| **OBS-03** | Standalone `syncEngine.ts` previously relied on caller `shouldContinue` for role-downgrade detection (unlike `inboundSync.ts:557`). | **Confirmed defect requiring correction — FIXED** | Closed directly inside `DEF-03`: `syncEngine.ts` now checks `if (effectiveRole && access.role !== effectiveRole)` on every loop iteration, verified by `tests/syncScheduler.test.ts`. |
-| **OBS-04** | `auditLogs` allows `owner`/`manager` to sync offline member-created immutable audit logs. | **Accepted documented limitation** | Intentional for offline audit preservation; non-owner/manager spoofing is denied by rules and tested in `tests/firestore.rules.test.ts:4536-4561` (pending JDK 21 CI). |
-| **OBS-05** | `BACKUP_DB_VERSION = 15` (`backupService.ts:29`) vs Dexie `version(16)` (`db.ts:349`). | **Separate future improvement** | Intentionally excludes device-local `syncCheckpoints`/`syncConflicts` from store backups; clarify constant/comment later. |
-| **OBS-06** | `vite build` warns `vendor-firebase` (`587.59 kB`) and `index` (`957.75 kB`) exceed `500 kB`. | **Separate future improvement** | Performance/code-splitting optimization; non-blocking for functional security. |
-| **OBS-07** | `isBatchSellable` evaluates expiry month in UTC (`firestore.rules:322-323`) vs local device time (`complianceService.ts:135-140`). | **Accepted documented limitation** | Up to 5h30m IST month-boundary skew; server-side rule remains authoritative. |
-| **OBS-08** | `canRoleSyncOperation()` returns `true` when `!role` solely for isolated unit tests (`syncEngine.ts:157`). | **Separate future improvement** | Update isolated test callers to always pass explicit `actorRole`, then fail closed on missing role. |
-| **OBS-09** | `lint_applet` exits `0` with `0` errors and `52` warnings (`react-hooks/*`, `exhaustive-deps`). | **Separate future improvement** | Code-hygiene cleanup across unrelated UI components; **0 new warnings** introduced by this remediation. |
-| **OBS-10** | `.github/workflows/security-tests.yml:6` is manual-only (`workflow_dispatch:`). | **Separate future improvement** | Enable PR/push triggers once CI budget and JDK 21 run stability are confirmed. |
+| ID | Verification Status | Fix / Action Implemented | Key Files | Regression Coverage |
+|---|---|---|---|---|
+| **OBS-01** | **Confirmed** — Fixed | Persisted non-secret session lock metadata (`{ locked: true, userId, tenantId, role, lockedAt }`) in `localStorage` (`src/utils/sessionLock.ts`), restored synchronously on `onAuthStateChanged` before clearing `checking`, synced cross-tab via `storage` events, and cleared cleanly on unlock, sign-out, or user/tenant/role mismatch without storing passwords or tokens. | `src/utils/sessionLock.ts`, `src/app/AuthGate.tsx`, `src/app/AccessGate.tsx`, `src/app/authActionsContext.ts`, `src/app/storeAccessContext.ts` | `tests/sessionLock.test.ts` (`OBS-01` reload persistence, zero secrets, user/tenant/role binding, unlock/sign-out clear, malformed JSON). |
+| **OBS-02** | **Confirmed** — Fixed | Added live offline status detection (`navigator.onLine` + `online`/`offline` events) and `auth/network-request-failed` handling to `SessionLockScreen.tsx` with localized EN/HI guidance while keeping Firebase re-authentication strictly fail-closed. | `src/app/SessionLockScreen.tsx`, `src/utils/i18n.ts` | `tests/remediation.test.tsx` (`OBS-02: SessionLockScreen renders localized offline notice in EN and HI without bypassing Firebase re-auth`). |
+| **OBS-03** | **Already Fixed** — Verified | Already resolved in `src/database/cloud/syncEngine.ts` (`effectiveRole` mid-run downgrade guard inside loop) and covered in `tests/syncScheduler.test.ts`. | `src/database/cloud/syncEngine.ts`, `tests/syncScheduler.test.ts` | `tests/syncScheduler.test.ts` (role-downgrade loop stop). |
+| **OBS-04** | **Confirmed** — Fixed | Tightened `match /auditLogs/{documentId}` `allow create:` in `firestore.rules` from `isMember(tenantId)` to `hasRole(tenantId, ["owner", "manager", "pharmacist", "cashier", "accountant"])` (blocking `staff` while preserving `performedBy == uid` and existing member checks for offline operational audit sync). | `firestore.rules` | `tests/firestore.rules.test.ts` (`OBS-04` blocks `staff` auditLog create/read and `performedBy` spoofing — **BLOCKED** locally awaiting JDK 21 CI). |
+| **OBS-05** | **Confirmed** — Fixed | Aligned `BACKUP_DB_VERSION = 16` in `src/database/local/backupService.ts` with Dexie `v16` (`db.ts`), added strict validation rejecting invalid/negative/future (`> 16`) `dbVersion` and header/manifest mismatches, preserved legacy `schemaVersion` `1..5` (`dbVersion <= 16`) restores, and registered EN/HI error entries in `src/utils/i18nErrorsExactA.ts`. | `src/database/local/backupService.ts`, `src/utils/i18nErrorsExactA.ts`, `docs/PHASE-4-BACKUP-RESTORE.md` | `tests/phase4.test.ts` (`OBS-05: exports dbVersion 16 aligned with Dexie v16, preserves legacy <=16 restores, and rejects future/invalid dbVersions`). |
+| **OBS-06** | **Confirmed** — Fixed | Extracted `AuthenticatedWorkspace` (`src/app/AuthenticatedWorkspace.tsx`) behind `React.lazy` in `src/app/App.tsx`, dynamically imported `reconcileCommittedRestrictedSaleBundle`, removed redundant CSS imports, and split `vendor-firebase` into `vendor-firebase-app`, `vendor-firebase-auth`, and `vendor-firebase-firestore` in `vite.config.ts`. Eliminated all `>500 kB` chunk warnings (`index`: `957.75 kB` -> `298.66 kB`). | `src/app/AuthenticatedWorkspace.tsx`, `src/app/App.tsx`, `src/app/StaffPage.tsx`, `vite.config.ts` | `bun run build` (`0` chunk warnings); `tests/phase5.test.tsx`. |
+| **OBS-07** | **Confirmed** — Fixed | Standardized batch expiry comparisons on IST (`UTC+05:30`) in both client services (`getIstDateParts`, `formatIstDateKey`, `getIstEndOfMonthMs` in `complianceService.ts`, `inventoryService.ts`, `financialReportsService.ts`) and `firestore.rules` (`nowIst()`, `todayInt()`, `isBatchSellable()`). | `src/database/local/complianceService.ts`, `src/database/local/inventoryService.ts`, `src/database/local/financialReportsService.ts`, `firestore.rules` | `tests/phase3.test.ts` (`OBS-07` IST Dec 31 boundary + leap-year checks + `getInventorySummary` + `getFefoBatches`); `firestore.rules` pending JDK 21 CI. |
+| **OBS-08** | **Confirmed** — Fixed | Made `canRoleSyncOperation()` in `src/database/cloud/syncEngine.ts` fail closed (`false`) for `null`, `undefined`, `"staff"`, `"super_admin"`, or unknown roles, and ensured zero cloud writes occur when actor role/session is absent. | `src/database/cloud/syncEngine.ts` | `tests/syncScheduler.test.ts` (`OBS-08: canRoleSyncOperation and syncPendingOperations fail closed on missing, unknown, staff, and super_admin roles`). |
+| **OBS-09** | **Confirmed** — Fixed | Extracted CSV helpers to `src/app/reportsCsv.ts` and resolved all 52 baseline ESLint warnings (`react-hooks/*`, `exhaustive-deps`) across 22 workspace components cleanly without any `eslint-disable` comments. | `src/app/reportsCsv.ts`, `src/app/*.tsx` (22 components) | `bun run lint` (`0` errors, `0` warnings). |
+| **OBS-10** | **Confirmed** — Fixed | Added automatic `push` and `pull_request` triggers for `main`, `master`, and `release/**` alongside `workflow_dispatch` in `.github/workflows/security-tests.yml` while keeping JDK 21, `bun.lock` check, `audit:check`, build, and Firestore Emulator execution intact. | `.github/workflows/security-tests.yml`, `README.md` | Verified workflow YAML structure (`permissions: contents: read`, JDK 21, `demo-smart-medical-store`). |
 
 ---
 
-## 4. Verification Matrix Status (Post-Remediation)
+## 4. Verification Matrix Status (Post-OBS-01..OBS-10 Remediation)
 
 | # | Inspection Area | Status | Notes |
 |---|---|---|---|
-| 1 | Modules, routes, navigation, buttons, forms, dialogs & workflows | **PARTIAL** | `DEF-01` and `DEF-02` fixed + unit/SSR tested; real-browser manual walkthrough remains `BLOCKED`. |
-| 2 | Six store roles + `super_admin` permissions & negative authz | **PARTIAL** | `DEF-03` fixed + unit/RBAC/sync tested; JDK 21 emulator rules suite remains `BLOCKED`. |
-| 3 | Auth, store registration, approval, suspension & recovery flows | **PARTIAL** | `DEF-01` and `DEF-02` fixed + unit/SSR tested; staging smoke test remains `BLOCKED`. |
-| 4 | Offline IndexedDB, outbound/inbound sync, cancellation, retries & conflicts | **PARTIAL** | `DEF-03` + `OBS-03` fixed + unit tested; live 2-device emulator drill remains `BLOCKED`. |
+| 1 | Modules, routes, navigation, buttons, forms, dialogs & workflows | **PARTIAL** | `DEF-01`–`DEF-02`, `OBS-01`–`OBS-02`, `OBS-06`, `OBS-09` fixed + tested; real-browser manual walkthrough remains `BLOCKED`. |
+| 2 | Six store roles + `super_admin` permissions & negative authz | **PARTIAL** | `DEF-03`, `OBS-04`, `OBS-08` fixed + unit/RBAC/sync tested; JDK 21 emulator rules suite remains `BLOCKED`. |
+| 3 | Auth, store registration, approval, suspension & recovery flows | **PARTIAL** | `DEF-01`, `DEF-02`, `OBS-01`, `OBS-02` fixed + unit/SSR tested; staging smoke test remains `BLOCKED`. |
+| 4 | Offline IndexedDB, outbound/inbound sync, cancellation, retries & conflicts | **PARTIAL** | `DEF-03`, `OBS-03`, `OBS-08` fixed + unit tested; live 2-device emulator drill remains `BLOCKED`. |
 | 5 | Financial integrity, immutable records, payment allocations & accounting | **PARTIAL** | `DEF-04` fixed + unit tested; JDK 21 emulator rules verification of `DEF-04` remains `BLOCKED`. |
-| 6 | Pharmacy compliance, GST, FEFO, batch/expiry & audit trails | **PASS** *(with `OBS-07`)* | `retentionYears` (`H:2, H1:3, X:2`) match rules; `tests/phase3.test.ts` `22/22` PASS. |
-| 7 | Backup/restore, shared-device lock, sign-out & tenant isolation | **PASS** *(with `OBS-01`, `OBS-02`)* | `DEF-02` fixed + SSR/recovery tests PASS; `OBS-01` & `OBS-02` accepted documented limitations. |
-| 8 | Hindi/English translation coverage & localized error boundaries | **PASS** | `DEF-05` fixed; `tests/i18nParity.test.ts` (`5/5` PASS) + `tests/errorLocalization.test.ts` (`6/6` PASS) + `tests/remediation.test.tsx` (`3/3` PASS). |
-| 9 | Responsive layouts, accessibility, themes & PWA caching | **PARTIAL** | `useAccessibleDialog`, themes, and PWA precache verified (`58 entries (2977.94 KiB)`); real-device/screen-reader QA remains `BLOCKED`. |
-| 10 | Firestore rules, indexes, emulator tests & GitHub Actions CI | **BLOCKED** | `DEF-01` & `DEF-04` rule updates and regression tests written; JDK 21 absent locally (`java: not found`). |
+| 6 | Pharmacy compliance, GST, FEFO, batch/expiry & audit trails | **PARTIAL** | `OBS-07` IST alignment fixed + `tests/phase3.test.ts` PASS; server-side IST `isBatchSellable` pending JDK 21 CI. |
+| 7 | Backup/restore, shared-device lock, sign-out & tenant isolation | **PASS** *(unit/SSR)* | `DEF-02`, `OBS-01`, `OBS-02`, `OBS-05` fixed + tested; multi-tab/offline physical QA remains `BLOCKED`. |
+| 8 | Hindi/English translation coverage & localized error boundaries | **PASS** | `tests/i18nParity.test.ts`, `tests/errorLocalization.test.ts`, `tests/remediation.test.tsx` all PASS. |
+| 9 | Responsive layouts, accessibility, themes & PWA caching | **PARTIAL** | `0` chunk warnings; `79` unique precache entries; `NetworkOnly` preserved; real-device/screen-reader QA remains `BLOCKED`. |
+| 10 | Firestore rules, indexes, emulator tests & GitHub Actions CI | **BLOCKED** | `OBS-04`, `OBS-07`, `OBS-10` updated; JDK 21 absent locally (`which java` empty); automatic CI configured in `.github/workflows/security-tests.yml`. |
 
 ---
 
-## 5. Fresh Automated Verification Results (Post-CI-Hardening Run, 2026-12-27)
+## 5. Fresh Automated Verification Results (Final Post-Remediation Run, 2026-12-27)
 
-All checks below were executed freshly against the exact current source after hardening `tests/firestore.rules.test.ts` (unifying `PROJECT_ID` to `demo-smart-medical-store`, fixing `ownerId` in `DEF-01` fixtures, and adding the `DEF-03` pharmacist negative authorization suite):
+All checks below were executed freshly against the exact final source after completing `OBS-01`–`OBS-10`:
 
 | Check | Command / Tool | Exit Code | Result |
 |---|---|---:|---|
 | Dependency Audit Policy Gate | `bun run audit:check` | `0` | **PASS** — `0` production vulnerabilities; 3 approved dev/build-only moderate exceptions (`glob:1250742`/`GHSA-3g3m-2fjr-6pw4`, `minimatch:1244623`/`GHSA-g3hv-75wg-m249`, `minimatch:1251034`/`GHSA-c859-jr93-m5j4`), all expiring `2027-03-27` |
-| Unit & Regression Tests | `bun run test` | `0` | **PASS** — **16/16 test files, 131/131 tests** (`14.86s`; includes `tests/remediation.test.tsx` `3/3`, `tests/syncScheduler.test.ts` `9/9`, `tests/rbacMatrix.test.ts` `5/5`, `tests/i18nParity.test.ts` `5/5`, `tests/errorLocalization.test.ts` `6/6`) |
+| Unit & Regression Tests | `bun run test` | `0` | **PASS** — **16/16 test files, 137/137 tests** (`tests/sessionLock.test.ts`, `tests/remediation.test.tsx`, `tests/syncScheduler.test.ts`, `tests/rbacMatrix.test.ts`, `tests/phase3.test.ts`, `tests/phase4.test.ts`, `tests/phase5.test.tsx`, `tests/i18nParity.test.ts`, `tests/errorLocalization.test.ts`, etc.) |
 | TypeScript Typecheck | `bun run typecheck` | `0` | **PASS** — `0` errors |
-| ESLint Check | `lint_applet` | `0` | **PASS** — **`0` errors, `52` warnings** (0 new warnings introduced) |
-| Production Build + PWA | `bun run build` | `0` | **PASS** — `vite v6.4.6` built in `9.13s`; `precache 58 entries (2977.94 KiB)`; chunk warnings on `vendor-firebase` (`587.59 kB` / `140.33 kB` gzip) and `index` (`957.75 kB` / `244.99 kB` gzip) |
+| ESLint Check | `bun run lint` & `lint_applet` | `0` | **PASS** — **`0` errors, `0` warnings** (down from `52` warnings) |
+| Production Build + PWA | `bun run build` | `0` | **PASS** — `vite v6.4.6` built in `9.54s`; **`0` >500 kB chunk warnings**; `precache 79 entries (3005.83 KiB)` with `79` unique URLs (`0` duplicates) and `NetworkOnly` preserved (`2` routes) |
 | Applet Compile Check | `compile_applet` | — | **PASS** — build succeeded |
 | Firestore Emulator Rules Tests | `bun run test:rules:ci` | — | **BLOCKED** — local container lacks Java/JDK 21 (`which java` returned empty) |
 
-### 5.1 Lockfile & Dependencies Integrity Verification
+### 5.1 Bundle Size Comparison (`vite build`)
+
+| Chunk | Before | After | Delta |
+|---|---|---|---|
+| `index` (main entry JS) | `957.75 kB` (gzip `244.99 kB`) | **`298.66 kB`** (gzip `66.54 kB`) | **`-68.8%`** (warning eliminated) |
+| `vendor-firebase` | `587.59 kB` (gzip `140.33 kB`) | Split: `app` `0.70 kB`, `auth` `175.13 kB` (gzip `36.90 kB`), `firestore` `411.88 kB` (gzip `103.55 kB`) | All sub-chunks `< 500 kB` (warning eliminated) |
+| `vendor-react` | `9.93 kB` | `402.43 kB` (gzip `121.21 kB`) | Properly isolates React 19 + ReactDOM from `index` |
+| `AuthenticatedWorkspace` | Bundled in `index` | Lazy chunk `71.52 kB` (gzip `12.93 kB`) | Loaded after auth gate |
+| `SuperAdminDashboard` | Lazy chunk | `99.22 kB` (gzip `12.48 kB`) | Isolated from store session |
+
+### 5.2 Lockfile & Dependencies Integrity Verification
 
 - **`package.json` & `bun.lock` integrity:** Unchanged (`package-lock.json` absent):
   - `package.json`: SHA-256 `5a976ca5933503fdb2155ecdae86d2f85f41372665e0358c42dd8af0ce059aaf`
   - `bun.lock`: SHA-256 `27ec9f4ccaca9db50623b12c356e1fda839a160a56d5dbb2fd1f97e7ceb16721`
 
-### 5.2 GitHub Actions Emulator CI Hardening (`.github/workflows/security-tests.yml`, `firebase.json`, `tests/firestore.rules.test.ts`)
+### 5.3 GitHub Actions Emulator CI Hardening (`.github/workflows/security-tests.yml`, `firebase.json`, `tests/firestore.rules.test.ts`)
 
-- **Project ID unification (`singleProjectMode: true`):** `tests/firestore.rules.test.ts:36-39` now resolves `PROJECT_ID` as `process.env.GCLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID || "demo-smart-medical-store"`, matching `.firebaserc` (`default: "demo-smart-medical-store"`), `.github/workflows/security-tests.yml:85` (`--project demo-smart-medical-store`), and `firebase.json:34` (`"singleProjectMode": true`).
-- **Workflow config preserved:** `.github/workflows/security-tests.yml` keeps manual `workflow_dispatch:`, Temurin **JDK 21** (`actions/setup-java@v4`), Node `22`, Bun `1.4.5`, global `firebase-tools@15.39.0`, and `firebase emulators:exec --project demo-smart-medical-store --only auth,firestore "bun run test:rules:ci"` (auto start/shutdown of Auth port `9099` and Firestore port `8080`).
-- **DEF-01, DEF-03, DEF-04 emulator test coverage in `tests/firestore.rules.test.ts`:**
-  - **DEF-01:** `DEF-01: enforces optional validated GSTIN on settings/general create and update` (lines `4582-4722`; seeded tenant docs now use canonical `ownerId` field).
-  - **DEF-03:** `DEF-03: denies pharmacist read and create on paymentLedger and paymentAllocations while preserving owner, manager, and accountant access` (lines `4873-5064`; explicitly asserts `pharmacist` `getDoc`/`getDocs` and `setDoc` failures on both customer and supplier records in `paymentLedger` and `paymentAllocations`, while asserting `owner`, `manager`, and `accountant` reads and creates succeed).
-  - **DEF-04:** `DEF-04: validates bounded CGST Sec. 170 rounded cash sale settlement and rejects manipulation or non-cash overpayment` (lines `4724-4871`).
-- **Readiness assessment:** Static CI + emulator configuration is consistent end-to-end with zero project ID mismatch; live execution in GitHub Actions under JDK 21 (`workflow_dispatch:`) remains required before release sign-off.
-
-
+- **Project ID unification (`singleProjectMode: true`):** `tests/firestore.rules.test.ts` resolves `PROJECT_ID` as `process.env.GCLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID || "demo-smart-medical-store"`, matching `.firebaserc` (`default: "demo-smart-medical-store"`), `.github/workflows/security-tests.yml` (`--project demo-smart-medical-store`), and `firebase.json` (`"singleProjectMode": true`).
+- **Automatic & manual CI triggers (`OBS-10`):** `.github/workflows/security-tests.yml` now triggers on `push` and `pull_request` for `main`, `master`, and `release/**`, plus `workflow_dispatch`, using Temurin **JDK 21**, Node `22`, Bun `1.4.5`, global `firebase-tools@15.39.0`, and `firebase emulators:exec --project demo-smart-medical-store --only auth,firestore "bun run test:rules:ci"`.
 
 ---
 
@@ -114,9 +117,9 @@ All checks below were executed freshly against the exact current source after ha
 
 ## 7. Remaining Manual QA Checklist & External Blockers
 
-- [ ] **GitHub Actions JDK 21 Emulator Run (`BLOCKED`):** Dispatch `.github/workflows/security-tests.yml` (`workflow_dispatch:`) on the remediated commit and confirm all steps exit `0`, including full `tests/firestore.rules.test.ts` (specifically verifying the new `DEF-01` and `DEF-04` rule tests under Auth + Firestore Emulators).
+- [ ] **GitHub Actions JDK 21 Emulator Run (`BLOCKED`):** Verify green CI run of `.github/workflows/security-tests.yml` on the remediated commit and confirm full `tests/firestore.rules.test.ts` pass (including `DEF-01`, `DEF-03`, `DEF-04`, `OBS-04`, and `OBS-07` rules tests under Auth + Firestore Emulators).
 - [ ] **Store settings save (staging):** Create & update `settings/general` with omitted, blank, and valid GSTIN against staging Firebase; verify zero `permission-denied` errors and invalid GSTIN rejection.
-- [ ] **Session lock & switch account (staging):** Trigger idle lock with (a) no pending recovery, (b) durable pending recovery, and (c) volatile pending recovery; verify prompt appears **inside** the lock dialog, is clickable, switches live between `EN` and `हिं`, cancels cleanly without losing pending work, and permits explicit `Sign Out Anyway` only for `warningOnly`.
+- [ ] **Session lock, reload persistence & offline behavior (staging):** Trigger idle lock, reload browser (`F5`) and verify lock remains enforced across tabs, toggle offline mode and verify localized offline banner + fail-closed re-auth, verify pending-recovery sign-out prompt renders **inside** the lock dialog, and verify unlock/switch-account clears persisted lock metadata cleanly.
 - [ ] **Two-device sync drill (staging):** Sync normal and CGST Sec. 170 rounded-up cash sales on Device A -> pull into Device B -> verify zero duplicates, no echo loop, and conflict resolution UI.
 - [ ] **Pharmacist queued ledger drill (staging):** Queue a `paymentLedger`/`paymentAllocations` op locally, run sync as `pharmacist` (stays `pending`), then sync as `accountant`/`owner`/`manager` (recovers cleanly).
 - [ ] **Cashier composite index check (staging):** Deploy both `firestore.rules` and `firestore.indexes.json` to staging; confirm cashier inbound pull succeeds without `failed-precondition`.
@@ -128,8 +131,8 @@ All checks below were executed freshly against the exact current source after ha
 ## 8. Staging Prerequisites & Production Go / No-Go Criteria
 
 Production launch becomes **GO** only when **ALL** are satisfied:
-1. Green GitHub Actions Temurin JDK 21 run of `.github/workflows/security-tests.yml` on the exact release commit (including `tests/firestore.rules.test.ts` covering `DEF-01`, `DEF-03`, and `DEF-04`).
+1. Green GitHub Actions Temurin JDK 21 run of `.github/workflows/security-tests.yml` on the exact release commit (including `tests/firestore.rules.test.ts`).
 2. Both `firestore.rules` and `firestore.indexes.json` deployed together to staging and verified with zero `failed-precondition` errors.
 3. Manual QA checklist (§7) signed off across real desktop, Android, and iOS browsers.
-4. Explicit stakeholder sign-off acknowledging `DL-1`–`DL-6` and accepted limitations `OBS-01`, `OBS-02`, `OBS-04`, and `OBS-07`.
+4. Explicit stakeholder sign-off acknowledging `DL-1`–`DL-6`.
 5. Fresh `bun run audit:check` clean on release day (with remediation planned prior to `2027-03-27` advisory exception expiry).

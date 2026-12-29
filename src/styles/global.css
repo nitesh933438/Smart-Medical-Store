@@ -349,7 +349,7 @@ textarea {
 }
 
 .nav-link.active {
-  background: #0d8d82;
+  background: #09756c;
   color: #ffffff;
   font-weight: 600;
   box-shadow: 0 4px 12px rgba(7, 27, 45, 0.45);
@@ -1629,15 +1629,51 @@ html[data-theme="dark"] .purple,
   }
   .top-actions {
     gap: 6px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
   .icon-btn,
-  .sms-lang-toggle,
-  .connection {
-    min-height: 40px;
+  .sidebar-icon-btn,
+  .sms-icon-dismiss {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
   }
-  .icon-btn {
-    width: 40px;
-    height: 40px;
+  .sms-lang-toggle,
+  .connection,
+  .sms-btn-primary,
+  .sms-btn-secondary,
+  .sms-btn-danger,
+  .primary-btn,
+  .sidebar-signout-btn,
+  .sync-trigger,
+  .sync-btn,
+  .cp-btn-sm,
+  .staff-status-button,
+  .reports-periods button,
+  .reports-clear-btn,
+  .reports-mode-switch button,
+  .reports-export-actions button,
+  .rl-toggle,
+  .acc-danger-btn {
+    min-height: 44px;
+  }
+  .purchase-icon-btn,
+  .supplier-icon-btn,
+  .acc-icon-del,
+  .inventory-close-btn,
+  .expense-close-btn,
+  .medicine-close,
+  .customer-modal-header > button,
+  .customer-actions button,
+  .medicine-actions button,
+  .expense-row-actions button,
+  .staff-actions button {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
   }
   .nav-link {
     min-height: 44px;
@@ -1672,6 +1708,44 @@ html[data-theme="dark"] .purple,
     flex-direction: column;
     align-items: flex-start;
     gap: 6px;
+  }
+}
+
+@media (pointer: coarse) {
+  .icon-btn,
+  .sidebar-icon-btn,
+  .sms-icon-dismiss,
+  .purchase-icon-btn,
+  .supplier-icon-btn,
+  .acc-icon-del,
+  .inventory-close-btn,
+  .expense-close-btn,
+  .medicine-close,
+  .customer-modal-header > button,
+  .customer-actions button,
+  .medicine-actions button,
+  .expense-row-actions button,
+  .staff-actions button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .sms-lang-toggle,
+  .sms-btn-primary,
+  .sms-btn-secondary,
+  .sms-btn-danger,
+  .primary-btn,
+  .sidebar-signout-btn,
+  .sync-trigger,
+  .sync-btn,
+  .cp-btn-sm,
+  .staff-status-button,
+  .reports-periods button,
+  .reports-clear-btn,
+  .reports-mode-switch button,
+  .reports-export-actions button,
+  .rl-toggle,
+  .acc-danger-btn {
+    min-height: 44px;
   }
 }
 

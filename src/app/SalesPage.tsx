@@ -14,7 +14,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 
-import { useStoreAccess } from "./AccessGate";
+import { useStoreAccess } from "./storeAccessContext";
 import {
   canDispenseMedicine,
   canManagePage,
@@ -78,7 +78,7 @@ import type {
   PrescriptionRecord,
 } from "../types/complianceTypes";
 
-import { formatLocalDateKey } from "../utils/format";
+import { formatIstDateKey, tryIstDateKeyToNoonMs } from "../utils/format";
 import { useModuleT } from "../utils/useAppLang";
 import { localizeError, logAndLocalizeError } from "../utils/errorLocalization";
 import { SALES_DICT } from "../utils/i18nOps";
@@ -124,7 +124,9 @@ function formatMoney(paise: number, lang: "en" | "hi" = "en"): string {
 }
 
 function formatDate(timestamp: number, lang: "en" | "hi" = "en"): string {
-  return new Date(timestamp).toLocaleDateString(lang === "hi" ? "hi-IN" : "en-IN");
+  return new Date(timestamp).toLocaleDateString(lang === "hi" ? "hi-IN" : "en-IN", {
+    timeZone: "Asia/Kolkata",
+  });
 }
 
 function getCloudStatusBadge(
@@ -145,6 +147,22 @@ function getCloudStatusBadge(
 
 export default function SalesPage() {
   const { lang, tx } = useModuleT(SALES_DICT);
+  const paymentMethodLabel = (method: PaymentMethod): string => {
+    switch (method) {
+      case "cash":
+        return tx("payCash");
+      case "upi":
+        return tx("payUpi");
+      case "card":
+        return tx("payCard");
+      case "bank_transfer":
+        return tx("payBankTransfer");
+      case "credit":
+        return tx("payCredit");
+      default:
+        return tx("payOther");
+    }
+  };
   const { access } = useStoreAccess();
 
   const tenantId = access.tenantId;
@@ -173,7 +191,7 @@ export default function SalesPage() {
   const [supplyType, setSupplyType] = useState<GstSupplyType>("intra_state");
   const [prescriptionId, setPrescriptionId] = useState("");
   const [invoiceNumber, setInvoiceNumber] = useState("");
-  const [saleDate, setSaleDate] = useState(() => formatLocalDateKey());
+  const [saleDate, setSaleDate] = useState(() => formatIstDateKey());
   const [paymentMethod, setPaymentMethod] =
     useState<PaymentMethod>("cash");
   const [paidAmount, setPaidAmount] = useState("0");
@@ -402,7 +420,7 @@ export default function SalesPage() {
     } finally {
       setLoading(false);
     }
-  }, [tenantId, tx]);
+  }, [tenantId, lang, tx]);
 
   const loadPendingRecoveries = useCallback(async () => {
     if (!tenantId || !userId) {
@@ -441,8 +459,16 @@ export default function SalesPage() {
   }, [tenantId, userId, canManage, access.role, lang, tx]);
 
   useEffect(() => {
-    void loadData();
-    void loadPendingRecoveries();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadData();
+        void loadPendingRecoveries();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadData, loadPendingRecoveries]);
 
   useEffect(() => {
@@ -631,7 +657,7 @@ export default function SalesPage() {
     setSupplyType("intra_state");
     setPrescriptionId("");
     setInvoiceNumber("");
-    setSaleDate(formatLocalDateKey());
+    setSaleDate(formatIstDateKey());
     setPaymentMethod("cash");
     setPaidAmount("0");
     setNotes("");
@@ -776,6 +802,15 @@ export default function SalesPage() {
         };
       });
 
+      const todayIstKey = formatIstDateKey();
+      const parsedSaleDateMs = tryIstDateKeyToNoonMs(saleDate);
+      if (parsedSaleDateMs === null) {
+        throw new Error(tx("errInvalidSaleDate"));
+      }
+      if (saleDate > todayIstKey) {
+        throw new Error(tx("errFutureSaleDate"));
+      }
+
       const salePayload = {
         tenantId,
         invoiceNumber: invoiceNumber.trim(),
@@ -785,7 +820,7 @@ export default function SalesPage() {
         customerGstin: customerGstin.trim() || undefined,
         supplyType,
         prescriptionId: prescriptionId.trim() || undefined,
-        saleDate: new Date(`${saleDate}T12:00:00`).getTime(),
+        saleDate: parsedSaleDateMs,
         items,
         paymentMethod,
         paidPaise: toPaise(paidAmount || "0", errAmt),
@@ -874,6 +909,7 @@ export default function SalesPage() {
 
         {canManage && (
           <button
+            type="button"
             className="purchase-primary-btn"
             disabled={Boolean(activeRecovery)}
             title={
@@ -980,9 +1016,9 @@ export default function SalesPage() {
       )}
 
       {notice && (
-        <p className="purchase-notice">
+        <p className="purchase-notice" role="status">
           {notice}
-          <button onClick={() => setNotice("")} aria-label={tx("dismissNotice")}>
+          <button type="button" onClick={() => setNotice("")} aria-label={tx("dismissNotice")}>
             <X size={15} />
           </button>
         </p>
@@ -1018,6 +1054,7 @@ export default function SalesPage() {
           <div className="purchase-search">
             <Search size={17} />
             <input
+              aria-label={tx("searchPlaceholder")}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder={tx("searchPlaceholder")}
@@ -1076,9 +1113,10 @@ export default function SalesPage() {
                         {cloudBadge.label}
                       </span>
                     </td>
-                    <td>{sale.paymentMethod.replace("_", " ")}</td>
+                    <td>{paymentMethodLabel(sale.paymentMethod)}</td>
                     <td>
                       <button
+                        type="button"
                         className="purchase-icon-btn"
                         title={tx("viewSale")}
                         aria-label={tx("viewSale")}
@@ -1163,6 +1201,7 @@ export default function SalesPage() {
                   <input
                     required
                     type="date"
+                    max={formatIstDateKey()}
                     value={saleDate}
                     onChange={(event) => setSaleDate(event.target.value)}
                   />
@@ -1608,14 +1647,17 @@ export default function SalesPage() {
                 <p><strong>{tx("metaPhone")}</strong> {selectedSale.customerPhone}</p>
               )}
               <p><strong>{tx("metaDate")}</strong> {formatDate(selectedSale.saleDate, lang)}</p>
-              <p><strong>{tx("metaStatus")}</strong> {selectedSale.status}</p>
+              <p>
+                <strong>{tx("metaStatus")}</strong>{" "}
+                {selectedSale.status === "cancelled" ? tx("statusCancelled") : tx("statusCompleted")}
+              </p>
               <p>
                 <strong>{tx("metaCloudVerification")}</strong>{" "}
                 {getCloudStatusBadge(selectedSale, tx).label}
               </p>
               <p>
                 <strong>{tx("metaPayment")}</strong>{" "}
-                {selectedSale.paymentMethod.replace("_", " ")}
+                {paymentMethodLabel(selectedSale.paymentMethod)}
               </p>
             </div>
 
@@ -1660,7 +1702,14 @@ export default function SalesPage() {
               {selectedSale.roundOffPaise !== undefined && (
                 <p>
                   {tx("roundOffSec170")}
-                  <strong>{formatMoney(selectedSale.roundOffPaise, lang)}</strong>
+                  <strong>
+                    {formatMoney(
+                      selectedSale.paidPaise + selectedSale.duePaise !== selectedSale.totalPaise
+                        ? selectedSale.paidPaise + selectedSale.duePaise - selectedSale.totalPaise
+                        : 0,
+                      lang,
+                    )}
+                  </strong>
                 </p>
               )}
               <p>

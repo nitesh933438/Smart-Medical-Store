@@ -14,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 
-import { useStoreAccess } from "./AccessGate";
+import { useStoreAccess } from "./storeAccessContext";
 import {
   canManageChartOfAccounts,
   canManagePage,
@@ -39,7 +39,7 @@ import {
   verifyLedgerIntegrity,
   type LedgerIntegritySummary,
 } from "../database/local/financialReportsService";
-import { formatLocalDateKey } from "../utils/format";
+import { formatIstDateKey } from "../utils/format";
 import { parseRupeesToPaise } from "../utils/gst";
 import { ACCOUNTING_DICT } from "../utils/i18nFinanceReports";
 import { useModuleT } from "../utils/useAppLang";
@@ -145,6 +145,41 @@ export default function AccountingPage() {
   const canPost = canPostJournalEntry(access.role);
   const canReverse = canReverseJournalEntry(access.role);
 
+  const sourceTypeLabel = (sourceType: string): string => {
+    switch (sourceType) {
+      case "manual":
+        return tx("srcManual");
+      case "opening_balance":
+        return tx("srcOpeningBalance");
+      case "sale":
+        return tx("srcSale");
+      case "purchase":
+        return tx("srcPurchase");
+      case "sales_return":
+        return tx("srcSalesReturn");
+      case "purchase_return":
+        return tx("srcPurchaseReturn");
+      case "expense":
+        return tx("srcExpense");
+      case "payment_receipt":
+        return tx("srcPaymentReceipt");
+      case "payment_disbursement":
+        return tx("srcPaymentDisbursement");
+      case "payment_reversal":
+        return tx("srcPaymentReversal");
+      case "gst_credit_note":
+        return tx("srcGstCreditNote");
+      case "gst_debit_note":
+        return tx("srcGstDebitNote");
+      case "inventory_adjustment":
+        return tx("srcInventoryAdjustment");
+      case "reversal":
+        return tx("srcReversal");
+      default:
+        return sourceType.replace(/_/g, " ");
+    }
+  };
+
   const [tab, setTab] = useState<AccountingTab>("coa");
   const [accounts, setAccounts] = useState<AccountRecord[]>([]);
   const [journals, setJournals] = useState<JournalEntryRecord[]>([]);
@@ -170,7 +205,7 @@ export default function AccountingPage() {
   const [accSubType, setAccSubType] = useState<AccountSubType>("operating_expense");
   const [accDesc, setAccDesc] = useState("");
   const [accOpeningRupees, setAccOpeningRupees] = useState("0");
-  const [accOpeningDate, setAccOpeningDate] = useState(formatLocalDateKey());
+  const [accOpeningDate, setAccOpeningDate] = useState(formatIstDateKey());
 
   // Edit Account / Opening Balance Modal
   const [editingAcc, setEditingAcc] = useState<AccountRecord | null>(null);
@@ -178,20 +213,20 @@ export default function AccountingPage() {
   const [editAccDesc, setEditAccDesc] = useState("");
   const [openingTarget, setOpeningTarget] = useState<AccountRecord | null>(null);
   const [openingRupees, setOpeningRupees] = useState("");
-  const [openingDate, setOpeningDate] = useState(formatLocalDateKey());
+  const [openingDate, setOpeningDate] = useState(formatIstDateKey());
   const [openingReason, setOpeningReason] = useState("");
 
   // Manual Journal Modal
   const [showJournalModal, setShowJournalModal] = useState(false);
   const [editingDraft, setEditingDraft] = useState<JournalEntryRecord | null>(null);
-  const [jeDate, setJeDate] = useState(formatLocalDateKey());
+  const [jeDate, setJeDate] = useState(formatIstDateKey());
   const [jeRef, setJeRef] = useState("");
   const [jeNarration, setJeNarration] = useState("");
   const [jeLines, setJeLines] = useState<DraftLineInput[]>(emptyDraftLines);
 
   // Reversal & Delete Confirm Modals (no window.confirm)
   const [reverseTarget, setReverseTarget] = useState<JournalEntryRecord | null>(null);
-  const [reverseDate, setReverseDate] = useState(formatLocalDateKey());
+  const [reverseDate, setReverseDate] = useState(formatIstDateKey());
   const [reverseReason, setReverseReason] = useState("");
   const [deleteDraftTarget, setDeleteDraftTarget] = useState<JournalEntryRecord | null>(null);
 
@@ -249,10 +284,18 @@ export default function AccountingPage() {
     } finally {
       setLoading(false);
     }
-  }, [tenantId, userId, tx]);
+  }, [tenantId, userId, lang, tx]);
 
   useEffect(() => {
-    void loadData();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadData();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadData]);
 
   const filteredAccounts = useMemo(() => {
@@ -457,7 +500,7 @@ export default function AccountingPage() {
 
   function openNewJournalModal() {
     setEditingDraft(null);
-    setJeDate(formatLocalDateKey());
+    setJeDate(formatIstDateKey());
     setJeRef("");
     setJeNarration("");
     setJeLines(emptyDraftLines());
@@ -769,11 +812,13 @@ export default function AccountingPage() {
             <div className="acc-filter-row">
               <input
                 type="search"
+                aria-label={tx("searchCoaPlaceholder")}
                 value={coaSearch}
                 onChange={(e) => setCoaSearch(e.target.value)}
                 placeholder={tx("searchCoaPlaceholder")}
               />
               <select
+                aria-label={tx("colGroup")}
                 value={groupFilter}
                 onChange={(e) => setGroupFilter(e.target.value as AccountGroup | "all")}
               >
@@ -855,7 +900,7 @@ export default function AccountingPage() {
                                 onClick={() => {
                                   setOpeningTarget(acc);
                                   setOpeningRupees((acc.openingBalancePaise / 100).toFixed(2));
-                                  setOpeningDate(formatLocalDateKey());
+                                  setOpeningDate(formatIstDateKey());
                                   setOpeningReason("");
                                 }}
                               >
@@ -886,6 +931,7 @@ export default function AccountingPage() {
           <div className="acc-toolbar">
             <div className="acc-filter-row">
               <select
+                aria-label={tx("filterAllStatuses")}
                 value={journalStatusFilter}
                 onChange={(e) =>
                   setJournalStatusFilter(e.target.value as JournalEntryStatus | "all")
@@ -898,6 +944,7 @@ export default function AccountingPage() {
               </select>
 
               <select
+                aria-label={tx("filterAllAccounts")}
                 value={journalAccountFilter}
                 onChange={(e) => setJournalAccountFilter(e.target.value)}
               >
@@ -940,7 +987,7 @@ export default function AccountingPage() {
                       <span className="acc-dot">·</span>
                       <span>{entry.entryDate}</span>
                       <span className="acc-dot">·</span>
-                      <span className="cap">{entry.sourceType.replace(/_/g, " ")}</span>
+                      <span className="cap">{sourceTypeLabel(entry.sourceType)}</span>
                       {entry.referenceNumber && (
                         <>
                           <span className="acc-dot">·</span>
@@ -1033,8 +1080,8 @@ export default function AccountingPage() {
                           onClick={() => {
                             setReverseTarget(entry);
                             setReverseDate(
-                              formatLocalDateKey() >= entry.entryDate
-                                ? formatLocalDateKey()
+                              formatIstDateKey() >= entry.entryDate
+                                ? formatIstDateKey()
                                 : entry.entryDate,
                             );
                             setReverseReason("");

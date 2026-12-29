@@ -60,7 +60,7 @@ export function deriveSaleBalance(
 ): DerivedInvoiceBalance {
   const originalTotalPaise = assertSafeNonNegInt(sale.totalPaise, "Sale total");
   const originalPaidPaise = assertSafeNonNegInt(sale.paidPaise, "Sale paid amount");
-  const originalDuePaise = Math.max(0, originalTotalPaise - originalPaidPaise);
+  const originalDuePaise = assertSafeNonNegInt(sale.duePaise, "Sale due amount");
 
   type BalanceEvent =
     | { kind: "return"; createdAt: number; id: string; amountPaise: number }
@@ -119,7 +119,8 @@ export function deriveSaleBalance(
       paidPaise += applied;
       allocatedPaymentsPaise += applied;
     } else {
-      const netTotalSoFar = Math.max(0, originalTotalPaise - returnedPaise);
+      const settledBaselinePaise = originalPaidPaise + originalDuePaise;
+      const netTotalSoFar = Math.max(0, settledBaselinePaise - returnedPaise);
       const maxReversible = Math.min(paidPaise, event.amountPaise);
       paidPaise -= maxReversible;
       duePaise = Math.min(netTotalSoFar, duePaise + maxReversible);
@@ -165,7 +166,7 @@ export function derivePurchaseBalance(
 ): DerivedInvoiceBalance {
   const originalTotalPaise = assertSafeNonNegInt(purchase.totalPaise, "Purchase total");
   const originalPaidPaise = assertSafeNonNegInt(purchase.paidPaise, "Purchase paid amount");
-  const originalDuePaise = Math.max(0, originalTotalPaise - originalPaidPaise);
+  const originalDuePaise = assertSafeNonNegInt(purchase.duePaise, "Purchase due amount");
 
   type BalanceEvent =
     | { kind: "return"; createdAt: number; id: string; amountPaise: number }
@@ -224,7 +225,8 @@ export function derivePurchaseBalance(
       paidPaise += applied;
       allocatedPaymentsPaise += applied;
     } else {
-      const netTotalSoFar = Math.max(0, originalTotalPaise - returnedPaise);
+      const settledBaselinePaise = originalPaidPaise + originalDuePaise;
+      const netTotalSoFar = Math.max(0, settledBaselinePaise - returnedPaise);
       const maxReversible = Math.min(paidPaise, event.amountPaise);
       paidPaise -= maxReversible;
       duePaise = Math.min(netTotalSoFar, duePaise + maxReversible);

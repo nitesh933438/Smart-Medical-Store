@@ -46,6 +46,26 @@ const EMPTY_SNAPSHOT: SyncSchedulerSnapshot = {
 
 const NOOP_UNSUBSCRIBE = () => {};
 
+function conflictReasonLabel(
+  reason: SyncConflictRecord["reason"],
+  lang: AppLang,
+): string {
+  switch (reason) {
+    case "pending_local_edit":
+      return t("syncConflictPendingLocal", lang);
+    case "immutable_mismatch":
+      return t("syncConflictImmutable", lang);
+    case "stock_or_balance_divergence":
+      return t("syncConflictDivergence", lang);
+    case "version_conflict":
+      return t("syncConflictVersion", lang);
+    case "tenant_mismatch":
+      return t("syncConflictTenantMismatch", lang);
+    case "invalid_remote_record":
+      return t("syncConflictInvalidRemote", lang);
+  }
+}
+
 function useAppLang(): AppLang {
   const [lang, setLang] = useState<AppLang>(readAppLang);
   useEffect(() => {
@@ -361,7 +381,7 @@ export function SyncStatusButton({ scheduler: explicitScheduler }: SyncStatusBut
                     <div className="sync-conflict-item" key={conflict.id}>
                       <div className="sync-failed-item-top">
                         <b>
-                          {conflict.collection} · {conflict.reason.replace(/_/g, " ")}
+                          {conflict.collection} · {conflictReasonLabel(conflict.reason, lang)}
                         </b>
                       </div>
                       <p>

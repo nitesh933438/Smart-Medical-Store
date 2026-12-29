@@ -14,7 +14,7 @@ import {
   MapPin,
 } from "lucide-react";
 
-import { useStoreAccess } from "./AccessGate";
+import { useStoreAccess } from "./storeAccessContext";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { canDeleteStoreRecord, canManagePage } from "./permissions";
 import {
@@ -125,10 +125,18 @@ export default function SuppliersPage() {
     } finally {
       setLoading(false);
     }
-  }, [tenantId, tx]);
+  }, [tenantId, lang, tx]);
 
   useEffect(() => {
-    void loadSuppliers();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadSuppliers();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadSuppliers]);
 
 
@@ -343,7 +351,7 @@ export default function SuppliersPage() {
         </div>
 
         {canManage && (
-          <button className="supplier-primary-btn" onClick={openAddForm}>
+          <button type="button" className="supplier-primary-btn" onClick={openAddForm}>
             <Plus size={18} />
             {tx("addSupplier")}
           </button>
@@ -351,9 +359,9 @@ export default function SuppliersPage() {
       </div>
 
       {notice && (
-        <p className="supplier-notice">
+        <p className="supplier-notice" role="status">
           {notice}
-          <button onClick={() => setNotice("")} aria-label={tx("dismissNotice")}>
+          <button type="button" onClick={() => setNotice("")} aria-label={tx("dismissNotice")}>
             <X size={15} />
           </button>
         </p>
@@ -390,6 +398,7 @@ export default function SuppliersPage() {
             <div className="supplier-search">
               <Search size={17} />
               <input
+                aria-label={tx("searchPlaceholder")}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder={tx("searchPlaceholder")}
@@ -397,6 +406,7 @@ export default function SuppliersPage() {
             </div>
 
             <select
+              aria-label={tx("colStatus")}
               value={statusFilter}
               onChange={(event) => setStatusFilter(event.target.value)}
             >
@@ -408,7 +418,7 @@ export default function SuppliersPage() {
         </div>
 
         {error && !showForm && (
-          <p className="supplier-error">{error}</p>
+          <p className="supplier-error" role="alert">{error}</p>
         )}
 
         {loading ? (
@@ -469,20 +479,28 @@ export default function SuppliersPage() {
                       <td>
                         <div className="supplier-actions">
                           <button
+                            type="button"
                             className="supplier-icon-btn"
                             title={tx("editSupplier")}
+                            aria-label={`${tx("editSupplier")}: ${supplier.name}`}
                             onClick={() => openEditForm(supplier)}
                           >
                             <Pencil size={16} />
                           </button>
 
                           <button
+                            type="button"
                             className="supplier-icon-btn"
                             title={
                               supplier.status === "active"
                                 ? tx("deactivateSupplier")
                                 : tx("activateSupplier")
                             }
+                            aria-label={`${
+                              supplier.status === "active"
+                                ? tx("deactivateSupplier")
+                                : tx("activateSupplier")
+                            }: ${supplier.name}`}
                             onClick={() => void toggleStatus(supplier)}
                           >
                             <Power size={16} />
@@ -490,8 +508,10 @@ export default function SuppliersPage() {
 
                           {canDelete && (
                             <button
+                              type="button"
                               className="supplier-icon-btn danger"
                               title={tx("deleteSupplier")}
+                              aria-label={`${tx("deleteSupplier")}: ${supplier.name}`}
                               onClick={() => void removeSupplier(supplier)}
                             >
                               <Trash2 size={16} />

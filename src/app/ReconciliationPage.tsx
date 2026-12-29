@@ -15,7 +15,7 @@ import {
   X,
 } from "lucide-react";
 
-import { useStoreAccess } from "./AccessGate";
+import { useStoreAccess } from "./storeAccessContext";
 import {
   canCloseReconciliation,
   canReconcileBooks,
@@ -32,7 +32,7 @@ import {
   reopenReconciliation,
   unmatchStatementLine,
 } from "../database/local/reconciliationService";
-import { formatLocalDateKey } from "../utils/format";
+import { formatIstDateKey } from "../utils/format";
 import { parseRupeesToPaise } from "../utils/gst";
 import type {
   AccountRecord,
@@ -96,8 +96,8 @@ export default function ReconciliationPage() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newAccountId, setNewAccountId] = useState("");
   const [newBookType, setNewBookType] = useState<ReconciliationBookType>("bank");
-  const [newStart, setNewStart] = useState(formatLocalDateKey());
-  const [newEnd, setNewEnd] = useState(formatLocalDateKey());
+  const [newStart, setNewStart] = useState(formatIstDateKey());
+  const [newEnd, setNewEnd] = useState(formatIstDateKey());
   const [newStmtOpen, setNewStmtOpen] = useState("0");
   const [newStmtClose, setNewStmtClose] = useState("0");
   const [newNotes, setNewNotes] = useState("");
@@ -119,6 +119,73 @@ export default function ReconciliationPage() {
   const [closeNotes, setCloseNotes] = useState("");
   const [showReopenModal, setShowReopenModal] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
+
+  const matchStatusLabel = (status: BankStatementLineRecord["matchStatus"]): string => {
+    switch (status) {
+      case "matched":
+        return tx("matchMatched");
+      case "partially_matched":
+        return tx("matchPartial");
+      default:
+        return tx("matchUnmatched");
+    }
+  };
+
+  const historyActionLabel = (action: string): string => {
+    switch (action) {
+      case "create":
+        return tx("actCreate");
+      case "import":
+        return tx("actImport");
+      case "match":
+        return tx("actMatch");
+      case "partial_match":
+        return tx("actPartialMatch");
+      case "unmatch":
+        return tx("actUnmatch");
+      case "close":
+        return tx("actClose");
+      case "reopen":
+        return tx("actReopen");
+      default:
+        return action.replace("_", " ");
+    }
+  };
+
+  const sourceTypeLabel = (sourceType: string): string => {
+    switch (sourceType) {
+      case "manual":
+        return tx("srcManual");
+      case "opening_balance":
+        return tx("srcOpeningBalance");
+      case "sale":
+        return tx("srcSale");
+      case "purchase":
+        return tx("srcPurchase");
+      case "sales_return":
+        return tx("srcSalesReturn");
+      case "purchase_return":
+        return tx("srcPurchaseReturn");
+      case "expense":
+        return tx("srcExpense");
+      case "payment_receipt":
+        return tx("srcPaymentReceipt");
+      case "payment_disbursement":
+        return tx("srcPaymentDisbursement");
+      case "payment_reversal":
+        return tx("srcPaymentReversal");
+      case "gst_credit_note":
+        return tx("srcGstCreditNote");
+      case "gst_debit_note":
+        return tx("srcGstDebitNote");
+      case "inventory_adjustment":
+        return tx("srcInventoryAdjustment");
+      case "reversal":
+        return tx("srcReversal");
+      default:
+        return sourceType.replace(/_/g, " ");
+    }
+  };
 
   const createModalRef = useAccessibleDialog<HTMLElement>({
     open: showCreateModal,
@@ -195,11 +262,19 @@ export default function ReconciliationPage() {
         setLoading(false);
       }
     },
-    [tenantId, selectedId, newAccountId, tx],
+    [tenantId, selectedId, newAccountId, lang, tx],
   );
 
   useEffect(() => {
-    void loadListAndDetail();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadListAndDetail();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadListAndDetail]);
 
   async function selectSession(id: string) {
@@ -329,7 +404,7 @@ export default function ReconciliationPage() {
       setMatchNote("");
       setNotice(
         tx("noticeMatched", {
-          status: res.line.matchStatus.replace("_", " "),
+          status: matchStatusLabel(res.line.matchStatus),
           amount: money(res.line.matchedAmountPaise, lang),
         }),
       );
@@ -597,11 +672,13 @@ export default function ReconciliationPage() {
                       <small>{tx("csvFormatHint")}</small>
                     </div>
                     <input
+                      aria-label={tx("importCsvBtn")}
                       type="file"
                       accept=".csv,text/csv"
                       onChange={(e) => void handleStatementFile(e.target.files?.[0])}
                     />
                     <textarea
+                      aria-label={tx("csvFormatHint")}
                       rows={5}
                       value={csvText}
                       onChange={(e) => setCsvText(e.target.value)}
@@ -648,7 +725,7 @@ export default function ReconciliationPage() {
                             <div className="rec-row-top">
                               <span className="mono">{line.lineDate}</span>
                               <span className={`rec-badge ${line.matchStatus}`}>
-                                {line.matchStatus.replace("_", " ")}
+                                {matchStatusLabel(line.matchStatus)}
                               </span>
                             </div>
                             <strong>{line.description}</strong>
@@ -735,7 +812,7 @@ export default function ReconciliationPage() {
                             </div>
                             <strong>{entry.narration}</strong>
                             <div className="rec-row-meta">
-                              <span>{entry.referenceNumber || entry.sourceType}</span>
+                              <span>{entry.referenceNumber || sourceTypeLabel(entry.sourceType)}</span>
                               <strong className="num">
                                 {accDelta >= 0 ? "+" : "-"}
                                 {money(Math.abs(accDelta), lang)}
@@ -750,11 +827,13 @@ export default function ReconciliationPage() {
                   {!isClosed && canManage && (
                     <div className="rec-match-bar">
                       <input
+                        aria-label={tx("phMatchAmount")}
                         placeholder={tx("phMatchAmount")}
                         value={matchAmountRupees}
                         onChange={(e) => setMatchAmountRupees(e.target.value)}
                       />
                       <input
+                        aria-label={tx("phMatchNote")}
                         placeholder={tx("phMatchNote")}
                         value={matchNote}
                         onChange={(e) => setMatchNote(e.target.value)}
@@ -780,13 +859,13 @@ export default function ReconciliationPage() {
                   <ul className="rec-history-list">
                     {detail.history.map((item) => (
                       <li key={item.id}>
-                        <strong className="cap">{item.action.replace("_", " ")}</strong>
+                        <strong className="cap">{historyActionLabel(item.action)}</strong>
                         <span>{item.reason || tx("actionLoggedFallback")}</span>
                         {typeof item.amountPaise === "number" && (
                           <span className="num">{money(item.amountPaise, lang)}</span>
                         )}
                         <small>
-                          {item.performedByName} · {new Date(item.createdAt).toLocaleString(lang === "hi" ? "hi-IN" : "en-IN")}
+                          {item.performedByName} · {new Date(item.createdAt).toLocaleString(lang === "hi" ? "hi-IN" : "en-IN", { timeZone: "Asia/Kolkata" })}
                         </small>
                       </li>
                     ))}

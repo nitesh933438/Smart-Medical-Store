@@ -433,8 +433,8 @@ export const AUTH_GATE_DICT = {
     hi: "{count} अनसुलझे क्लाउड-दर्ज बिक्री रिकवरी रिकॉर्ड इस टर्मिनल पर किसी अन्य उपयोगकर्ता के हैं। क्या साइन आउट करें ताकि मूल फार्मासिस्ट या मालिक/प्रबंधक साइन इन करके उन्हें रिकवर कर सकें?",
   },
   signOutRecoveryContextMissing: {
-    en: "{count} pending cloud-committed sale recovery record(s) exist on this device. Make sure an owner/manager or the original pharmacist signs in next to complete local recovery.",
-    hi: "इस डिवाइस पर {count} लंबित क्लाउड-दर्ज बिक्री रिकवरी रिकॉर्ड मौजूद हैं। कृपया सुनिश्चित करें कि अगला साइन इन मालिक/प्रबंधक या मूल फार्मासिस्ट करे ताकि स्थानीय रिकवरी पूरी हो सके।",
+    en: "{count} pending cloud-committed sale recovery record(s) exist on this device and your store recovery context could not be verified. Unlock and restore store access before signing out.",
+    hi: "इस डिवाइस पर {count} लंबित क्लाउड-दर्ज बिक्री रिकवरी रिकॉर्ड मौजूद हैं और आपका स्टोर रिकवरी संदर्भ सत्यापित नहीं हो सका। साइन आउट करने से पहले सत्र अनलॉक करके स्टोर एक्सेस बहाल करें।",
   },
   signOutRecoveryGeneric: {
     en: "Pending local recovery work must be reviewed before signing out.",

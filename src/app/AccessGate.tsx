@@ -1,7 +1,5 @@
 
 import {
-  createContext,
-  useContext,
   useEffect,
   useRef,
   useState,
@@ -24,32 +22,19 @@ import { readAppLang, t } from "../utils/i18n";
 import { ACCESS_GATE_DICT } from "../utils/i18nShellAdmin";
 import { translateDict, useModuleT } from "../utils/useAppLang";
 import { localizeError } from "../utils/errorLocalization";
+import { clearPersistedSessionLockState } from "../utils/sessionLock";
 import type { StoreRole } from "../types/domain";
+import {
+  AccessContext,
+  setActiveSessionBinding,
+  type StoreAccess,
+} from "./storeAccessContext";
+import { useAuthActions } from "./authActionsContext";
+import {
+  formatSignOutRecoveryMessage,
+  type SignOutPromptState,
+} from "./signOutRecovery";
 import StoreRegistrationForm from "./StoreRegistrationForm";
-
-interface StoreAccess {
-  userId: string;
-  isSuperAdmin: boolean;
-  tenantId: string | null;
-  tenantName: string | null;
-  role: StoreRole | null;
-}
-
-interface AccessContextValue {
-  access: StoreAccess;
-}
-
-const AccessContext = createContext<AccessContextValue | null>(null);
-
-export function useStoreAccess() {
-  const context = useContext(AccessContext);
-
-  if (!context) {
-    throw new Error("useStoreAccess must be used inside AccessGate");
-  }
-
-  return context;
-}
 
 type AccessState =
   | { status: "loading" }
@@ -89,16 +74,26 @@ export default function AccessGate({
   const [joinError, setJoinError] = useState("");
   const [verifyNotice, setVerifyNotice] = useState("");
   const [verifyBusy, setVerifyBusy] = useState(false);
+  const [localSignOutPrompt, setLocalSignOutPrompt] =
+    useState<SignOutPromptState | null>(null);
   const { lang, tx } = useModuleT(ACCESS_GATE_DICT);
+  const authActions = useAuthActions();
 
   const activeCleanupRef = useRef<(() => void) | null>(null);
   const signingOutRef = useRef(false);
+  const observedTenantIdRef = useRef<string>("");
+  const observedRoleRef = useRef<StoreRole | null>(null);
 
   useEffect(() => {
     signingOutRef.current = false;
+    observedTenantIdRef.current = "";
+    observedRoleRef.current = null;
     clearServiceAccess();
+    setActiveSessionBinding(null);
 
     let cancelled = false;
+    const retryAttempt = attempt;
+    void retryAttempt;
 
     let unsubscribeProfile: (() => void) | undefined;
     let unsubscribeMember: (() => void) | undefined;
@@ -116,6 +111,7 @@ export default function AccessGate({
     const showError = () => {
       stopTenantSyncScheduler();
       clearServiceAccess();
+      setActiveSessionBinding(null);
 
       if (!cancelled) {
         setState({
@@ -142,8 +138,14 @@ export default function AccessGate({
       if (cancelled || !latestProfile) return;
 
       const profile = latestProfile;
+      if (typeof profile.tenantId === "string" && profile.tenantId.trim()) {
+        observedTenantIdRef.current = profile.tenantId.trim();
+      } else {
+        observedTenantIdRef.current = "";
+      }
 
       if (profile.status === "suspended") {
+        observedRoleRef.current = null;
         stopTenantSyncScheduler();
         clearServiceAccess();
         setState({ status: "suspended" });
@@ -151,6 +153,7 @@ export default function AccessGate({
       }
 
       if (profile.status === "rejected") {
+        observedRoleRef.current = null;
         stopTenantSyncScheduler();
         clearServiceAccess();
         setState({ status: "rejected" });
@@ -158,6 +161,7 @@ export default function AccessGate({
       }
 
       if (profile.status !== "active") {
+        observedRoleRef.current = null;
         stopTenantSyncScheduler();
         clearServiceAccess();
         setState({ status: "pending" });
@@ -167,6 +171,7 @@ export default function AccessGate({
       const tenantId = profile.tenantId;
 
       if (typeof tenantId !== "string" || !tenantId.trim()) {
+        observedRoleRef.current = null;
         stopTenantSyncScheduler();
         clearServiceAccess();
         setState({ status: "pending" });
@@ -174,6 +179,7 @@ export default function AccessGate({
       }
 
       if (tenantId !== currentTenantId) {
+        observedRoleRef.current = null;
         stopTenantSyncScheduler();
         clearServiceAccess();
         currentTenantId = tenantId;
@@ -244,6 +250,7 @@ export default function AccessGate({
         latestMember.status === "suspended" ||
         latestTenant.status === "suspended"
       ) {
+        observedRoleRef.current = null;
         stopTenantSyncScheduler();
         clearServiceAccess();
         setState({ status: "suspended" });
@@ -255,6 +262,7 @@ export default function AccessGate({
         typeof latestMember.role !== "string" ||
         !validRoles.includes(latestMember.role as StoreRole)
       ) {
+        observedRoleRef.current = null;
         stopTenantSyncScheduler();
         clearServiceAccess();
         setState({ status: "pending" });
@@ -262,6 +270,7 @@ export default function AccessGate({
       }
 
       if (latestTenant.status !== "active") {
+        observedRoleRef.current = null;
         stopTenantSyncScheduler();
         clearServiceAccess();
         setState({ status: "suspended" });
@@ -283,7 +292,15 @@ export default function AccessGate({
         role: latestMember.role as StoreRole,
       };
 
+      observedTenantIdRef.current = verifiedAccess.tenantId;
+      observedRoleRef.current = verifiedAccess.role;
+
       setServiceAccess({
+        userId: verifiedAccess.userId,
+        tenantId: verifiedAccess.tenantId,
+        role: verifiedAccess.role,
+      });
+      setActiveSessionBinding({
         userId: verifiedAccess.userId,
         tenantId: verifiedAccess.tenantId,
         role: verifiedAccess.role,
@@ -315,6 +332,11 @@ export default function AccessGate({
         ) {
           stopTenantSyncScheduler();
           clearServiceAccess();
+          setActiveSessionBinding({
+            userId: user.uid,
+            tenantId: null,
+            role: "super_admin",
+          });
 
           setState({
             status: "ready",
@@ -369,6 +391,7 @@ export default function AccessGate({
       cancelled = true;
       stopTenantSyncScheduler();
       clearServiceAccess();
+      setActiveSessionBinding(null);
       unsubscribeProfile?.();
       unsubscribeProfile = undefined;
       stopStoreListeners();
@@ -381,18 +404,77 @@ export default function AccessGate({
         activeCleanupRef.current = null;
       }
     };
-  }, [user.uid, attempt]);
+  }, [user.uid, user.emailVerified, attempt]);
 
-  const handleSignOut = () => {
+  const executeLocalSignOut = () => {
+    setLocalSignOutPrompt(null);
     signingOutRef.current = true;
     activeCleanupRef.current?.();
     activeCleanupRef.current = null;
     stopTenantSyncScheduler();
     clearServiceAccess();
+    clearPersistedSessionLockState();
+    setActiveSessionBinding(null);
 
     if (auth) {
       void signOut(auth);
     }
+  };
+
+  const handleSignOut = () => {
+    const contextOverride = {
+      tenantId: observedTenantIdRef.current || undefined,
+      userId: user.uid,
+      role: observedRoleRef.current,
+      onBeforeSignOut: () => {
+        signingOutRef.current = true;
+        activeCleanupRef.current?.();
+        activeCleanupRef.current = null;
+      },
+    };
+
+    if (authActions) {
+      void authActions.signOutSafely(contextOverride);
+      return;
+    }
+
+    void (async () => {
+      try {
+        const { hasBlockingPendingRecoveryForSignOut } = await import(
+          "../database/local/restrictedRecoveryStore"
+        );
+        const check = await hasBlockingPendingRecoveryForSignOut({
+          tenantId: contextOverride.tenantId,
+          userId: contextOverride.userId,
+          role: contextOverride.role,
+        });
+        if (check.blocked) {
+          setLocalSignOutPrompt({
+            blocked: true,
+            reasonCode: check.reasonCode,
+            reasonParams: check.reasonParams,
+          });
+          return;
+        }
+        if (check.warningOnly) {
+          setLocalSignOutPrompt({
+            blocked: false,
+            reasonCode: check.reasonCode,
+            reasonParams: check.reasonParams,
+          });
+          return;
+        }
+      } catch (err) {
+        console.error("[AccessGate.signOutRecoveryCheck]", err);
+        setLocalSignOutPrompt({
+          blocked: true,
+          reasonCode: "RECOVERY_STORE_UNAVAILABLE",
+        });
+        return;
+      }
+
+      executeLocalSignOut();
+    })();
   };
 
   const handleJoinStore = async (event: FormEvent<HTMLFormElement>) => {
@@ -427,8 +509,45 @@ export default function AccessGate({
     }
   };
 
+  const standalonePromptNode =
+    !authActions && localSignOutPrompt ? (
+      <div className="sms-signout-prompt" role="alert" aria-live="assertive">
+        <strong>
+          {localSignOutPrompt.blocked
+            ? t("authSignOutBlocked", lang)
+            : t("authSignOutWarning", lang)}
+        </strong>
+        <p>{formatSignOutRecoveryMessage(localSignOutPrompt, lang)}</p>
+        <div className="sms-signout-prompt-actions">
+          <button
+            type="button"
+            className="sms-btn-secondary"
+            onClick={() => setLocalSignOutPrompt(null)}
+          >
+            {t("authStaySignedIn", lang)}
+          </button>
+          {!localSignOutPrompt.blocked && (
+            <button
+              type="button"
+              className="sms-btn-primary"
+              onClick={executeLocalSignOut}
+            >
+              {t("authSignOutAnyway", lang)}
+            </button>
+          )}
+        </div>
+      </div>
+    ) : null;
+
+  const renderGate = (content: ReactNode) => (
+    <>
+      {content}
+      {standalonePromptNode}
+    </>
+  );
+
   if (state.status === "loading") {
-    return (
+    return renderGate(
       <div className="auth-loading">
         <div className="auth-spinner" />
         <span>{t("gateVerifyingAccess", lang)}</span>
@@ -467,7 +586,7 @@ export default function AccessGate({
       }
     };
 
-    return (
+    return renderGate(
       <div className="sms-gate-page">
         <div className="sms-gate-card is-narrow">
           <div className="sms-gate-topbar">
@@ -524,7 +643,7 @@ export default function AccessGate({
 
   if (state.status === "registration") {
     if (joinMode) {
-      return (
+      return renderGate(
         <div className="sms-gate-page">
           <div className="sms-gate-card is-narrow" style={{ textAlign: "left" }}>
             <div className="sms-gate-topbar">
@@ -611,7 +730,7 @@ export default function AccessGate({
       );
     }
 
-    return (
+    return renderGate(
       <StoreRegistrationForm
         user={user}
         onSubmitted={() => setState({ status: "pending" })}
@@ -625,7 +744,7 @@ export default function AccessGate({
   }
 
   if (state.status === "pending") {
-    return (
+    return renderGate(
       <div className="sms-gate-page">
         <div className="sms-gate-card is-narrow">
           <div className="sms-gate-topbar">
@@ -661,7 +780,7 @@ export default function AccessGate({
   }
 
   if (state.status === "rejected") {
-    return (
+    return renderGate(
       <div className="sms-gate-page">
         <div className="sms-gate-card is-narrow">
           <div className="sms-gate-topbar">
@@ -688,7 +807,7 @@ export default function AccessGate({
   }
 
   if (state.status === "suspended") {
-    return (
+    return renderGate(
       <div className="sms-gate-page">
         <div className="sms-gate-card is-narrow">
           <div className="sms-gate-topbar">
@@ -715,7 +834,7 @@ export default function AccessGate({
   }
 
   if (state.status === "error") {
-    return (
+    return renderGate(
       <div className="sms-gate-page">
         <div className="sms-gate-card is-narrow">
           <div className="sms-gate-topbar">
@@ -753,6 +872,7 @@ export default function AccessGate({
   return (
     <AccessContext.Provider value={{ access: state.access }}>
       {children}
+      {standalonePromptNode}
     </AccessContext.Provider>
   );
 }

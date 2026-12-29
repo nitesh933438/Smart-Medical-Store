@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 
-vi.mock("../src/app/AccessGate", () => ({
+vi.mock("../src/app/storeAccessContext", () => ({
   useStoreAccess: () => ({
     access: {
       tenantId: "tenant-ui",

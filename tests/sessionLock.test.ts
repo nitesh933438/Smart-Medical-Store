@@ -1,10 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  clearPersistedSessionLockState,
   DEFAULT_SESSION_LOCK_MINUTES,
+  evaluatePersistedSessionLock,
   formatSessionLockOption,
+  isSessionLockedForUser,
   normalizeSessionLockMinutes,
+  persistSessionLockState,
+  readPersistedSessionLockState,
   readSessionLockMinutes,
   saveSessionLockMinutes,
+  SESSION_LOCK_STATE_STORAGE_KEY,
   SESSION_LOCK_STORAGE_KEY,
 } from "../src/utils/sessionLock";
 
@@ -42,6 +48,7 @@ describe("Shared-device idle auto-lock preferences", () => {
       writable: true,
     });
     localStorage.removeItem(SESSION_LOCK_STORAGE_KEY);
+    localStorage.removeItem(SESSION_LOCK_STATE_STORAGE_KEY);
   });
 
   afterEach(() => {
@@ -74,5 +81,119 @@ describe("Shared-device idle auto-lock preferences", () => {
     expect(formatSessionLockOption(0, "hi")).toContain("बंद");
     expect(formatSessionLockOption(15, "en")).toContain("15 minutes");
     expect(formatSessionLockOption(15, "hi")).toContain("15 मिनट");
+  });
+});
+
+describe("OBS-01: Persisted session lock state & identity isolation", () => {
+  beforeEach(() => {
+    Object.defineProperty(globalThis, "localStorage", {
+      value: createMemoryStorage(),
+      configurable: true,
+      writable: true,
+    });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(globalThis, "localStorage", {
+      value: originalLocalStorage,
+      configurable: true,
+      writable: true,
+    });
+  });
+
+  it("persists non-secret lock state across simulated reload and clears on unlock/signout", () => {
+    const record = persistSessionLockState({
+      userId: "user-123",
+      tenantId: "tenant-abc",
+      role: "pharmacist",
+      lockedAt: 1735340000000,
+    });
+    expect(record).toEqual({
+      locked: true,
+      userId: "user-123",
+      tenantId: "tenant-abc",
+      role: "pharmacist",
+      lockedAt: 1735340000000,
+    });
+
+    const raw = localStorage.getItem(SESSION_LOCK_STATE_STORAGE_KEY);
+    expect(raw).toBeTruthy();
+    const serialized = raw!;
+    expect(serialized).not.toMatch(/password|token|secret|pin|email|credential/i);
+
+    // Reload: before AccessGate finishes resolving tenant/role
+    const restored = readPersistedSessionLockState();
+    expect(isSessionLockedForUser("user-123")).toBe(true);
+    expect(
+      evaluatePersistedSessionLock(restored, {
+        userId: "user-123",
+        tenantResolved: false,
+      }),
+    ).toEqual({ locked: true, reason: "pending_binding_matched" });
+
+    // Reload: after AccessGate confirms same user, tenant, and role
+    expect(
+      evaluatePersistedSessionLock(restored, {
+        userId: "user-123",
+        tenantId: "tenant-abc",
+        role: "pharmacist",
+        tenantResolved: true,
+      }),
+    ).toEqual({ locked: true, reason: "matched" });
+
+    // Unlock / explicit sign-out clears persisted lock
+    clearPersistedSessionLockState();
+    expect(readPersistedSessionLockState()).toBeNull();
+    expect(isSessionLockedForUser("user-123")).toBe(false);
+  });
+
+  it("isolates persisted locks on account switch, tenant switch, role change, or malformed data", () => {
+    persistSessionLockState({
+      userId: "user-A",
+      tenantId: "tenant-1",
+      role: "cashier",
+      lockedAt: 1735340000000,
+    });
+    const restored = readPersistedSessionLockState();
+
+    // Account switch (user B must not inherit user A's lock)
+    expect(
+      evaluatePersistedSessionLock(restored, {
+        userId: "user-B",
+        tenantId: "tenant-1",
+        role: "cashier",
+        tenantResolved: true,
+      }),
+    ).toEqual({ locked: false, reason: "user_mismatch" });
+    expect(isSessionLockedForUser("user-B")).toBe(false);
+
+    // Tenant switch
+    expect(
+      evaluatePersistedSessionLock(restored, {
+        userId: "user-A",
+        tenantId: "tenant-2",
+        role: "cashier",
+        tenantResolved: true,
+      }),
+    ).toEqual({ locked: false, reason: "tenant_mismatch" });
+
+    // Role change
+    expect(
+      evaluatePersistedSessionLock(restored, {
+        userId: "user-A",
+        tenantId: "tenant-1",
+        role: "manager",
+        tenantResolved: true,
+      }),
+    ).toEqual({ locked: false, reason: "role_mismatch" });
+
+    // Malformed payloads ignored safely
+    localStorage.setItem(SESSION_LOCK_STATE_STORAGE_KEY, "{broken-json");
+    expect(readPersistedSessionLockState()).toBeNull();
+    localStorage.setItem(
+      SESSION_LOCK_STATE_STORAGE_KEY,
+      JSON.stringify({ locked: false, userId: "user-A", lockedAt: 1 }),
+    );
+    expect(readPersistedSessionLockState()).toBeNull();
   });
 });

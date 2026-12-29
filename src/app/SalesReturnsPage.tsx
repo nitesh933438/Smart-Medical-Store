@@ -1,8 +1,8 @@
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { RotateCcw, RefreshCw, Search } from "lucide-react";
 
-import { useStoreAccess } from "./AccessGate";
+import { useStoreAccess } from "./storeAccessContext";
 import { canManagePage } from "./permissions";
 import { getSales } from "../database/local/salesService";
 import {
@@ -16,6 +16,7 @@ import type {
   SalesReturnRecord,
 } from "../types/returnsTypes";
 
+import { formatIstDateKey } from "../utils/format";
 import { useModuleT } from "../utils/useAppLang";
 import { logAndLocalizeError } from "../utils/errorLocalization";
 import { SALES_RETURNS_DICT } from "../utils/i18nOps";
@@ -23,12 +24,7 @@ import { SALES_RETURNS_DICT } from "../utils/i18nOps";
 import "./ReturnsLedgerPage.css";
 
 function today(): string {
-  const date = new Date();
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
+  return formatIstDateKey();
 }
 
 function formatMoney(paise: number, lang: "en" | "hi" = "en"): string {
@@ -78,7 +74,7 @@ export default function SalesReturnsPage({
     [selectedSale, saleItemId],
   );
 
-  async function loadData() {
+  const loadData = useCallback(async () => {
     if (!tenantId) {
       setLoading(false);
       return;
@@ -102,11 +98,19 @@ export default function SalesReturnsPage({
     } finally {
       setLoading(false);
     }
-  }
+  }, [tenantId, lang, tx]);
 
   useEffect(() => {
-    void loadData();
-  }, [tenantId]);
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadData();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadData]);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -431,7 +435,11 @@ export default function SalesReturnsPage({
                           : record.refundMethod.toUpperCase()}
                       </td>
                       <td>
-                        <span className="rl-status">{record.status}</span>
+                        <span className="rl-status">
+                          {record.status === "cancelled"
+                            ? tx("statusCancelled")
+                            : tx("statusCompleted")}
+                        </span>
                       </td>
                       {onIssueCreditNote && (
                         <td>

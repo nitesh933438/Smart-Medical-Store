@@ -14,8 +14,14 @@ import {
   Wallet,
 } from "lucide-react";
 
-import { useStoreAccess } from "./AccessGate";
+import { useStoreAccess } from "./storeAccessContext";
 import { canAccessPage } from "./permissions";
+import {
+  buildExpensesReportCsv,
+  buildPurchasesReportCsv,
+  buildSalesReportCsv,
+  getCategoryLabel,
+} from "./reportsCsv";
 import { getSales } from "../database/local/salesService";
 import { getPurchases } from "../database/local/purchaseService";
 import { getInventorySummary } from "../database/local/inventoryService";
@@ -65,6 +71,10 @@ import {
   type StockValuationReport,
   type TrialBalanceReport,
 } from "../database/local/financialReportsService";
+import {
+  getIstDayBoundsMs,
+  istDateKeyToBoundsMs,
+} from "../utils/format";
 import { buildSafeCsv } from "../utils/csv";
 import { REPORTS_DICT } from "../utils/i18nFinanceReports";
 import { useModuleT } from "../utils/useAppLang";
@@ -180,10 +190,6 @@ function formatMoney(paise: number, locale = "en-IN"): string {
   });
 }
 
-function formatDate(timestamp: number): string {
-  return new Date(timestamp).toLocaleDateString("en-IN");
-}
-
 function downloadCsv(filename: string, csv: string) {
   const blob = new Blob(["\uFEFF", csv], {
     type: "text/csv;charset=utf-8;",
@@ -197,93 +203,6 @@ function downloadCsv(filename: string, csv: string) {
   link.click();
 
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-export function buildSalesReportCsv(sales: SaleRecord[]): string {
-  return buildSafeCsv(
-    [
-      "Invoice",
-      "Date",
-      "Customer",
-      "Payment Method",
-      "Subtotal (₹)",
-      "Discount (₹)",
-      "Tax (₹)",
-      "Total (₹)",
-      "Paid (₹)",
-      "Due (₹)",
-      "Status",
-    ],
-    sales.map((sale) => [
-      sale.invoiceNumber,
-      formatDate(sale.saleDate),
-      sale.customerName,
-      sale.paymentMethod,
-      (sale.subtotalPaise / 100).toFixed(2),
-      (sale.discountPaise / 100).toFixed(2),
-      (sale.taxPaise / 100).toFixed(2),
-      (sale.totalPaise / 100).toFixed(2),
-      (sale.paidPaise / 100).toFixed(2),
-      (sale.duePaise / 100).toFixed(2),
-      sale.status,
-    ]),
-    { alwaysQuote: true },
-  );
-}
-
-export function buildPurchasesReportCsv(purchases: PurchaseRecord[]): string {
-  return buildSafeCsv(
-    [
-      "Invoice",
-      "Date",
-      "Supplier",
-      "Total (₹)",
-      "Paid (₹)",
-      "Due (₹)",
-      "Status",
-    ],
-    purchases.map((purchase) => [
-      purchase.invoiceNumber,
-      formatDate(purchase.purchaseDate),
-      purchase.supplierName,
-      (purchase.totalPaise / 100).toFixed(2),
-      (purchase.paidPaise / 100).toFixed(2),
-      (purchase.duePaise / 100).toFixed(2),
-      purchase.status,
-    ]),
-    { alwaysQuote: true },
-  );
-}
-
-export function buildExpensesReportCsv(expenses: ExpenseRecord[]): string {
-  return buildSafeCsv(
-    [
-      "Title",
-      "Category",
-      "Date",
-      "Payment Method",
-      "Amount (₹)",
-      "Reference Number",
-      "Description",
-    ],
-    expenses.map((expense) => [
-      expense.title,
-      getCategoryLabel(expense.category),
-      formatDate(expense.expenseDate),
-      expense.paymentMethod,
-      (expense.amountPaise / 100).toFixed(2),
-      expense.referenceNumber ?? "",
-      expense.description ?? "",
-    ]),
-    { alwaysQuote: true },
-  );
-}
-
-function getCategoryLabel(category: ExpenseCategory): string {
-  return (
-    expenseCategories.find((item) => item.value === category)?.label ??
-    category
-  );
 }
 
 function buildFinancialSuiteCsv(payload: LoadedReportPayload): string {
@@ -490,6 +409,64 @@ export default function ReportsPage() {
         return method;
     }
   };
+  const ageingBucketLabel = (bucket: string): string => {
+    switch (bucket) {
+      case "0_30":
+        return tx("mBucket0To30");
+      case "31_60":
+        return tx("mBucket31To60");
+      case "61_90":
+        return tx("mBucket61To90");
+      case "90_plus":
+        return tx("mBucket90Plus");
+      default:
+        return bucket.replace("_", "-");
+    }
+  };
+  const stockValuationStatusLabel = (
+    classification: "sellable" | "expired" | "quarantined_or_recalled",
+    statusLabel: string,
+  ): string => {
+    if (classification === "expired") return tx("stockStatusExpired");
+    if (classification === "quarantined_or_recalled") {
+      return statusLabel.toLowerCase().includes("recalled")
+        ? tx("stockStatusRecalled")
+        : tx("stockStatusQuarantined");
+    }
+    return tx("stockStatusSellable");
+  };
+  const stockMovementTypeLabel = (type: string): string => {
+    switch (type) {
+      case "purchase":
+        return tx("movPurchase");
+      case "sale":
+        return tx("movSale");
+      case "return":
+        return tx("movReturn");
+      case "adjustment":
+        return tx("movAdjustment");
+      case "damage":
+        return tx("movDamage");
+      default:
+        return type;
+    }
+  };
+  const paymentSourceLabel = (source: string): string => {
+    switch (source) {
+      case "sale_counter":
+        return tx("srcSaleCounter");
+      case "customer_receipt":
+        return tx("srcCustomerReceipt");
+      case "supplier_payment":
+        return tx("srcSupplierPayment");
+      case "purchase_direct":
+        return tx("srcPurchaseDirect");
+      case "refund_or_reversal":
+        return tx("srcRefundReversal");
+      default:
+        return source.replace(/_/g, " ");
+    }
+  };
 
   const { access } = useStoreAccess();
   const tenantId = access.tenantId;
@@ -522,6 +499,7 @@ export default function ReportsPage() {
   });
 
   const [period, setPeriod] = useState<Period>("30");
+  const [nowAnchorMs, setNowAnchorMs] = useState<number>(() => Date.now());
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [loading, setLoading] = useState(true);
@@ -585,6 +563,7 @@ export default function ReportsPage() {
       setCustomers(customerRows);
       setSuppliers(supplierRows);
       setIntegrity(integritySummary);
+      setNowAnchorMs(Date.now());
 
       if (coaRows.length > 0 && !filterAccountId) {
         setFilterAccountId(coaRows[0].id);
@@ -596,10 +575,18 @@ export default function ReportsPage() {
     } finally {
       setLoading(false);
     }
-  }, [tenantId, access.role, filterAccountId, tx]);
+  }, [tenantId, access.role, filterAccountId, lang, tx]);
 
   useEffect(() => {
-    void loadReports();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadReports();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadReports]);
 
   const loadSelectedFinancialReport = useCallback(async () => {
@@ -748,24 +735,29 @@ export default function ReportsPage() {
     filterSupplierId,
     filterPaymentMethod,
     accounts,
+    lang,
     tx,
   ]);
 
   useEffect(() => {
-    if (mode === "financial") {
-      void loadSelectedFinancialReport();
-    }
+    if (mode !== "financial") return;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadSelectedFinancialReport();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [mode, loadSelectedFinancialReport]);
 
   const dateRange = useMemo(() => {
     if (startDate || endDate) {
-      const start = startDate
-        ? new Date(`${startDate}T00:00:00`).getTime()
-        : 0;
-
-      const end = endDate
-        ? new Date(`${endDate}T23:59:59.999`).getTime()
-        : Number.MAX_SAFE_INTEGER;
+      const startBounds = startDate ? istDateKeyToBoundsMs(startDate) : null;
+      const endBounds = endDate ? istDateKeyToBoundsMs(endDate) : null;
+      const start = startBounds ? startBounds.startMs : 0;
+      const end = endBounds ? endBounds.inclusiveEndMs : Number.MAX_SAFE_INTEGER;
 
       return { start, end };
     }
@@ -775,14 +767,12 @@ export default function ReportsPage() {
     }
 
     const days = Number(period);
-    const end = Date.now();
-    const start = new Date();
+    const end = nowAnchorMs;
+    const todayIst = getIstDayBoundsMs(nowAnchorMs);
+    const start = todayIst.startMs - (days - 1) * 86_400_000;
 
-    start.setHours(0, 0, 0, 0);
-    start.setDate(start.getDate() - (days - 1));
-
-    return { start: start.getTime(), end };
-  }, [period, startDate, endDate]);
+    return { start, end };
+  }, [period, startDate, endDate, nowAnchorMs]);
 
   const filteredSales = useMemo(
     () =>
@@ -909,7 +899,7 @@ export default function ReportsPage() {
     const totals = new Map<string, number>();
 
     for (const sale of filteredSales) {
-      const method = sale.paymentMethod.replace("_", " ");
+      const method = sale.paymentMethod;
       totals.set(method, (totals.get(method) ?? 0) + sale.paidPaise);
     }
 
@@ -933,7 +923,7 @@ export default function ReportsPage() {
     const totals = new Map<string, number>();
 
     for (const expense of filteredExpenses) {
-      const method = expense.paymentMethod.replace("_", " ");
+      const method = expense.paymentMethod;
       totals.set(
         method,
         (totals.get(method) ?? 0) + expense.amountPaise,
@@ -947,9 +937,7 @@ export default function ReportsPage() {
     const totals = new Map<number, number>();
 
     for (const sale of filteredSales) {
-      const date = new Date(sale.saleDate);
-      date.setHours(0, 0, 0, 0);
-      const key = date.getTime();
+      const key = getIstDayBoundsMs(sale.saleDate).startMs;
 
       totals.set(key, (totals.get(key) ?? 0) + sale.totalPaise);
     }
@@ -958,7 +946,9 @@ export default function ReportsPage() {
       .sort((a, b) => b[0] - a[0])
       .slice(0, 10)
       .map(([timestamp, amount]) => [
-        new Date(timestamp).toLocaleDateString(locale),
+        new Date(timestamp).toLocaleDateString(locale, {
+          timeZone: "Asia/Kolkata",
+        }),
         amount,
       ] as const);
   }, [filteredSales, locale]);
@@ -1134,7 +1124,7 @@ export default function ReportsPage() {
               <tbody>
                 {[...r.operatingLines, ...r.financingLines].map((l, idx) => (
                   <tr key={idx}>
-                    <td>{l.category}</td><td>{l.label}</td>
+                    <td>{l.category === "operating" ? tx("flowOperating") : tx("flowFinancing")}</td><td>{l.label}</td>
                     <td className="num">{fmtMoney(l.inflowPaise)}</td>
                     <td className="num">{fmtMoney(l.outflowPaise)}</td>
                     <td className="num">{fmtMoney(l.netPaise)}</td>
@@ -1221,7 +1211,7 @@ export default function ReportsPage() {
                     <td>{row.invoiceNumber}</td><td>{row.invoiceDate}</td><td>{row.partyName}</td>
                     <td className="num">{fmtMoney(row.totalPaise)}</td>
                     <td className="num">{fmtMoney(row.duePaise)}</td>
-                    <td>{row.ageDays}d</td><td>{row.bucket.replace("_", "-")}</td>
+                    <td>{tx("ageDaysShort", { days: row.ageDays })}</td><td>{ageingBucketLabel(row.bucket)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1330,7 +1320,7 @@ export default function ReportsPage() {
                     <td className="num">{row.quantity}</td>
                     <td className="num">{fmtMoney(row.costValuePaise)}</td>
                     <td className="num">{fmtMoney(row.mrpValuePaise)}</td>
-                    <td>{row.statusLabel}</td>
+                    <td>{stockValuationStatusLabel(row.classification, row.statusLabel)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1354,7 +1344,7 @@ export default function ReportsPage() {
               <tbody>
                 {r.rows.map((row) => (
                   <tr key={row.id}>
-                    <td>{row.dateKey}</td><td>{row.medicineName}</td><td>{row.batchNumber}</td><td>{row.type}</td>
+                    <td>{row.dateKey}</td><td>{row.medicineName}</td><td>{row.batchNumber}</td><td>{stockMovementTypeLabel(row.type)}</td>
                     <td className="num">{row.quantityChange > 0 ? `+${row.quantityChange}` : row.quantityChange}</td>
                     <td className="num">{fmtMoney(row.costValueImpactPaise)}</td>
                     <td>{row.note || "—"}</td>
@@ -1410,7 +1400,7 @@ export default function ReportsPage() {
               <tbody>
                 {r.notes.map((n) => (
                   <tr key={n.id}>
-                    <td>{n.noteNumber}</td><td>{n.noteType.replace("_", " ")}</td><td>{n.noteDate}</td><td>{n.partyName}</td>
+                    <td>{n.noteNumber}</td><td>{n.noteType === "credit_note" ? tx("noteCreditNote") : tx("noteDebitNote")}</td><td>{n.noteDate}</td><td>{n.partyName}</td>
                     <td className="num">{fmtMoney(n.taxableValuePaise)}</td>
                     <td className="num">{fmtMoney(n.totalTaxPaise)}</td>
                     <td className="num">{fmtMoney(n.totalPaise)}</td>
@@ -1437,7 +1427,7 @@ export default function ReportsPage() {
               <tbody>
                 {r.rows.map((row) => (
                   <tr key={row.id}>
-                    <td>{row.dateKey}</td><td>{row.source.replace(/_/g, " ")}</td><td>{row.partyName}</td><td>{paymentMethodLabel(row.paymentMethod)}</td>
+                    <td>{row.dateKey}</td><td>{paymentSourceLabel(row.source)}</td><td>{row.partyName}</td><td>{paymentMethodLabel(row.paymentMethod)}</td>
                     <td className="num">{fmtMoney(row.inflowPaise)}</td>
                     <td className="num">{fmtMoney(row.outflowPaise)}</td>
                   </tr>
