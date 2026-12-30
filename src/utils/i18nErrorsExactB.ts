@@ -791,4 +791,9 @@ export const ERROR_EXACT_PART_B: Record<string, ErrorTranslationEntry> = {
     en: "Unable to process this image in your browser. Please try a different image.",
     hi: "इस ब्राउज़र में यह इमेज प्रोसेस नहीं हो सकी। कृपया कोई अन्य इमेज आज़माएँ।",
   },
+  "ENVIRONMENT MISCONFIGURATION: Staging build cannot connect to the production Firebase project (smart-medical-store-33f28). Use a dedicated staging project.": {
+    code: "ENV_STAGING_PROD_PROJECT_MISMATCH",
+    en: "Staging build cannot connect to the production Firebase project. Use a dedicated staging project.",
+    hi: "स्टेजिंग बिल्ड प्रोडक्शन फायरबेस प्रोजेक्ट से कनेक्ट नहीं हो सकता। कृपया समर्पित स्टेजिंग प्रोजेक्ट का उपयोग करें।",
+  },
 };

@@ -1,6 +1,8 @@
 {
   "projects": {
     "default": "demo-smart-medical-store",
+    "demo": "demo-smart-medical-store",
+    "staging": "smart-medical-store-staging",
     "production": "smart-medical-store-33f28"
   },
   "targets": {},

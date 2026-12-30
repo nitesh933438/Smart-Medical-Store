@@ -1,9 +1,63 @@
+import { existsSync, readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 
-export default defineConfig({
-  plugins: [
+function getStagingConfig() {
+  const stagingFile = existsSync(".env.staging.local")
+    ? ".env.staging.local"
+    : existsSync(".env.staging")
+      ? ".env.staging"
+      : null;
+
+  const overrides: Record<string, string> = {
+    VITE_FIREBASE_PROJECT_ID: "smart-medical-store-staging",
+    VITE_FIREBASE_AUTH_DOMAIN: "smart-medical-store-staging.firebaseapp.com",
+    VITE_FIREBASE_API_KEY: "",
+    VITE_FIREBASE_APP_ID: "",
+  };
+
+  if (stagingFile) {
+    const lines = readFileSync(stagingFile, "utf-8").split("\n");
+    for (const line of lines) {
+      const match = line.match(/^\s*([\w.-]+)\s*=\s*(.*)?\s*$/);
+      if (match) {
+        overrides[match[1]] = (match[2] || "").trim().replace(/^['"](.*)['"]$/, "$1");
+      }
+    }
+  }
+
+  if (overrides.VITE_FIREBASE_PROJECT_ID === "smart-medical-store-33f28") {
+    throw new Error(
+      "BUILD BLOCKED: Staging build cannot use the production Firebase project (smart-medical-store-33f28). Use a dedicated staging project.",
+    );
+  }
+
+  return overrides;
+}
+
+export default defineConfig(({ mode }) => {
+  const isStaging = mode === "staging";
+  const stagingConfig = isStaging ? getStagingConfig() : null;
+
+  return {
+    define: stagingConfig
+      ? {
+          "import.meta.env.VITE_FIREBASE_PROJECT_ID": JSON.stringify(
+            stagingConfig.VITE_FIREBASE_PROJECT_ID,
+          ),
+          "import.meta.env.VITE_FIREBASE_AUTH_DOMAIN": JSON.stringify(
+            stagingConfig.VITE_FIREBASE_AUTH_DOMAIN,
+          ),
+          "import.meta.env.VITE_FIREBASE_API_KEY": JSON.stringify(
+            stagingConfig.VITE_FIREBASE_API_KEY,
+          ),
+          "import.meta.env.VITE_FIREBASE_APP_ID": JSON.stringify(
+            stagingConfig.VITE_FIREBASE_APP_ID,
+          ),
+        }
+      : undefined,
+    plugins: [
     react(),
     VitePWA({
       registerType: "prompt",
@@ -138,4 +192,5 @@ export default defineConfig({
     ],
   },
   server: { host: "0.0.0.0", port: 3000, allowedHosts: true },
+  };
 });

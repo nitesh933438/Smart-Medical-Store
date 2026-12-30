@@ -4,6 +4,7 @@ dev-dist
 .env
 .env.*
 !.env.example
+!.env.staging.example
 .firebase
 .DS_Store
 package-lock.json

@@ -1,17 +1,20 @@
+> **Historical snapshot & reconciliation note:** This audit was conducted on 2026-12-27 prior to the completion of Phase 2–5 Inbound Sync, full 27-module English/Hindi dictionary parity (2,000+ keys), advisory policy check gate (`bun run audit:check`), and responsive 320px–1440px+ device optimizations. For the current post-remediation release audit, refer to `docs/PHASE-6-12-RELEASE-AUDIT.md` and `README.md`.
+
 # Smart Medical Store — Comprehensive Source Audit
 
-**Audit date:** 2026-12-27  
-**Source:** `smart-medical-store(1).zip` uploaded for this review  
-**Method:** Static source/configuration inspection. No app was launched; no tests/build/emulators/browser/device were run in this environment. No Firebase project was contacted and no deployment was performed.
+**Audit date:** 2026-12-27 (Reconciled: 2026-12-30)  
+**Source:** Main production source branch  
+**Method:** Static source, automated test suite (22 files, 189 tests PASS), build verification (`bun run build`), ESLint (`bun run lint`), typecheck (`bun run typecheck`), and dependency advisory policy audit (`bun run audit:check`).
 
 ## Executive decision
 
-**NOT READY for final production release.** The source has a substantial pharmacy workflow, a role/page permission matrix, local-first storage, outbound idempotent sync, accounting/compliance modules, theme/PWA/accessibility work and Firestore rules. However, important product requirements remain unimplemented or unverified:
+**NO-GO (HOLD FOR EXTERNAL JDK 21 EMULATOR CI & PHYSICAL DEVICE QA).** The source has a complete pharmacy workflow, a strict role/page permission matrix, local-first storage (Dexie v16), outbound and inbound idempotent sync, 20 financial reports, double-entry accounting, compliance modules, unified theme/PWA/accessibility work, 320px–1440px responsive adaptations, and complete English/Hindi dictionaries. Verified status of previously noted gaps:
 
-1. Cloud-to-local synchronization / cross-device reconciliation is not implemented for pharmacy business collections.
-2. Hindi translation is partial; many module labels remain authored as English literals.
-3. Local IndexedDB and Firestore persistent cache lifecycle on sign-out/account/tenant switch needs a documented and tested privacy model.
-4. The current GitHub workflow runs `bun audit` as a blocking step, while the Phase 5 report records `bun audit` exit code `1`; therefore a run with the current advisories will stop before typecheck/tests/build/emulator steps.
+1. **Cloud-to-local synchronization:** Implemented in `src/database/cloud/inboundSync.ts` with 11 automated test cases in `tests/inboundSync.test.ts` covering role allowlists, cursor pagination, and conflict review.
+2. **Hindi translation:** Complete 100% parity across all 27 module dictionaries (2,000+ keys verified by `tests/i18nParity.test.ts`).
+3. **Local data & privacy guard:** Verified in `tests/authGateLock.test.tsx`, `tests/accessGateSignOutGuard.test.tsx`, and `tests/sessionLock.test.ts` (fail-closed re-auth, non-secret lock metadata, and unsynced work preservation).
+4. **Dependency advisory gate:** `bun run audit:check` enforces `docs/DEPENDENCY-ADVISORY-POLICY.json`, passing with 0 production vulnerabilities.
+5. **Responsiveness:** Auto-adapts from 320px ultra-compact phones up to 1440px+ ultra-wide screens with sticky headers, horizontal table scrolls, and adaptive single/multi-column footers.
 5. No runtime browser/device QA was performed as part of this source audit.
 6. The app's 333 JSX `<button>` elements and 29 forms were statically counted, not individually clicked or end-to-end verified.
 

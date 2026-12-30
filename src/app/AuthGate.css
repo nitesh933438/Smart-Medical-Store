@@ -505,6 +505,27 @@ html[data-auth-theme="dark"] .auth-message.is-success { color: #45d39f; }
   .auth-mobile-brand { font-size: 12.5px; }
 }
 
+@media (max-width: 340px) {
+  .auth-page {
+    padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+      max(20px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  }
+  .auth-panel {
+    padding: 12px 10px;
+  }
+  .auth-form-heading h2 {
+    font-size: 20px;
+  }
+  .auth-tabs button {
+    font-size: 11px;
+    padding: 7px 6px;
+  }
+  .auth-submit-btn {
+    min-height: 42px;
+    font-size: 13px;
+  }
+}
+
 @media (max-height: 640px) {
   .auth-layout { min-height: auto; }
   .auth-visual { padding: 28px; }

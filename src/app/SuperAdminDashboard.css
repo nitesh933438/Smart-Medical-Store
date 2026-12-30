@@ -1866,6 +1866,34 @@ html.dark .sa-footer-top-btn:hover:not(:disabled) {
   }
 }
 
+@media (max-width: 340px) {
+  .sa-topbar {
+    padding: env(safe-area-inset-top) max(6px, env(safe-area-inset-right)) 0
+      max(6px, env(safe-area-inset-left));
+    gap: 4px;
+  }
+  .sa-topbar-left {
+    gap: 6px;
+  }
+  .sa-topbar-right {
+    gap: 3px;
+  }
+  .sa-menu-btn,
+  .sa-theme-cycle-btn,
+  .sa-refresh {
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
+    min-height: 32px;
+  }
+  .sa-lang-btn {
+    min-height: 32px;
+    height: 32px;
+    padding: 0 6px;
+    font-size: 10.5px;
+  }
+}
+
 @media (max-height: 600px) {
   .sa-brand-row {
     padding-bottom: 10px;

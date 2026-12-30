@@ -19,6 +19,17 @@ const config = {
 export const firebaseConfigured = Boolean(
   config.apiKey && config.authDomain && config.projectId && config.appId,
 );
+
+// Safety guard: prevent accidental environment mixing where staging connects to production Firebase
+if (
+  import.meta.env.MODE === "staging" &&
+  config.projectId === "smart-medical-store-33f28"
+) {
+  throw new Error(
+    "ENVIRONMENT MISCONFIGURATION: Staging build cannot connect to the production Firebase project (smart-medical-store-33f28). Use a dedicated staging project.",
+  );
+}
+
 const app = firebaseConfigured ? (getApps()[0] ?? initializeApp(config)) : null;
 export const auth = app ? getAuth(app) : null;
 

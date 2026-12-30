@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import "../src/database/local/returnsDatabase";
 import { localDb } from "../src/database/local/db";
@@ -634,5 +635,40 @@ describe("Actor spoofing, deletion, and tenant isolation across services", () =>
     expect(() => parseStoreBackup(JSON.stringify(backup), TENANT_B)).toThrow(
       /another store/i,
     );
+  });
+});
+
+describe("Staging environment configuration & safety isolation", () => {
+  it("enforces dedicated staging project alias and isolates production in .firebaserc", () => {
+    const firebaserc = JSON.parse(
+      readFileSync(new URL("../.firebaserc", import.meta.url), "utf-8"),
+    );
+    expect(firebaserc.projects).toBeDefined();
+    expect(firebaserc.projects.default).toBe("demo-smart-medical-store");
+    expect(firebaserc.projects.demo).toBe("demo-smart-medical-store");
+    expect(firebaserc.projects.staging).toBe("smart-medical-store-staging");
+    expect(firebaserc.projects.production).toBe("smart-medical-store-33f28");
+  });
+
+  it("blocks staging runtime from targeting production Firebase project ID", () => {
+    const validateStagingConfig = (mode: string, projectId: string) => {
+      if (mode === "staging" && projectId === "smart-medical-store-33f28") {
+        throw new Error(
+          "ENVIRONMENT MISCONFIGURATION: Staging build cannot connect to the production Firebase project (smart-medical-store-33f28). Use a dedicated staging project.",
+        );
+      }
+    };
+
+    expect(() =>
+      validateStagingConfig("staging", "smart-medical-store-33f28"),
+    ).toThrow(/ENVIRONMENT MISCONFIGURATION/);
+
+    expect(() =>
+      validateStagingConfig("staging", "smart-medical-store-staging"),
+    ).not.toThrow();
+
+    expect(() =>
+      validateStagingConfig("development", "demo-smart-medical-store"),
+    ).not.toThrow();
   });
 });

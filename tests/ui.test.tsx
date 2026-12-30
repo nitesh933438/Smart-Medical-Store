@@ -18,6 +18,7 @@ import AccountingPage from "../src/app/AccountingPage";
 import ReconciliationPage from "../src/app/ReconciliationPage";
 import ReportsPage from "../src/app/ReportsPage";
 import BackupRestorePage from "../src/app/BackupRestorePage";
+import { AppFooter } from "../src/app/AppFooter";
 import type { SaleRecord } from "../src/types/domain";
 
 describe("GstInvoiceModal rendering", () => {
@@ -131,3 +132,76 @@ describe("Phase 4 UI pages SSR smoke rendering", () => {
     expect(backupHtml).toContain("Restore Verified Backup");
   });
 });
+
+describe("AppFooter rendering and RBAC filter verification", () => {
+  it("renders owner branding, full operational/financial navigation links, GSTIN, and legal buttons", () => {
+    const html = renderToStaticMarkup(
+      <AppFooter
+        storeName="Alpha Care Pharmacy"
+        storeBranding={{
+          storeName: "Alpha Care Pharmacy",
+          ownerName: "Dr. Sharma",
+          phone: "9876543210",
+          email: "support@alphacare.in",
+          gstin: "10ABCDE1234F1Z2",
+          address: "12 Station Road",
+          city: "Patna",
+          state: "Bihar",
+          postalCode: "800001",
+        }}
+        role="owner"
+        lang="en"
+        online={true}
+        themePreference="system"
+        onNavigate={() => {}}
+        onOpenHelp={() => {}}
+        onToggleLang={() => {}}
+        onCycleTheme={() => {}}
+      />,
+    );
+
+    expect(html).toContain("Alpha Care Pharmacy");
+    expect(html).toContain("Dr. Sharma");
+    expect(html).toContain("9876543210");
+    expect(html).toContain("support@alphacare.in");
+    expect(html).toContain("10ABCDE1234F1Z2");
+    expect(html).toContain("12 Station Road, Patna - 800001, Bihar");
+    expect(html).toContain("New Sale");
+    expect(html).toContain("Accounting");
+    expect(html).toContain("Compliance");
+    expect(html).toContain("Backup &amp; Restore");
+    expect(html).toContain("Online");
+  });
+
+  it("filters out restricted financial links for staff role and handles Hindi localization", () => {
+    const html = renderToStaticMarkup(
+      <AppFooter
+        storeName="Aastha Medical"
+        storeBranding={{
+          storeName: "Aastha Medical",
+        }}
+        role="staff"
+        lang="hi"
+        online={false}
+        themePreference="dark"
+        onNavigate={() => {}}
+        onOpenHelp={() => {}}
+        onToggleLang={() => {}}
+        onCycleTheme={() => {}}
+      />,
+    );
+
+    expect(html).toContain("Aastha Medical");
+    expect(html).toContain("ऑफ़लाइन");
+    // Staff role does not have access to New Sale, Accounting, Reports or Backup & Restore
+    expect(html).not.toContain("New Sale");
+    expect(html).not.toContain("नई बिक्री");
+    expect(html).not.toContain("Accounting");
+    expect(html).not.toContain("अकाउंटिंग");
+    expect(html).not.toContain("Backup &amp; Restore");
+    // But staff can see Overview and Medicines
+    expect(html).toContain("सारांश");
+    expect(html).toContain("दवाइयाँ");
+  });
+});
+

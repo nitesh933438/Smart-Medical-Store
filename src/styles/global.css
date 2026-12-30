@@ -601,6 +601,7 @@ html.dark :disabled,
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .crumb span {
@@ -3043,6 +3044,65 @@ html[data-theme="dark"] .purple,
   .stats[data-count="5"] .stat-card:last-child,
   .stats[data-count="3"] .stat-card:last-child {
     grid-column: auto;
+  }
+  footer.app-footer {
+    padding: 14px 12px 12px;
+  }
+  .app-footer-nav-list {
+    grid-template-columns: 1fr;
+  }
+  .app-footer-bottom-actions {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 340px) {
+  .topbar {
+    padding: env(safe-area-inset-top) max(6px, env(safe-area-inset-right)) 0
+      max(6px, env(safe-area-inset-left));
+    gap: 3px;
+  }
+  .topbar-left {
+    gap: 4px;
+  }
+  .top-actions {
+    gap: 3px;
+  }
+  .topbar .mobile-menu,
+  .topbar .icon-btn,
+  .top-avatar {
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    min-height: 32px;
+  }
+  .topbar .connection,
+  .topbar .sync-trigger {
+    min-width: 32px;
+    min-height: 32px;
+    height: 32px;
+    padding: 0 4px;
+  }
+  .topbar .sms-lang-toggle {
+    min-height: 32px;
+    height: 32px;
+    padding: 0 5px;
+    font-size: 10.5px;
+  }
+  .crumb {
+    font-size: 11px;
+  }
+  footer.app-footer {
+    padding: 12px 10px 10px;
+    border-radius: 12px;
+  }
+  .sms-gate-page {
+    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+      max(18px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  }
+  .sms-gate-card {
+    padding: 16px 12px;
+    border-radius: 12px;
   }
 }
 
