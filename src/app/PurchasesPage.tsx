@@ -37,6 +37,7 @@ import {
   parseRupeesToPaise,
 } from "../utils/gst";
 import GstInvoiceModal from "./GstInvoiceModal";
+import { buildStoreHeaderInfo, readStoreBranding } from "../utils/storeBranding";
 import type {
   MedicineRecord,
   PaymentMethod,
@@ -127,6 +128,12 @@ export default function PurchasesPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
+  const [supplierFilter, setSupplierFilter] = useState("all");
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<
+    "all" | "paid" | "partial" | "due"
+  >("all");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [selectedPurchase, setSelectedPurchase] =
     useState<PurchaseRecord | null>(null);
@@ -155,6 +162,7 @@ export default function PurchasesPage() {
   ]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [medicinePickerQuery, setMedicinePickerQuery] = useState("");
 
   const activeSuppliers = useMemo(
     () => suppliers.filter((supplier) => supplier.status === "active"),
@@ -170,6 +178,35 @@ export default function PurchasesPage() {
     () => new Map(medicines.map((m) => [m.id, m])),
     [medicines],
   );
+
+  const filteredPickerMedicines = useMemo(() => {
+    const q = medicinePickerQuery.trim().toLowerCase();
+    if (!q) return activeMedicines;
+    return activeMedicines.filter((m) =>
+      [m.name, m.genericName, m.manufacturer, m.barcode, m.sku, m.strength]
+        .filter(Boolean)
+        .some((field) => String(field).toLowerCase().includes(q)),
+    );
+  }, [activeMedicines, medicinePickerQuery]);
+
+  const selectedSupplierDuePaise = useMemo(() => {
+    if (!supplierId) return 0;
+    return purchases
+      .filter((p) => p.supplierId === supplierId && p.status === "completed")
+      .reduce((sum, p) => sum + p.duePaise, 0);
+  }, [purchases, supplierId]);
+
+  const duplicatePurchaseMatch = useMemo(() => {
+    const invNorm = invoiceNumber.trim().toLowerCase();
+    if (!supplierId || !invNorm) return null;
+    return (
+      purchases.find(
+        (p) =>
+          p.supplierId === supplierId &&
+          p.invoiceNumber.trim().toLowerCase() === invNorm,
+      ) ?? null
+    );
+  }, [purchases, supplierId, invoiceNumber]);
 
   const loadData = useCallback(async () => {
     if (!tenantId) {
@@ -236,17 +273,56 @@ export default function PurchasesPage() {
     };
   }, [loadData]);
 
+  const hasActiveFilters = Boolean(
+    search.trim() ||
+      supplierFilter !== "all" ||
+      paymentStatusFilter !== "all" ||
+      fromDate ||
+      toDate,
+  );
+
+  function clearFilters() {
+    setSearch("");
+    setSupplierFilter("all");
+    setPaymentStatusFilter("all");
+    setFromDate("");
+    setToDate("");
+  }
+
   const filteredPurchases = useMemo(() => {
     const query = search.trim().toLowerCase();
 
-    if (!query) return purchases;
+    return purchases.filter((purchase) => {
+      if (supplierFilter !== "all" && purchase.supplierId !== supplierFilter) {
+        return false;
+      }
+      if (paymentStatusFilter !== "all") {
+        if (paymentStatusFilter === "paid" && purchase.duePaise > 0) {
+          return false;
+        }
+        if (
+          paymentStatusFilter === "partial" &&
+          !(purchase.paidPaise > 0 && purchase.duePaise > 0)
+        ) {
+          return false;
+        }
+        if (paymentStatusFilter === "due" && purchase.duePaise <= 0) {
+          return false;
+        }
+      }
+      if (fromDate || toDate) {
+        const key = formatIstDateKey(new Date(purchase.purchaseDate));
+        if (fromDate && key < fromDate) return false;
+        if (toDate && key > toDate) return false;
+      }
+      if (!query) return true;
 
-    return purchases.filter(
-      (purchase) =>
+      return (
         purchase.invoiceNumber.toLowerCase().includes(query) ||
-        purchase.supplierName.toLowerCase().includes(query),
-    );
-  }, [purchases, search]);
+        purchase.supplierName.toLowerCase().includes(query)
+      );
+    });
+  }, [purchases, search, supplierFilter, paymentStatusFilter, fromDate, toDate]);
 
   const totalPurchaseValue = purchases.reduce(
     (sum, purchase) => sum + purchase.totalPaise,
@@ -357,6 +433,7 @@ export default function PurchasesPage() {
     setPaymentMethod("cash");
     setNotes("");
     setDraftItems([{ ...emptyItem }]);
+    setMedicinePickerQuery("");
     setError("");
   };
 
@@ -542,6 +619,66 @@ export default function PurchasesPage() {
           </div>
         </div>
 
+        <div className="sms-filter-bar" style={{ paddingLeft: 18, paddingRight: 18 }}>
+          <select
+            aria-label={tx("filterAllSuppliers")}
+            value={supplierFilter}
+            onChange={(e) => setSupplierFilter(e.target.value)}
+          >
+            <option value="all">{tx("filterAllSuppliers")}</option>
+            {suppliers.map((sup) => (
+              <option key={sup.id} value={sup.id}>
+                {sup.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label={tx("filterAllPayments")}
+            value={paymentStatusFilter}
+            onChange={(e) =>
+              setPaymentStatusFilter(
+                e.target.value as "all" | "paid" | "partial" | "due",
+              )
+            }
+          >
+            <option value="all">{tx("filterAllPayments")}</option>
+            <option value="paid">{tx("filterPaid")}</option>
+            <option value="partial">{tx("filterPartial")}</option>
+            <option value="due">{tx("filterDue")}</option>
+          </select>
+
+          <input
+            type="date"
+            aria-label={tx("filterFromDate")}
+            value={fromDate}
+            onChange={(e) => setFromDate(e.target.value)}
+          />
+          <input
+            type="date"
+            aria-label={tx("filterToDate")}
+            value={toDate}
+            onChange={(e) => setToDate(e.target.value)}
+          />
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              className="sms-filter-clear"
+              onClick={clearFilters}
+            >
+              {tx("clearFilters")}
+            </button>
+          )}
+
+          <span className="sms-filter-meta">
+            {tx("filteredCount", {
+              shown: filteredPurchases.length,
+              total: purchases.length,
+            })}
+          </span>
+        </div>
+
         {loading ? (
           <div className="purchase-empty">{tx("loading")}</div>
         ) : filteredPurchases.length === 0 ? (
@@ -549,6 +686,15 @@ export default function PurchasesPage() {
             <ShoppingBag size={32} />
             <strong>{tx("noPurchases")}</strong>
             <span>{tx("createFirst")}</span>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                className="sms-filter-clear"
+                onClick={clearFilters}
+              >
+                {tx("clearFilters")}
+              </button>
+            )}
           </div>
         ) : (
           <div className="purchase-table-wrap">
@@ -585,15 +731,26 @@ export default function PurchasesPage() {
                       </span>
                     </td>
                     <td>
-                      <button
-                        type="button"
-                        className="purchase-icon-btn"
-                        title={tx("viewPurchase")}
-                        aria-label={tx("viewPurchase")}
-                        onClick={() => setSelectedPurchase(purchase)}
-                      >
-                        <Eye size={17} />
-                      </button>
+                      <div className="sms-row-actions">
+                        <button
+                          type="button"
+                          className="purchase-icon-btn"
+                          title={tx("viewPurchase")}
+                          aria-label={tx("viewPurchase")}
+                          onClick={() => setSelectedPurchase(purchase)}
+                        >
+                          <Eye size={17} />
+                        </button>
+                        <button
+                          type="button"
+                          className="purchase-icon-btn"
+                          title={tx("reprintInvoice")}
+                          aria-label={tx("reprintInvoice")}
+                          onClick={() => setPrintPurchase(purchase)}
+                        >
+                          <Printer size={17} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -634,7 +791,47 @@ export default function PurchasesPage() {
                   <select
                     required
                     value={supplierId}
-                    onChange={(event) => setSupplierId(event.target.value)}
+                    onChange={(event) => {
+                      const nextSupplierId = event.target.value;
+                      setSupplierId(nextSupplierId);
+                      const supplier = activeSuppliers.find(
+                        (s) => s.id === nextSupplierId,
+                      );
+                      if (supplier && storeSettings) {
+                        const supGstPrefix = supplier.gstin
+                          ?.trim()
+                          .toUpperCase()
+                          .slice(0, 2);
+                        const storeGstPrefix = storeSettings.gstin
+                          ?.trim()
+                          .toUpperCase()
+                          .slice(0, 2);
+                        const hasGstCodes =
+                          Boolean(supGstPrefix && /^\d{2}$/.test(supGstPrefix)) &&
+                          Boolean(
+                            storeGstPrefix && /^\d{2}$/.test(storeGstPrefix),
+                          );
+                        if (hasGstCodes) {
+                          setSupplyType(
+                            supGstPrefix === storeGstPrefix
+                              ? "intra_state"
+                              : "inter_state",
+                          );
+                        } else {
+                          const supState = supplier.state?.trim().toLowerCase();
+                          const storeState = storeSettings.state
+                            ?.trim()
+                            .toLowerCase();
+                          if (supState && storeState) {
+                            setSupplyType(
+                              supState === storeState
+                                ? "intra_state"
+                                : "inter_state",
+                            );
+                          }
+                        }
+                      }
+                    }}
                   >
                     <option value="">{tx("selectActiveSupplier")}</option>
                     {activeSuppliers.map((supplier) => (
@@ -646,6 +843,13 @@ export default function PurchasesPage() {
                       </option>
                     ))}
                   </select>
+                  {supplierId && selectedSupplierDuePaise > 0 && (
+                    <span className="sms-inline-hint tabular-nums">
+                      {tx("supplierCurrentDue", {
+                        amount: formatMoney(selectedSupplierDuePaise, lang),
+                      })}
+                    </span>
+                  )}
                 </label>
 
                 <label>
@@ -658,6 +862,13 @@ export default function PurchasesPage() {
                     }
                     placeholder={tx("phInvoiceNumber")}
                   />
+                  {duplicatePurchaseMatch && (
+                    <span className="sms-inline-warn" role="alert">
+                      {tx("duplicateInvoiceWarn", {
+                        invoice: duplicatePurchaseMatch.invoiceNumber,
+                      })}
+                    </span>
+                  )}
                 </label>
 
                 <label>
@@ -686,7 +897,22 @@ export default function PurchasesPage() {
                 </label>
 
                 <label>
-                  {tx("labelPaidAmount")}
+                  <span className="sms-label-action">
+                    <span>{tx("labelPaidAmount")}</span>
+                    {estimatedTotals.roundedTotalPaise > 0 && (
+                      <button
+                        type="button"
+                        className="sms-text-action-btn"
+                        onClick={() =>
+                          setPaidAmount(
+                            (estimatedTotals.roundedTotalPaise / 100).toFixed(2),
+                          )
+                        }
+                      >
+                        {tx("markFullPaid")}
+                      </button>
+                    )}
+                  </span>
                   <input
                     type="number"
                     min="0"
@@ -730,6 +956,26 @@ export default function PurchasesPage() {
                 </button>
               </div>
 
+              <div className="sms-filter-bar" style={{ marginBottom: 12 }}>
+                <input
+                  type="search"
+                  aria-label={tx("quickSearchMedicine")}
+                  placeholder={tx("quickSearchMedicine")}
+                  value={medicinePickerQuery}
+                  onChange={(e) => setMedicinePickerQuery(e.target.value)}
+                  style={{ flex: 1, minWidth: 220 }}
+                />
+                {medicinePickerQuery.trim() && (
+                  <button
+                    type="button"
+                    className="sms-filter-clear"
+                    onClick={() => setMedicinePickerQuery("")}
+                  >
+                    {tx("clearFilters")}
+                  </button>
+                )}
+              </div>
+
               {draftItems.map((item, index) => (
                 <div className="purchase-draft-item" key={index}>
                   <div className="purchase-draft-title">
@@ -756,12 +1002,19 @@ export default function PurchasesPage() {
                         }
                       >
                         <option value="">{tx("selectMedicine")}</option>
-                        {activeMedicines.map((medicine) => (
-                          <option key={medicine.id} value={medicine.id}>
-                            {medicine.name}
-                            {medicine.strength ? ` - ${medicine.strength}` : ""}
-                          </option>
-                        ))}
+                        {activeMedicines
+                          .filter(
+                            (m) =>
+                              m.id === item.medicineId ||
+                              filteredPickerMedicines.some((f) => f.id === m.id),
+                          )
+                          .map((medicine) => (
+                            <option key={medicine.id} value={medicine.id}>
+                              {medicine.name}
+                              {medicine.strength ? ` - ${medicine.strength}` : ""}
+                              {medicine.genericName ? ` (${medicine.genericName})` : ""}
+                            </option>
+                          ))}
                       </select>
                     </label>
 
@@ -851,6 +1104,24 @@ export default function PurchasesPage() {
                           updateItem(index, "mrp", event.target.value)
                         }
                       />
+                      {(() => {
+                        const costPaise = parseRupeesToPaise(item.purchasePrice || "");
+                        const mrpPaise = parseRupeesToPaise(item.mrp || "");
+                        if (
+                          costPaise !== null &&
+                          mrpPaise !== null &&
+                          costPaise > 0 &&
+                          mrpPaise > 0 &&
+                          mrpPaise < costPaise
+                        ) {
+                          return (
+                            <span className="sms-inline-warn" role="status">
+                              {tx("mrpBelowCostWarn")}
+                            </span>
+                          );
+                        }
+                        return null;
+                      })()}
                     </label>
 
                     <label>
@@ -882,7 +1153,11 @@ export default function PurchasesPage() {
                       <input
                         value={item.hsnCode}
                         onChange={(event) =>
-                          updateItem(index, "hsnCode", event.target.value)
+                          updateItem(
+                            index,
+                            "hsnCode",
+                            event.target.value.replace(/\D/g, "").slice(0, 8),
+                          )
                         }
                         placeholder={tx("phHsnCode")}
                         maxLength={8}
@@ -1095,19 +1370,17 @@ export default function PurchasesPage() {
       {printPurchase && (
         <GstInvoiceModal
           document={{ kind: "purchase", record: printPurchase }}
-          store={{
-            storeName: storeSettings?.storeName || access.tenantName || "Smart Medical Store",
-            gstin: storeSettings?.gstin || undefined,
-            address: storeSettings?.address || undefined,
-            phone: storeSettings?.phone || undefined,
-            state: storeSettings?.state || undefined,
+          store={buildStoreHeaderInfo({
+            settings: storeSettings,
+            branding: readStoreBranding(tenantId),
+            fallbackStoreName: access.tenantName || "Smart Medical Store",
             drugLicenceNumbers: licences
               .filter((l) => {
                 const eff = computeEffectiveLicenceStatus(l);
                 return eff === "active" || eff === "expiring_soon";
               })
               .map((l) => l.licenceNumber),
-          }}
+          })}
           onClose={() => setPrintPurchase(null)}
         />
       )}

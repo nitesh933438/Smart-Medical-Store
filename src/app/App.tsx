@@ -1,12 +1,15 @@
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
 
 import AuthGate from "./AuthGate";
 import { ModuleErrorBoundary } from "./ErrorBoundary";
 import { LoadingState } from "./StateFeedback";
 import { t } from "../utils/i18n";
+import { lazyWithRetry } from "../utils/lazyWithRetry";
 import { useAppLang } from "../utils/useAppLang";
 
-const AuthenticatedWorkspace = lazy(() => import("./AuthenticatedWorkspace"));
+const AuthenticatedWorkspace = lazyWithRetry(
+  () => import("./AuthenticatedWorkspace"),
+);
 
 export default function App() {
   const lang = useAppLang();

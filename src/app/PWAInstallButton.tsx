@@ -1,4 +1,4 @@
-import { Check, Download, Share, X } from "lucide-react";
+import { Check, Download, Laptop, Share, Smartphone, X } from "lucide-react";
 import { useState } from "react";
 import { t, type AppLang } from "../utils/i18n";
 import { useAccessibleDialog } from "./useAccessibleDialog";
@@ -8,20 +8,27 @@ interface PWAInstallButtonProps {
   lang?: AppLang;
   compact?: boolean;
   showInstalledBadge?: boolean;
+  showManualGuide?: boolean;
 }
 
 export function PWAInstallButton({
   lang = "en",
   compact = false,
   showInstalledBadge = false,
+  showManualGuide = false,
 }: PWAInstallButtonProps) {
-  const { canInstallPrompt, isInstalled, isIosInstallable, promptInstall } =
-    usePWAInstall();
-  const [iosGuideOpen, setIosGuideOpen] = useState(false);
+  const {
+    canInstallPrompt,
+    isInstalled,
+    isIosInstallable,
+    devicePlatform,
+    promptInstall,
+  } = usePWAInstall();
+  const [guideOpen, setGuideOpen] = useState(false);
 
   const dialogRef = useAccessibleDialog<HTMLDivElement>({
-    open: iosGuideOpen,
-    onClose: () => setIosGuideOpen(false),
+    open: guideOpen,
+    onClose: () => setGuideOpen(false),
   });
 
   if (isInstalled) {
@@ -34,18 +41,19 @@ export function PWAInstallButton({
     );
   }
 
-  if (!canInstallPrompt && !isIosInstallable) {
+  if (!canInstallPrompt && !isIosInstallable && !showManualGuide) {
     return null;
   }
 
   async function handleClick() {
     if (canInstallPrompt) {
-      await promptInstall();
+      const result = await promptInstall();
+      if (result === "unavailable" && showManualGuide) {
+        setGuideOpen(true);
+      }
       return;
     }
-    if (isIosInstallable) {
-      setIosGuideOpen(true);
-    }
+    setGuideOpen(true);
   }
 
   return (
@@ -61,11 +69,11 @@ export function PWAInstallButton({
         {!compact && <span>{t("installApp", lang)}</span>}
       </button>
 
-      {iosGuideOpen && (
+      {guideOpen && (
         <div
           className="sms-modal-backdrop"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setIosGuideOpen(false);
+            if (e.target === e.currentTarget) setGuideOpen(false);
           }}
         >
           <div
@@ -73,36 +81,86 @@ export function PWAInstallButton({
             className="sms-modal-card"
             role="dialog"
             aria-modal="true"
-            aria-labelledby="pwa-ios-guide-title"
+            aria-labelledby="pwa-install-guide-title"
           >
             <div className="sms-modal-head">
-              <h2 id="pwa-ios-guide-title">{t("iosInstallTitle", lang)}</h2>
+              <h2 id="pwa-install-guide-title">
+                {isIosInstallable
+                  ? t("iosInstallTitle", lang)
+                  : t("installGuideTitle", lang)}
+              </h2>
               <button
                 type="button"
                 className="sms-icon-dismiss"
                 aria-label={t("close", lang)}
-                onClick={() => setIosGuideOpen(false)}
+                onClick={() => setGuideOpen(false)}
               >
                 <X size={16} aria-hidden="true" />
               </button>
             </div>
-            <ol className="sms-ios-steps">
-              <li>
-                <Share size={15} aria-hidden="true" />
-                <span>{t("iosInstallStep1", lang)}</span>
-              </li>
-              <li>
-                <span>{t("iosInstallStep2", lang)}</span>
-              </li>
-              <li>
-                <span>{t("iosInstallStep3", lang)}</span>
-              </li>
-            </ol>
+
+            {isIosInstallable ? (
+              <ol className="sms-ios-steps">
+                <li>
+                  <Share size={15} aria-hidden="true" />
+                  <span>{t("iosInstallStep1", lang)}</span>
+                </li>
+                <li>
+                  <span>{t("iosInstallStep2", lang)}</span>
+                </li>
+                <li>
+                  <span>{t("iosInstallStep3", lang)}</span>
+                </li>
+              </ol>
+            ) : (
+              <div className="sms-install-guide-list">
+                <p className="sms-install-guide-note">
+                  {t("installGuideNote", lang)}
+                </p>
+
+                <div
+                  className={`sms-install-guide-item ${devicePlatform === "android" ? "current" : ""}`}
+                >
+                  <strong>
+                    <Smartphone size={15} aria-hidden="true" />
+                    <span>{t("installGuideAndroidTitle", lang)}</span>
+                  </strong>
+                  <p>{t("installGuideAndroidStep", lang)}</p>
+                </div>
+
+                <div
+                  className={`sms-install-guide-item ${devicePlatform === "ios" ? "current" : ""}`}
+                >
+                  <strong>
+                    <Share size={15} aria-hidden="true" />
+                    <span>{t("installGuideIosTitle", lang)}</span>
+                  </strong>
+                  <p>
+                    1. {t("iosInstallStep1", lang)} 2. {t("iosInstallStep2", lang)} 3.{" "}
+                    {t("iosInstallStep3", lang)}
+                  </p>
+                </div>
+
+                <div
+                  className={`sms-install-guide-item ${devicePlatform === "desktop" ? "current" : ""}`}
+                >
+                  <strong>
+                    <Laptop size={15} aria-hidden="true" />
+                    <span>{t("installGuideDesktopTitle", lang)}</span>
+                  </strong>
+                  <p>
+                    {t("installGuideDesktopStep", lang)}{" "}
+                    {t("installGuideSafariMacStep", lang)}
+                  </p>
+                </div>
+              </div>
+            )}
+
             <div className="sms-modal-foot">
               <button
                 type="button"
                 className="sms-btn-primary"
-                onClick={() => setIosGuideOpen(false)}
+                onClick={() => setGuideOpen(false)}
               >
                 {t("close", lang)}
               </button>

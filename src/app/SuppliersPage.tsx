@@ -90,6 +90,7 @@ export default function SuppliersPage() {
   >(null);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [balanceFilter, setBalanceFilter] = useState<"all" | "with_balance" | "zero_balance">("all");
   const [showForm, setShowForm] = useState(false);
   const [editingSupplier, setEditingSupplier] =
     useState<SupplierRecord | null>(null);
@@ -140,6 +141,16 @@ export default function SuppliersPage() {
   }, [loadSuppliers]);
 
 
+  const hasActiveFilters = Boolean(
+    search.trim() || statusFilter !== "all" || balanceFilter !== "all",
+  );
+
+  function clearFilters() {
+    setSearch("");
+    setStatusFilter("all");
+    setBalanceFilter("all");
+  }
+
   const filteredSuppliers = useMemo(() => {
     const query = search.trim().toLowerCase();
 
@@ -160,9 +171,15 @@ export default function SuppliersPage() {
       const matchesStatus =
         statusFilter === "all" || supplier.status === statusFilter;
 
-      return matchesSearch && matchesStatus;
+      const matchesBalance =
+        balanceFilter === "all" ||
+        (balanceFilter === "with_balance"
+          ? supplier.openingBalancePaise > 0
+          : supplier.openingBalancePaise === 0);
+
+      return matchesSearch && matchesStatus && matchesBalance;
     });
-  }, [suppliers, search, statusFilter]);
+  }, [suppliers, search, statusFilter, balanceFilter]);
 
   const activeCount = suppliers.filter(
     (supplier) => supplier.status === "active",
@@ -222,7 +239,8 @@ export default function SuppliersPage() {
       return;
     }
 
-    const openingBalance = Number(form.openingBalance);
+    const openingBalance =
+      form.openingBalance.trim() === "" ? 0 : Number(form.openingBalance);
 
     if (!Number.isFinite(openingBalance) || openingBalance < 0) {
       setError(tx("errInvalidBalance"));
@@ -414,6 +432,30 @@ export default function SuppliersPage() {
               <option value="active">{tx("active")}</option>
               <option value="inactive">{tx("inactive")}</option>
             </select>
+
+            <select
+              aria-label={tx("filterAllBalances")}
+              value={balanceFilter}
+              onChange={(event) =>
+                setBalanceFilter(
+                  event.target.value as "all" | "with_balance" | "zero_balance",
+                )
+              }
+            >
+              <option value="all">{tx("filterAllBalances")}</option>
+              <option value="with_balance">{tx("filterWithBalance")}</option>
+              <option value="zero_balance">{tx("filterZeroBalance")}</option>
+            </select>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                className="sms-filter-clear"
+                onClick={clearFilters}
+              >
+                {tx("clearFilters")}
+              </button>
+            )}
           </div>
         </div>
 
@@ -428,6 +470,15 @@ export default function SuppliersPage() {
             <Users size={32} />
             <strong>{tx("emptyTitle")}</strong>
             <span>{tx("emptySub")}</span>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                className="sms-filter-clear"
+                onClick={clearFilters}
+              >
+                {tx("clearFilters")}
+              </button>
+            )}
           </div>
         ) : (
           <div className="supplier-table-wrap">
@@ -584,8 +635,17 @@ export default function SuppliersPage() {
                   <input
                     required
                     type="tel"
+                    inputMode="tel"
+                    maxLength={15}
                     value={form.phone}
-                    onChange={(event) => updateField("phone", event.target.value)}
+                    onChange={(event) =>
+                      updateField(
+                        "phone",
+                        event.target.value
+                          .replace(/[^+()\d\s-]/g, "")
+                          .slice(0, 15),
+                      )
+                    }
                     placeholder={tx("phPhone")}
                   />
                 </label>
@@ -594,9 +654,14 @@ export default function SuppliersPage() {
                   {tx("fieldAltPhone")}
                   <input
                     type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
                     value={form.alternatePhone}
                     onChange={(event) =>
-                      updateField("alternatePhone", event.target.value)
+                      updateField(
+                        "alternatePhone",
+                        event.target.value.replace(/\D/g, "").slice(0, 10),
+                      )
                     }
                     placeholder={tx("phOptional")}
                   />
@@ -616,7 +681,15 @@ export default function SuppliersPage() {
                   {tx("fieldGstin")}
                   <input
                     value={form.gstin}
-                    onChange={(event) => updateField("gstin", event.target.value)}
+                    onChange={(event) =>
+                      updateField(
+                        "gstin",
+                        event.target.value
+                          .toUpperCase()
+                          .replace(/[^A-Z0-9]/g, "")
+                          .slice(0, 15),
+                      )
+                    }
                     placeholder={tx("phGstin")}
                     maxLength={15}
                   />
@@ -650,9 +723,14 @@ export default function SuppliersPage() {
                 <label>
                   {tx("fieldPostal")}
                   <input
+                    inputMode="numeric"
+                    maxLength={6}
                     value={form.postalCode}
                     onChange={(event) =>
-                      updateField("postalCode", event.target.value)
+                      updateField(
+                        "postalCode",
+                        event.target.value.replace(/\D/g, "").slice(0, 6),
+                      )
                     }
                   />
                 </label>
@@ -663,6 +741,7 @@ export default function SuppliersPage() {
                     type="number"
                     min="0"
                     step="0.01"
+                    placeholder="0.00"
                     value={form.openingBalance}
                     onChange={(event) =>
                       updateField("openingBalance", event.target.value)
@@ -680,7 +759,7 @@ export default function SuppliersPage() {
                 </label>
               </div>
 
-              {error && <p className="supplier-error">{error}</p>}
+              {error && <p className="supplier-error" role="alert">{error}</p>}
 
               <div className="supplier-form-actions">
                 <button

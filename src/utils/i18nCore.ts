@@ -51,14 +51,14 @@ export const STORE_REG_DICT = {
     en: "Submit your store details for platform administrator approval.",
     hi: "प्लेटफ़ॉर्म व्यवस्थापक की स्वीकृति के लिए अपने स्टोर का विवरण जमा करें।",
   },
-  storeName: { en: "Medical store name", hi: "मेडिकल स्टोर का नाम" },
-  ownerName: { en: "Owner full name", hi: "मालिक का पूरा नाम" },
-  ownerEmail: { en: "Owner email", hi: "मालिक का ईमेल" },
-  phone: { en: "Mobile number", hi: "मोबाइल नंबर" },
-  address: { en: "Full store address", hi: "स्टोर का पूरा पता" },
-  city: { en: "City", hi: "शहर" },
-  state: { en: "State", hi: "राज्य" },
-  postalCode: { en: "PIN code", hi: "पिन कोड" },
+  storeName: { en: "Medical store name *", hi: "मेडिकल स्टोर का नाम *" },
+  ownerName: { en: "Owner full name *", hi: "मालिक का पूरा नाम *" },
+  ownerEmail: { en: "Owner email *", hi: "मालिक का ईमेल *" },
+  phone: { en: "Mobile number *", hi: "मोबाइल नंबर *" },
+  address: { en: "Full store address *", hi: "स्टोर का पूरा पता *" },
+  city: { en: "City *", hi: "शहर *" },
+  state: { en: "State *", hi: "राज्य *" },
+  postalCode: { en: "PIN code *", hi: "पिन कोड *" },
   submitting: { en: "Submitting...", hi: "जमा हो रहा है..." },
   submit: { en: "Submit store registration", hi: "स्टोर पंजीकरण जमा करें" },
   alreadyInvited: {
@@ -112,6 +112,15 @@ export const AUDIT_LOGS_DICT = {
     hi: "दर्ज की गई स्टोर गतिविधियाँ यहाँ दिखाई देंगी।",
   },
   viewDetails: { en: "View details", hi: "विवरण देखें" },
+  filterAllActions: { en: "All actions", hi: "सभी कार्रवाइयाँ" },
+  filterAllEntities: { en: "All modules", hi: "सभी मॉड्यूल" },
+  filterFromDate: { en: "From date", hi: "प्रारंभ तिथि" },
+  filterToDate: { en: "To date", hi: "अंतिम तिथि" },
+  clearFilters: { en: "Clear filters", hi: "फ़िल्टर हटाएँ" },
+  filteredCount: {
+    en: "Showing {shown} of {total} records",
+    hi: "{total} में से {shown} रिकॉर्ड दिखाए जा रहे हैं",
+  },
 } as const satisfies BilingualDict;
 
 export const DASHBOARD_DICT = {
@@ -204,6 +213,66 @@ export const DASHBOARD_DICT = {
     en: "Newly recorded activities will appear here.",
     hi: "नई दर्ज गतिविधियाँ यहाँ दिखाई देंगी।",
   },
+  estGrossProfit: {
+    en: "Est. Gross Profit (Today)",
+    hi: "अनुमानित सकल लाभ (आज)",
+  },
+  estGrossProfitNote: {
+    en: "Taxable sales − batch purchase cost ({matched}/{total} items matched)",
+    hi: "कर-योग्य बिक्री − बैच खरीद लागत ({matched}/{total} आइटम मिलान)",
+  },
+  estGrossProfitUnmatched: {
+    en: "Add batch purchase costs to estimate margin",
+    hi: "मार्जिन अनुमान के लिए बैच खरीद मूल्य दर्ज करें",
+  },
+  recalledQuarantined: {
+    en: "Recalled / Quarantined",
+    hi: "रिकॉल / क्वारंटाइन बैच",
+  },
+  recalledQuarantinedNote: {
+    en: "Held stock — blocked from billing",
+    hi: "रोका गया स्टॉक — बिलिंग के लिए बंद",
+  },
+  pendingTasksTitle: {
+    en: "Pending tasks",
+    hi: "लंबित कार्य",
+  },
+  pendingTasksSub: {
+    en: "Action items requiring store owner attention",
+    hi: "स्टोर मालिक के ध्यान के लिए ज़रूरी कार्य",
+  },
+  pendingTasksAllClear: {
+    en: "Everything looks up to date today.",
+    hi: "आज सभी कार्य अद्यतन हैं।",
+  },
+  taskExpiredStock: {
+    en: "{count} expired batch(es) need removal or supplier return",
+    hi: "{count} समाप्त बैच हटाने या वापसी हेतु शेष हैं",
+  },
+  taskRecalledStock: {
+    en: "{count} recalled or quarantined batch(es) on hold",
+    hi: "{count} रिकॉल या क्वारंटाइन बैच रोक पर हैं",
+  },
+  taskExpiringSoon: {
+    en: "{count} batch(es) expiring within 3 months",
+    hi: "{count} बैच अगले 3 महीनों में समाप्त होंगे",
+  },
+  taskLowStock: {
+    en: "{count} medicine(s) low or out of stock",
+    hi: "{count} दवाएँ कम या स्टॉक से बाहर हैं",
+  },
+  taskCustomerDue: {
+    en: "{amount} pending from customers",
+    hi: "ग्राहकों से {amount} बकाया है",
+  },
+  taskSupplierDue: {
+    en: "{amount} payable to suppliers",
+    hi: "सप्लायर को {amount} देय है",
+  },
+  taskOpenAction: {
+    en: "Open",
+    hi: "खोलें",
+  },
 } as const satisfies BilingualDict;
 
 export const GST_INVOICE_DICT = {
@@ -273,4 +342,39 @@ export const GST_INVOICE_DICT = {
     en: "For {store} · Authorised Signatory",
     hi: "{store} के लिए · अधिकृत हस्ताक्षरकर्ता",
   },
+  layoutA4: { en: "A4 Invoice", hi: "A4 चालान" },
+  layoutThermal: { en: "Thermal 80mm", hi: "थर्मल 80mm" },
+  layoutGroupLabel: { en: "Invoice print layout", hi: "चालान प्रिंट लेआउट" },
+  colRate: { en: "Rate", hi: "दर" },
+  colDiscount: { en: "Disc", hi: "छूट" },
+  totalDiscount: { en: "Total Discount", hi: "कुल छूट" },
+  paymentMethod: { en: "Payment Method", hi: "भुगतान माध्यम" },
+  amountReceived: { en: "Amount Received", hi: "प्राप्त राशि" },
+  amountPaid: { en: "Amount Paid", hi: "भुगतान राशि" },
+  balanceDue: { en: "Balance Due", hi: "शेष बकाया" },
+  customerPhone: { en: "Phone:", hi: "फ़ोन:" },
+  invoiceTime: { en: "Time (IST):", hi: "समय (IST):" },
+  printOrPdf: { en: "Print / PDF", hi: "प्रिंट / PDF" },
+  receiptThankYou: {
+    en: "Thank you for visiting! Get well soon.",
+    hi: "आने के लिए धन्यवाद! शीघ्र स्वस्थ हों।",
+  },
+  payCash: { en: "Cash", hi: "नकद" },
+  payUpi: { en: "UPI", hi: "UPI" },
+  payCard: { en: "Card", hi: "कार्ड" },
+  payBank: { en: "Bank Transfer", hi: "बैंक ट्रांसफ़र" },
+  payCredit: { en: "Credit", hi: "उधार" },
+  payOther: { en: "Other", hi: "अन्य" },
+  thermalItems: { en: "Items ({count})", hi: "आइटम ({count})" },
+  thermalQtyRate: { en: "{qty} × {rate}", hi: "{qty} × {rate}" },
+  thermalDisc: { en: "Disc: -{amount}", hi: "छूट: -{amount}" },
+  thermalGstBreakup: { en: "GST ({rate}): {amount}", hi: "GST ({rate}): {amount}" },
+  downloadPdf: { en: "Download PDF", hi: "PDF डाउनलोड करें" },
+  generatingPdf: { en: "Creating PDF…", hi: "PDF बन रही है…" },
+  pdfError: {
+    en: "Could not create PDF file. You can try Download HTML or Print.",
+    hi: "PDF नहीं बन सकी। कृपया HTML डाउनलोड या प्रिंट का प्रयास करें।",
+  },
+  proprietorPrefix: { en: "Prop.: {name}", hi: "स्वामी: {name}" },
+  signatureAlt: { en: "Authorised signature", hi: "अधिकृत हस्ताक्षर" },
 } as const satisfies BilingualDict;

@@ -4,6 +4,8 @@ import {
   Building2,
   Calculator,
   ChartNoAxesCombined,
+  ChevronDown,
+  ChevronRight,
   CircleHelp,
   DatabaseBackup,
   FileCheck2,
@@ -15,12 +17,15 @@ import {
   Monitor,
   Moon,
   PackagePlus,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pill,
   ReceiptText,
   RotateCcw,
   Settings,
   ShieldCheck,
   ShoppingCart,
+  SlidersHorizontal,
   Sun,
   Users,
   Wifi,
@@ -28,7 +33,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  lazy,
   Suspense,
   useCallback,
   useEffect,
@@ -36,6 +40,7 @@ import {
   useState,
 } from "react";
 
+import { AppFooter } from "./AppFooter";
 import { useAuthActions } from "./authActionsContext";
 import { useStoreAccess } from "./storeAccessContext";
 import { ModuleErrorBoundary } from "./ErrorBoundary";
@@ -52,6 +57,16 @@ import { useAccessibleDialog } from "./useAccessibleDialog";
 import { firebaseConfigured } from "../database/cloud/firebase";
 import { localizeError, logAndLocalizeError } from "../utils/errorLocalization";
 import { getStoreSettings } from "../database/cloud/storeSettings";
+import {
+  getStoreInitials,
+  getUserInitials,
+  readStoreBranding,
+  resizeImageFileToDataUrl,
+  saveStoreBranding,
+  subscribeStoreBranding,
+  syncBrandingProfileCache,
+  type StoreBrandingData,
+} from "../utils/storeBranding";
 import {
   startTenantSyncScheduler,
   stopTenantSyncScheduler,
@@ -97,53 +112,154 @@ import {
   type PwaUpdateState,
 } from "../utils/pwaUpdate";
 import { canAccessPage, canManagePage, type StorePage } from "./permissions";
+import {
+  lazyWithRetry,
+  prefetchModule,
+  type PrefetchLoader,
+} from "../utils/lazyWithRetry";
 
-// Route-level code splitting for faster initial load (precached offline by Workbox).
-const SuperAdminDashboard = lazy(() => import("./SuperAdminDashboard"));
-const DashboardOverview = lazy(() => import("./DashboardOverview"));
-const MedicinesPage = lazy(() => import("./MedicinesPage"));
-const InventoryPage = lazy(() => import("./InventoryPage"));
-const SalesPage = lazy(() => import("./SalesPage"));
-const PurchasesPage = lazy(() => import("./PurchasesPage"));
-const SuppliersPage = lazy(() => import("./SuppliersPage"));
-const CustomersPage = lazy(() => import("./CustomersPage"));
-const ReportsPage = lazy(() => import("./ReportsPage"));
-const ExpensesPage = lazy(() => import("./ExpensesPage"));
-const AuditLogsPage = lazy(() => import("./AuditLogsPage"));
-const StaffPage = lazy(() => import("./StaffPage"));
-const SettingsPage = lazy(() => import("./SettingsPage"));
-const BackupRestorePage = lazy(() => import("./BackupRestorePage"));
-const SalesReturnsPage = lazy(() => import("./SalesReturnsPage"));
-const PurchaseReturnsPage = lazy(() => import("./PurchaseReturnsPage"));
-const PaymentLedgerPage = lazy(() => import("./PaymentLedgerPage"));
-const CompliancePage = lazy(() => import("./CompliancePage"));
-const AccountingPage = lazy(() => import("./AccountingPage"));
-const ReconciliationPage = lazy(() => import("./ReconciliationPage"));
+// Route-level code splitting with retry for faster initial load and resilient chunk fetching.
+const PAGE_LOADERS = {
+  Overview: () => import("./DashboardOverview"),
+  Medicines: () => import("./MedicinesPage"),
+  "Inventory & Batches": () => import("./InventoryPage"),
+  "New Sale": () => import("./SalesPage"),
+  Purchases: () => import("./PurchasesPage"),
+  "Sales Returns": () => import("./SalesReturnsPage"),
+  "Purchase Returns": () => import("./PurchaseReturnsPage"),
+  "Payment Ledger": () => import("./PaymentLedgerPage"),
+  Expenses: () => import("./ExpensesPage"),
+  Customers: () => import("./CustomersPage"),
+  Suppliers: () => import("./SuppliersPage"),
+  Reports: () => import("./ReportsPage"),
+  Accounting: () => import("./AccountingPage"),
+  "Bank Reconciliation": () => import("./ReconciliationPage"),
+  "Staff & Permissions": () => import("./StaffPage"),
+  "Audit Logs": () => import("./AuditLogsPage"),
+  "Backup & Restore": () => import("./BackupRestorePage"),
+  Compliance: () => import("./CompliancePage"),
+  Settings: () => import("./SettingsPage"),
+} satisfies Record<StorePage, PrefetchLoader>;
 
-const nav: {
-  label: StorePage;
+const SuperAdminDashboard = lazyWithRetry(() => import("./SuperAdminDashboard"));
+const DashboardOverview = lazyWithRetry(PAGE_LOADERS.Overview);
+const MedicinesPage = lazyWithRetry(PAGE_LOADERS.Medicines);
+const InventoryPage = lazyWithRetry(PAGE_LOADERS["Inventory & Batches"]);
+const SalesPage = lazyWithRetry(PAGE_LOADERS["New Sale"]);
+const PurchasesPage = lazyWithRetry(PAGE_LOADERS.Purchases);
+const SuppliersPage = lazyWithRetry(PAGE_LOADERS.Suppliers);
+const CustomersPage = lazyWithRetry(PAGE_LOADERS.Customers);
+const ReportsPage = lazyWithRetry(PAGE_LOADERS.Reports);
+const ExpensesPage = lazyWithRetry(PAGE_LOADERS.Expenses);
+const AuditLogsPage = lazyWithRetry(PAGE_LOADERS["Audit Logs"]);
+const StaffPage = lazyWithRetry(PAGE_LOADERS["Staff & Permissions"]);
+const SettingsPage = lazyWithRetry(PAGE_LOADERS.Settings);
+const BackupRestorePage = lazyWithRetry(PAGE_LOADERS["Backup & Restore"]);
+const SalesReturnsPage = lazyWithRetry(PAGE_LOADERS["Sales Returns"]);
+const PurchaseReturnsPage = lazyWithRetry(PAGE_LOADERS["Purchase Returns"]);
+const PaymentLedgerPage = lazyWithRetry(PAGE_LOADERS["Payment Ledger"]);
+const CompliancePage = lazyWithRetry(PAGE_LOADERS.Compliance);
+const AccountingPage = lazyWithRetry(PAGE_LOADERS.Accounting);
+const ReconciliationPage = lazyWithRetry(PAGE_LOADERS["Bank Reconciliation"]);
+
+const PAGE_ICONS: Record<StorePage, typeof LayoutDashboard> = {
+  Overview: LayoutDashboard,
+  Medicines: Pill,
+  "Inventory & Batches": Boxes,
+  "New Sale": ShoppingCart,
+  Purchases: PackagePlus,
+  "Sales Returns": RotateCcw,
+  "Purchase Returns": RotateCcw,
+  "Payment Ledger": BookOpen,
+  Expenses: ReceiptText,
+  Customers: Users,
+  Suppliers: Building2,
+  Reports: ChartNoAxesCombined,
+  Accounting: Calculator,
+  "Bank Reconciliation": Landmark,
+  "Staff & Permissions": ShieldCheck,
+  "Audit Logs": History,
+  "Backup & Restore": DatabaseBackup,
+  Compliance: FileCheck2,
+  Settings: Settings,
+};
+
+interface NavHub {
+  id: string;
+  labelKey: keyof typeof APP_SHELL_DICT;
   icon: typeof LayoutDashboard;
-}[] = [
-  { label: "Overview", icon: LayoutDashboard },
-  { label: "Medicines", icon: Pill },
-  { label: "Inventory & Batches", icon: Boxes },
-  { label: "New Sale", icon: ShoppingCart },
-  { label: "Purchases", icon: PackagePlus },
-  { label: "Sales Returns", icon: RotateCcw },
-  { label: "Purchase Returns", icon: RotateCcw },
-  { label: "Payment Ledger", icon: BookOpen },
-  { label: "Expenses", icon: ReceiptText },
-  { label: "Customers", icon: Users },
-  { label: "Suppliers", icon: Building2 },
-  { label: "Reports", icon: ChartNoAxesCombined },
-  { label: "Accounting", icon: Calculator },
-  { label: "Bank Reconciliation", icon: Landmark },
-  { label: "Staff & Permissions", icon: ShieldCheck },
-  { label: "Audit Logs", icon: History },
-  { label: "Backup & Restore", icon: DatabaseBackup },
-  { label: "Compliance", icon: FileCheck2 },
-  { label: "Settings", icon: Settings },
+  pages: StorePage[];
+}
+
+const PRIMARY_HUBS: NavHub[] = [
+  {
+    id: "dashboard",
+    labelKey: "navGroupDashboard",
+    icon: LayoutDashboard,
+    pages: ["Overview"],
+  },
+  {
+    id: "billing",
+    labelKey: "navGroupBilling",
+    icon: ShoppingCart,
+    pages: ["New Sale", "Sales Returns"],
+  },
+  {
+    id: "medicines",
+    labelKey: "navGroupMedicinesStock",
+    icon: Pill,
+    pages: ["Medicines", "Inventory & Batches"],
+  },
+  {
+    id: "purchases",
+    labelKey: "navGroupPurchaseSuppliers",
+    icon: PackagePlus,
+    pages: ["Purchases", "Purchase Returns", "Suppliers"],
+  },
+  {
+    id: "customers",
+    labelKey: "navGroupCustomers",
+    icon: Users,
+    pages: ["Customers"],
+  },
+  {
+    id: "payments",
+    labelKey: "navGroupPaymentsExpenses",
+    icon: BookOpen,
+    pages: ["Payment Ledger", "Expenses"],
+  },
+  {
+    id: "reports",
+    labelKey: "navGroupReports",
+    icon: ChartNoAxesCombined,
+    pages: ["Reports"],
+  },
+  {
+    id: "settings",
+    labelKey: "navGroupSettingsBackup",
+    icon: Settings,
+    pages: ["Settings", "Backup & Restore"],
+  },
 ];
+
+const ADVANCED_PAGES: StorePage[] = [
+  "Compliance",
+  "Accounting",
+  "Bank Reconciliation",
+  "Staff & Permissions",
+  "Audit Logs",
+];
+
+const SIDEBAR_COLLAPSE_KEY = "sms-sidebar-collapsed";
+
+function readSidebarCollapsed(): boolean {
+  try {
+    return typeof localStorage !== "undefined" &&
+      localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 function Dashboard() {
   const { access } = useStoreAccess();
@@ -164,6 +280,10 @@ function Dashboard() {
   const dark = resolvedTheme === "dark";
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
+    readSidebarCollapsed,
+  );
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [activePage, setActivePage] = useState<StorePage>("Overview");
@@ -192,6 +312,8 @@ function Dashboard() {
       : false,
   );
 
+  const [failedPhotoUrl, setFailedPhotoUrl] = useState<string | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const menuToggleRef = useRef<HTMLButtonElement | null>(null);
   const themeMenuRef = useRef<HTMLDivElement | null>(null);
   const helpDialogRef = useAccessibleDialog<HTMLDivElement>({
@@ -204,12 +326,33 @@ function Dashboard() {
     restoreFocusRef: menuToggleRef,
   });
 
-  const visibleNav = nav.filter((item) =>
-    canAccessPage(access.role, item.label),
+  const visibleHubs = PRIMARY_HUBS.map((hub) => ({
+    ...hub,
+    pages: hub.pages.filter((page) => canAccessPage(access.role, page)),
+  })).filter((hub) => hub.pages.length > 0);
+  const visibleAdvancedPages = ADVANCED_PAGES.filter((page) =>
+    canAccessPage(access.role, page),
   );
   const effectiveActivePage: StorePage = canAccessPage(access.role, activePage)
     ? activePage
     : "Overview";
+  const activeHub = visibleHubs.find((hub) =>
+    hub.pages.includes(effectiveActivePage),
+  );
+  const isAdvancedActive = visibleAdvancedPages.includes(effectiveActivePage);
+  const showAdvancedList = advancedOpen || isAdvancedActive;
+
+  function toggleSidebarCollapse() {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SIDEBAR_COLLAPSE_KEY, next ? "1" : "0");
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }
 
   // Apply resolved theme globally across html, auth, gates, and meta theme-color
   useEffect(() => {
@@ -252,6 +395,25 @@ function Dashboard() {
     return () => mq.removeListener(sync);
   }, []);
 
+  const [brandingState, setBrandingState] = useState<{
+    tenantId: string | null;
+    data: StoreBrandingData | null;
+  }>(() => ({
+    tenantId: access.tenantId,
+    data: readStoreBranding(access.tenantId),
+  }));
+
+  useEffect(() => {
+    return subscribeStoreBranding(access.tenantId, (next) => {
+      setBrandingState({ tenantId: access.tenantId, data: next });
+    });
+  }, [access.tenantId]);
+
+  const storeBranding =
+    brandingState.tenantId === access.tenantId
+      ? brandingState.data
+      : readStoreBranding(access.tenantId);
+
   // Ensure closed off-screen mobile sidebar is genuinely unavailable to keyboard and AT.
   useEffect(() => {
     const el = mobileDrawerRef.current;
@@ -265,6 +427,23 @@ function Dashboard() {
       if (typeof el.inert === "boolean") el.inert = false;
     }
   }, [isMobileViewport, menuOpen, mobileDrawerRef]);
+
+  // Lock background scroll while mobile drawer or help dialog is open.
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (!(isMobileViewport && menuOpen) && !helpOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isMobileViewport, menuOpen, helpOpen]);
+
+  // Reset main page scroll position when navigating between store modules.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.scrollTo({ top: 0, behavior: "auto" });
+  }, [effectiveActivePage]);
 
   // Close theme popover on outside click or Escape
   useEffect(() => {
@@ -460,6 +639,7 @@ function Dashboard() {
       try {
         const settings = await getStoreSettings(access.tenantId!);
         if (!settings || cancelled) return;
+        syncBrandingProfileCache(access.tenantId!, settings);
         if (!hasExplicitSavedThemePreference()) {
           setThemePreference(settings.theme);
           setGlobalThemePreference(settings.theme);
@@ -491,8 +671,41 @@ function Dashboard() {
         ? t("greetingAfternoon", lang)
         : t("greetingEvening", lang);
 
-  const storeName = access.tenantName || tx("fallbackStoreName");
+  const storeName =
+    storeBranding?.storeName?.trim() || access.tenantName || tx("fallbackStoreName");
+  const storeInitials = getStoreInitials(storeName);
   const role = tRole(access.role, lang);
+  const userDisplayName =
+    storeBranding?.ownerName?.trim() || authActions?.userLabel || role;
+  const userInitials = getUserInitials(
+    storeBranding?.ownerName?.trim() || authActions?.userLabel,
+    role,
+  );
+  const profilePhotoUrl =
+    storeBranding?.ownerPhotoDataUrl || authActions?.userPhotoUrl;
+  const showProfilePhoto = Boolean(
+    profilePhotoUrl && failedPhotoUrl !== profilePhotoUrl,
+  );
+
+  async function handleTopAvatarFileChange(file: File | undefined) {
+    if (!file || !access.tenantId) return;
+    try {
+      const dataUrl = await resizeImageFileToDataUrl(file, {
+        maxWidth: 160,
+        maxHeight: 160,
+      });
+      saveStoreBranding(access.tenantId, { ownerPhotoDataUrl: dataUrl });
+      setFailedPhotoUrl(null);
+    } catch (err) {
+      setRecoveryError(
+        err instanceof Error
+          ? err.message
+          : lang === "hi"
+            ? "फ़ोटो सहेजा नहीं जा सका।"
+            : "Could not save profile photo.",
+      );
+    }
+  }
 
   function openPage(page: StorePage) {
     if (!canAccessPage(access.role, page)) {
@@ -572,6 +785,12 @@ function Dashboard() {
     setThemeMenuOpen(false);
   }
 
+  function cycleTheme() {
+    const order: ThemePreference[] = ["light", "dark", "system"];
+    const next = order[(order.indexOf(themePreference) + 1) % order.length];
+    selectTheme(next);
+  }
+
   function toggleLang() {
     const next: AppLang = lang === "en" ? "hi" : "en";
     setLang(next);
@@ -595,7 +814,10 @@ function Dashboard() {
               </div>
             </section>
 
-            <DashboardOverview tenantId={access.tenantId ?? ""} />
+            <DashboardOverview
+              tenantId={access.tenantId ?? ""}
+              onOpenPage={openPage}
+            />
 
             <section className="section-grid">
               <article className="panel">
@@ -850,48 +1072,150 @@ function Dashboard() {
 
       <aside
         ref={mobileDrawerRef}
-        className={`sidebar ${menuOpen ? "open" : ""}`}
+        className={`sidebar ${menuOpen ? "open" : ""} ${sidebarCollapsed ? "collapsed" : ""}`}
         aria-label={tx("ariaPrimaryNav")}
         aria-hidden={isMobileViewport && !menuOpen ? true : undefined}
       >
-        <div className="brand">
-          <div className="brand-mark" aria-hidden="true">
-            <Pill size={21} />
+        <div className="brand-row">
+          <div className="brand">
+            <div className="brand-mark" aria-hidden="true">
+              <Pill size={21} />
+            </div>
+            <div>
+              <b>{t("brandName", lang)}</b>
+              <small>{t("brandTagline", lang)}</small>
+            </div>
           </div>
-          <div>
-            <b>{t("brandName", lang)}</b>
-            <small>{t("brandTagline", lang)}</small>
-          </div>
+
+          <button
+            type="button"
+            className="sidebar-collapse-btn"
+            onClick={toggleSidebarCollapse}
+            aria-label={
+              sidebarCollapsed ? tx("sidebarExpand") : tx("sidebarCollapse")
+            }
+            title={
+              sidebarCollapsed ? tx("sidebarExpand") : tx("sidebarCollapse")
+            }
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen size={16} aria-hidden="true" />
+            ) : (
+              <PanelLeftClose size={16} aria-hidden="true" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            className="sidebar-mobile-close-btn"
+            aria-label={tx("ariaCloseMenu")}
+            title={t("close", lang)}
+            onClick={() => {
+              setMenuOpen(false);
+              menuToggleRef.current?.focus({ preventScroll: true });
+            }}
+          >
+            <X size={18} aria-hidden="true" />
+          </button>
         </div>
 
         <div className="store-switch">
           <div className="store-avatar" aria-hidden="true">
-            SM
+            {storeBranding?.logoDataUrl ? (
+              <img
+                src={storeBranding.logoDataUrl}
+                alt=""
+                className="store-avatar-img"
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              storeInitials
+            )}
           </div>
           <div className="store-name">
             <b title={storeName}>{storeName}</b>
-            <small>{role}</small>
+            <small>{storeBranding?.ownerName?.trim() || role}</small>
           </div>
         </div>
 
         <div className="nav-caption">{t("workspace", lang)}</div>
 
         <nav aria-label={tx("ariaStoreModules")}>
-          {visibleNav.map(({ label, icon: Icon }) => {
-            const isActive = effectiveActivePage === label;
+          {visibleHubs.map((hub) => {
+            const Icon = hub.icon;
+            const label = tx(hub.labelKey);
+            const isActive = hub.pages.includes(effectiveActivePage);
+            const targetPage = isActive ? effectiveActivePage : hub.pages[0];
             return (
               <button
-                key={label}
+                key={hub.id}
                 type="button"
                 className={`nav-link ${isActive ? "active" : ""}`}
                 aria-current={isActive ? "page" : undefined}
-                onClick={() => openPage(label)}
+                title={label}
+                aria-label={label}
+                onMouseEnter={() => prefetchModule(PAGE_LOADERS[targetPage])}
+                onFocus={() => prefetchModule(PAGE_LOADERS[targetPage])}
+                onClick={() => openPage(targetPage)}
               >
                 <Icon size={18} aria-hidden="true" />
-                <span>{tNav(label, lang)}</span>
+                <span>{label}</span>
               </button>
             );
           })}
+
+          {visibleAdvancedPages.length > 0 && (
+            <div className="nav-advanced-divider">
+              <button
+                type="button"
+                className="nav-advanced-toggle"
+                aria-expanded={showAdvancedList}
+                title={tx("navGroupAdvanced")}
+                aria-label={tx("navGroupAdvanced")}
+                onClick={() => setAdvancedOpen((prev) => !prev)}
+              >
+                <span>
+                  <SlidersHorizontal size={15} aria-hidden="true" />
+                  <span className="nav-advanced-toggle-label">
+                    {tx("navGroupAdvanced")}
+                  </span>
+                </span>
+                <span className="nav-advanced-chevron" aria-hidden="true">
+                  {showAdvancedList ? (
+                    <ChevronDown size={14} />
+                  ) : (
+                    <ChevronRight size={14} />
+                  )}
+                </span>
+              </button>
+
+              {showAdvancedList && (
+                <div className="nav-advanced-list">
+                  {visibleAdvancedPages.map((page) => {
+                    const Icon = PAGE_ICONS[page];
+                    const isActive = effectiveActivePage === page;
+                    const label = tNav(page, lang);
+                    return (
+                      <button
+                        key={page}
+                        type="button"
+                        className={`nav-link sub ${isActive ? "active" : ""}`}
+                        aria-current={isActive ? "page" : undefined}
+                        title={label}
+                        aria-label={label}
+                        onMouseEnter={() => prefetchModule(PAGE_LOADERS[page])}
+                        onFocus={() => prefetchModule(PAGE_LOADERS[page])}
+                        onClick={() => openPage(page)}
+                      >
+                        <Icon size={16} aria-hidden="true" />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </nav>
 
         <div className="sidebar-bottom">
@@ -913,12 +1237,16 @@ function Dashboard() {
           </button>
 
           <div className="user-row">
-            <div className="user-avatar" aria-hidden="true">
-              {role.charAt(0)}
+            <div
+              className="user-avatar"
+              aria-hidden="true"
+              title={`${userDisplayName} (${role})`}
+            >
+              {userInitials}
             </div>
             <div className="user-row-info">
-              <b title={authActions?.userLabel || role}>
-                {authActions?.userLabel || role}
+              <b title={userDisplayName}>
+                {userDisplayName}
               </b>
               <small>{role}</small>
             </div>
@@ -975,7 +1303,9 @@ function Dashboard() {
             </button>
 
             <div className="crumb" aria-label={tx("ariaBreadcrumb")}>
-              {t("workspace", lang)} <span>/</span>{" "}
+              <span className="crumb-root">
+                {t("workspace", lang)} <span>/</span>{" "}
+              </span>
               <strong>{tNav(effectiveActivePage, lang)}</strong>
             </div>
           </div>
@@ -1071,8 +1401,46 @@ function Dashboard() {
               )}
             </div>
 
-            <div className="top-avatar" aria-hidden="true">
-              {role.charAt(0)}
+            <div className="top-avatar">
+              <button
+                type="button"
+                className="top-avatar-btn"
+                title={
+                  lang === "hi"
+                    ? `${userDisplayName} (${role}) — फ़ोटो बदलने के लिए क्लिक करें`
+                    : `${userDisplayName} (${role}) — Click to change photo`
+                }
+                aria-label={
+                  lang === "hi"
+                    ? `${userDisplayName} फ़ोटो बदलें`
+                    : `Change profile photo for ${userDisplayName}`
+                }
+                onClick={() => avatarInputRef.current?.click()}
+              >
+                {showProfilePhoto ? (
+                  <img
+                    src={profilePhotoUrl}
+                    alt={userDisplayName}
+                    className="top-avatar-img"
+                    referrerPolicy="no-referrer"
+                    onError={() => setFailedPhotoUrl(profilePhotoUrl ?? null)}
+                  />
+                ) : (
+                  userInitials
+                )}
+              </button>
+              <input
+                ref={avatarInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="top-avatar-file-input"
+                aria-hidden="true"
+                tabIndex={-1}
+                onChange={(e) => {
+                  void handleTopAvatarFileChange(e.target.files?.[0]);
+                  e.target.value = "";
+                }}
+              />
             </div>
           </div>
         </header>
@@ -1200,27 +1568,65 @@ function Dashboard() {
               body={t("accessRestrictedBody", lang)}
             />
           ) : (
-            <ModuleErrorBoundary
-              resetKey={effectiveActivePage}
-              title={t("chunkErrorTitle", lang)}
-              description={t("chunkErrorBody", lang)}
-              retryLabel={t("retry", lang)}
-              reloadLabel={t("reload", lang)}
-            >
-              <Suspense
-                fallback={
-                  <LoadingState label={t("loadingModule", lang)} />
-                }
+            <>
+              {activeHub && activeHub.pages.length > 1 && (
+                <div
+                  className="sms-hub-tabs"
+                  role="tablist"
+                  aria-label={tx(activeHub.labelKey)}
+                >
+                  {activeHub.pages.map((page) => {
+                    const Icon = PAGE_ICONS[page];
+                    const selected = effectiveActivePage === page;
+                    return (
+                      <button
+                        key={page}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        className={`sms-hub-tab ${selected ? "active" : ""}`}
+                        onClick={() => openPage(page)}
+                      >
+                        <Icon size={15} aria-hidden="true" />
+                        <span>{tNav(page, lang)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <ModuleErrorBoundary
+                resetKey={effectiveActivePage}
+                title={t("chunkErrorTitle", lang)}
+                description={t("chunkErrorBody", lang)}
+                retryLabel={t("retry", lang)}
+                reloadLabel={t("reload", lang)}
               >
-                {renderActivePage()}
-              </Suspense>
-            </ModuleErrorBoundary>
+                <Suspense
+                  fallback={
+                    <LoadingState label={t("loadingModule", lang)} />
+                  }
+                >
+                  <div className="sms-page-enter" key={effectiveActivePage}>
+                    {renderActivePage()}
+                  </div>
+                </Suspense>
+              </ModuleErrorBoundary>
+            </>
           )}
 
-          <footer>
-            <span>© {new Date().getFullYear()} Smart Medical Store</span>
-            <span>{t("footerTagline", lang)}</span>
-          </footer>
+          <AppFooter
+            storeName={storeName}
+            storeBranding={storeBranding}
+            role={access.role}
+            lang={lang}
+            online={online}
+            themePreference={themePreference}
+            onNavigate={openPage}
+            onOpenHelp={() => setHelpOpen(true)}
+            onToggleLang={toggleLang}
+            onCycleTheme={cycleTheme}
+          />
         </main>
       </div>
 
@@ -1264,7 +1670,7 @@ function Dashboard() {
               </li>
             </ul>
             <div className="sms-modal-foot">
-              <PWAInstallButton lang={lang} showInstalledBadge />
+              <PWAInstallButton lang={lang} showInstalledBadge showManualGuide />
               <button
                 type="button"
                 className="sms-btn-primary"

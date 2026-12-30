@@ -281,7 +281,19 @@ html[data-auth-theme="dark"] .auth-message.is-success { color: #45d39f; }
 .auth-back { display: block; margin: 15px auto 0; }
 .auth-security { display: flex; justify-content: center; gap: 7px; margin-top: 30px; color: var(--auth-muted); font-size: 10px; text-align: center; }
 .auth-security span { color: var(--auth-teal); }
-.auth-panel-footer { display: flex; justify-content: space-between; color: var(--auth-muted); font-size: 9px; }
+.auth-panel-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--auth-border);
+  color: var(--auth-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
 
 .auth-loading { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: var(--bg, #f3f6fb); color: var(--muted, #51637a); font: 13px "DM Sans", Arial, sans-serif; }
 .auth-spinner { width: 25px; height: 25px; color: var(--accent, #0b7f74); }
@@ -312,13 +324,22 @@ html[data-auth-theme="dark"] .auth-message.is-success { color: #45d39f; }
 
 @media (max-width: 520px) {
   .auth-page { padding: 0; background: var(--auth-card); }
-  .auth-layout { min-height: 100vh; border: 0; border-radius: 0; box-shadow: none; }
-  .auth-panel { min-height: 100vh; padding: 19px 22px; }
-  .auth-form-wrap { padding: 48px 0 35px; }
+  .auth-layout { min-height: 100vh; min-height: 100dvh; border: 0; border-radius: 0; box-shadow: none; }
+  .auth-panel {
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: max(19px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
+      max(18px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  }
+  .auth-form-wrap { padding: 42px 0 28px; }
   .auth-form-heading h2 { font-size: 24px; }
   .auth-theme-picker button { padding: 7px; }
   .auth-theme-picker button span { display: none; }
-  .auth-panel-footer { font-size: 8px; }
+  .auth-panel-footer {
+    font-size: 11px;
+    justify-content: center;
+    text-align: center;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -12,8 +12,8 @@
 .gst-modal {
   display: flex;
   flex-direction: column;
-  width: min(860px, 100%);
-  max-height: 92vh;
+  width: min(940px, 100%);
+  max-height: 92dvh;
   overflow: hidden;
   border: 1px solid var(--border-color, #dfe6eb);
   border-radius: 16px;
@@ -24,6 +24,7 @@
 
 .gst-modal-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -44,19 +45,63 @@
   gap: 8px;
 }
 
+.gst-layout-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--line, #cbd5e1);
+  border-radius: 9px;
+  background: var(--surface, #ffffff);
+}
+
+.gst-layout-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted, #475569);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.gst-layout-btn.active {
+  background: var(--accent, #0e9f91);
+  color: #ffffff;
+}
+
+.gst-layout-btn:focus-visible {
+  outline: 2px solid var(--accent, #0e9f91);
+  outline-offset: 2px;
+}
+
 .gst-modal-body {
   padding: 24px;
   overflow-y: auto;
-  background: #ffffff;
+  overscroll-behavior: contain;
+  background: #f1f5f9;
   color: #172b3a;
+}
+
+.gst-modal-body.is-thermal {
+  display: flex;
+  justify-content: center;
 }
 
 .gst-doc {
   border: 1px solid #cbd5e1;
   border-radius: 10px;
   padding: 20px;
+  background: #ffffff;
+  color: #172b3a;
   font-size: 12px;
   line-height: 1.45;
+  font-variant-numeric: tabular-nums;
 }
 
 .gst-doc-head {
@@ -66,6 +111,23 @@
   gap: 14px;
   padding-bottom: 14px;
   border-bottom: 2px solid #0e9f91;
+}
+
+.gst-doc-brand {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.gst-doc-logo {
+  max-height: 52px;
+  max-width: 112px;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.gst-doc-ref {
+  text-align: right;
 }
 
 .gst-doc-head h2 {
@@ -145,7 +207,7 @@
 }
 
 .gst-doc-totals table {
-  width: min(320px, 100%);
+  width: min(340px, 100%);
   border-collapse: collapse;
 }
 
@@ -157,25 +219,61 @@
 .gst-doc-totals td:last-child {
   text-align: right;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 .gst-doc-totals tr.grand td {
   border-top: 2px solid #0f172a;
-  border-bottom: 0;
+  border-bottom: 1px solid #cbd5e1;
   font-size: 14px;
   font-weight: 800;
+}
+
+.gst-doc-totals tr.due-row td {
+  color: #b45309;
 }
 
 .gst-doc-footer {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
+  align-items: flex-end;
   gap: 12px;
   margin-top: 18px;
   padding-top: 12px;
   border-top: 1px dashed #cbd5e1;
   font-size: 11px;
   color: #475569;
+}
+
+.gst-doc-signatory {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+  text-align: right;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.gst-doc-sig {
+  max-height: 46px;
+  max-width: 150px;
+  object-fit: contain;
+}
+
+.gst-thermal-sig {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  margin-top: 8px;
+  font-size: 10px;
+  color: #334155;
+}
+
+.gst-thermal-sig img {
+  max-height: 36px;
+  max-width: 120px;
+  object-fit: contain;
 }
 
 .gst-doc-warn {
@@ -188,20 +286,182 @@
   font-size: 11px;
 }
 
-.app.dark .gst-modal {
-  background: #13212e;
-  border-color: #263949;
-  color: #e6eff5;
+/* ==========================================================================
+   Thermal 80mm Receipt Layout
+   ========================================================================== */
+
+.gst-doc-thermal {
+  width: min(80mm, 100%);
+  padding: 14px 12px;
+  border: 1px dashed #94a3b8;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.38;
+  color: #111827;
 }
 
+.gst-thermal-head {
+  text-align: center;
+  display: grid;
+  gap: 2px;
+  justify-items: center;
+}
+
+.gst-thermal-head h2 {
+  margin: 2px 0;
+  font-size: 16px;
+  color: #0f172a;
+}
+
+.gst-thermal-head .gst-doc-badge {
+  margin-top: 4px;
+  margin-bottom: 0;
+}
+
+.gst-thermal-logo {
+  max-height: 40px;
+  max-width: 140px;
+  object-fit: contain;
+  margin-bottom: 2px;
+}
+
+.gst-thermal-sep {
+  border-top: 1px dashed #64748b;
+  margin: 8px 0;
+}
+
+.gst-thermal-meta {
+  display: grid;
+  gap: 2px;
+}
+
+.gst-thermal-items-head {
+  font-size: 11px;
+  font-weight: 800;
+  margin-bottom: 4px;
+}
+
+.gst-thermal-items {
+  display: grid;
+  gap: 6px;
+}
+
+.gst-thermal-item {
+  padding-bottom: 5px;
+  border-bottom: 1px dotted #cbd5e1;
+}
+
+.gst-thermal-item:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.gst-thermal-item-name {
+  font-weight: 700;
+}
+
+.gst-thermal-item-sub {
+  font-size: 10px;
+  color: #475569;
+}
+
+.gst-thermal-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.gst-thermal-row .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.gst-thermal-totals {
+  display: grid;
+  gap: 3px;
+}
+
+.gst-thermal-row.grand {
+  margin: 3px 0;
+  padding: 4px 0;
+  border-top: 1px solid #111827;
+  border-bottom: 1px solid #111827;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.gst-thermal-thanks {
+  margin: 4px 0 0;
+  text-align: center;
+  font-size: 10.5px;
+  color: #334155;
+}
+
+html[data-theme="dark"] .gst-modal,
+html.dark .gst-modal,
+.app.dark .gst-modal {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--text);
+}
+
+html[data-theme="dark"] .gst-modal-bar,
+html.dark .gst-modal-bar,
 .app.dark .gst-modal-bar {
-  background: #0f1b26;
-  border-color: #263949;
+  background: var(--surface-muted);
+  border-color: var(--line);
+}
+
+html[data-theme="dark"] .gst-layout-toggle,
+html.dark .gst-layout-toggle,
+.app.dark .gst-layout-toggle {
+  background: var(--surface);
+  border-color: var(--line-strong);
+}
+
+html[data-theme="dark"] .gst-layout-btn,
+html.dark .gst-layout-btn,
+.app.dark .gst-layout-btn {
+  color: var(--muted);
+}
+
+html[data-theme="dark"] .gst-layout-btn.active,
+html.dark .gst-layout-btn.active,
+.app.dark .gst-layout-btn.active {
+  background: var(--accent);
+  color: #06211e;
+}
+
+html[data-theme="dark"] .gst-modal-body,
+html.dark .gst-modal-body,
+.app.dark .gst-modal-body {
+  background: var(--bg);
 }
 
 @media (max-width: 640px) {
   .gst-modal-backdrop {
     padding: 8px;
+  }
+
+  .gst-modal-bar {
+    padding: 12px 14px;
+    align-items: stretch;
+  }
+
+  .gst-modal-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .gst-modal-actions .gst-layout-toggle {
+    width: 100%;
+  }
+
+  .gst-modal-actions .gst-layout-btn {
+    flex: 1;
+    justify-content: center;
+    min-height: 40px;
   }
 
   .gst-modal-body {
@@ -214,6 +474,10 @@
 
   .gst-doc-meta {
     grid-template-columns: 1fr;
+  }
+
+  .gst-doc-ref {
+    text-align: left;
   }
 }
 
@@ -231,6 +495,7 @@
     position: absolute;
     inset: 0;
     padding: 0;
+    display: block;
     background: #ffffff;
   }
 
@@ -238,6 +503,7 @@
     width: 100%;
     max-height: none;
     border: 0;
+    border-radius: 0;
     box-shadow: none;
   }
 
@@ -248,9 +514,25 @@
   .gst-modal-body {
     padding: 0;
     overflow: visible;
+    background: #ffffff;
   }
 
   .gst-doc {
     border: 0;
+    border-radius: 0;
+    padding: 0;
+  }
+
+  .gst-doc.thermal {
+    width: 80mm;
+    margin: 0;
+    padding: 2mm;
+    font-size: 10.5px;
+    color: #000000;
+  }
+
+  .gst-doc.a4 {
+    width: 100%;
+    color: #000000;
   }
 }

@@ -111,6 +111,14 @@ export const CUSTOMERS_DICT = {
     en: "Activate {name}?",
     hi: "{name} को सक्रिय करें?",
   },
+  filterAllBalances: { en: "All balances", hi: "सभी शेष" },
+  filterWithBalance: { en: "With opening balance", hi: "प्रारंभिक शेष वाले" },
+  filterZeroBalance: { en: "Zero balance", hi: "शून्य शेष" },
+  clearFilters: { en: "Clear filters", hi: "फ़िल्टर हटाएँ" },
+  filteredCount: {
+    en: "Showing {shown} of {total} customers",
+    hi: "{total} में से {shown} ग्राहक",
+  },
 } as const satisfies BilingualDict;
 
 export const SUPPLIERS_DICT = {
@@ -248,6 +256,14 @@ export const SUPPLIERS_DICT = {
     en: "Activate {name}?",
     hi: "{name} को सक्रिय करें?",
   },
+  filterAllBalances: { en: "All balances", hi: "सभी शेष" },
+  filterWithBalance: { en: "With opening balance", hi: "प्रारंभिक शेष वाले" },
+  filterZeroBalance: { en: "Zero balance", hi: "शून्य शेष" },
+  clearFilters: { en: "Clear filters", hi: "फ़िल्टर हटाएँ" },
+  filteredCount: {
+    en: "Showing {shown} of {total} suppliers",
+    hi: "{total} में से {shown} आपूर्तिकर्ता",
+  },
 } as const satisfies BilingualDict;
 
 export const EXPENSES_DICT = {
@@ -370,6 +386,15 @@ export const EXPENSES_DICT = {
   confirmDeleteMsg: {
     en: 'Delete expense "{title}"? This action cannot be undone.',
     hi: 'खर्च "{title}" को हटाएँ? यह कार्रवाई वापस नहीं की जा सकती।',
+  },
+  filterAllCategories: { en: "All categories", hi: "सभी श्रेणियाँ" },
+  filterAllPayments: { en: "All payment methods", hi: "सभी भुगतान विधियाँ" },
+  filterFromDate: { en: "From date", hi: "प्रारंभ तिथि" },
+  filterToDate: { en: "To date", hi: "अंतिम तिथि" },
+  clearFilters: { en: "Clear filters", hi: "फ़िल्टर हटाएँ" },
+  filteredCount: {
+    en: "Showing {shown} of {total} expenses",
+    hi: "{total} में से {shown} खर्च",
   },
 } as const satisfies BilingualDict;
 
@@ -555,5 +580,42 @@ export const MEDICINES_DICT = {
   confirmDeleteMsg: {
     en: "Delete {name}? This action cannot be undone.",
     hi: "{name} को हटाएँ? यह कार्रवाई वापस नहीं की जा सकती।",
+  },
+  filterAllCategories: { en: "All categories", hi: "सभी श्रेणियाँ" },
+  filterAllManufacturers: { en: "All manufacturers", hi: "सभी निर्माता" },
+  filterAllStatuses: { en: "All statuses", hi: "सभी स्थितियाँ" },
+  filterAllStock: { en: "All stock levels", hi: "सभी स्टॉक स्तर" },
+  filterInStock: { en: "In stock", hi: "स्टॉक में उपलब्ध" },
+  filterLowStock: { en: "Low stock (1–10)", hi: "कम स्टॉक (1–10)" },
+  filterOutOfStock: { en: "Out of stock", hi: "स्टॉक समाप्त" },
+  clearFilters: { en: "Clear filters", hi: "फ़िल्टर हटाएँ" },
+  dismissMessage: { en: "Dismiss message", hi: "संदेश बंद करें" },
+  filteredCount: {
+    en: "Showing {shown} of {total} medicines",
+    hi: "{total} में से {shown} दवाएँ",
+  },
+  colStock: {
+    en: "Usable stock",
+    hi: "उपलब्ध स्टॉक",
+  },
+  unitsShort: {
+    en: "units",
+    hi: "यूनिट",
+  },
+  duplicateWarningTitle: {
+    en: "Possible duplicate medicine found",
+    hi: "संभावित डुप्लिकेट दवा मिली",
+  },
+  duplicateMatchBarcode: {
+    en: "Matching barcode",
+    hi: "बारकोड मिलान",
+  },
+  duplicateMatchName: {
+    en: "Matching name / salt",
+    hi: "नाम / सॉल्ट मिलान",
+  },
+  editExisting: {
+    en: "Edit existing",
+    hi: "मौजूदा संपादित करें",
   },
 } as const satisfies BilingualDict;

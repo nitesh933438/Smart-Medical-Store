@@ -459,7 +459,7 @@ describe("Phase 5 dialog accessibility, mobile drawer, theme CSS, and PWA invari
     expect(staffSrc).toContain("<ConfirmDialog");
 
     const appSrc = readFileSync(resolve(appDir, "App.tsx"), "utf8");
-    expect(appSrc).toContain('lazy(() => import("./AuthenticatedWorkspace"))');
+    expect(appSrc).toMatch(/lazy(?:WithRetry)?\(\s*\(\) => import\("\.\/AuthenticatedWorkspace"\)/);
 
     const workspaceSrc = readFileSync(
       resolve(appDir, "AuthenticatedWorkspace.tsx"),

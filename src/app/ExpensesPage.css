@@ -489,14 +489,34 @@
   }
 }
 
+html[data-theme="dark"] .expense-summary-card,
+html[data-theme="dark"] .expenses-table-panel,
+html[data-theme="dark"] .expense-modal,
+html.dark .expense-summary-card,
+html.dark .expenses-table-panel,
+html.dark .expense-modal,
 .app.dark .expense-summary-card,
 .app.dark .expenses-table-panel,
 .app.dark .expense-modal {
-  background: #172633;
-  border-color: #2a3c49;
-  color: #e5edf3;
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--text);
 }
 
+html[data-theme="dark"] .expense-field input,
+html[data-theme="dark"] .expense-field select,
+html[data-theme="dark"] .expense-field textarea,
+html[data-theme="dark"] .expense-search,
+html[data-theme="dark"] .expense-secondary-btn,
+html[data-theme="dark"] .expense-row-actions button,
+html[data-theme="dark"] .expense-close-btn,
+html.dark .expense-field input,
+html.dark .expense-field select,
+html.dark .expense-field textarea,
+html.dark .expense-search,
+html.dark .expense-secondary-btn,
+html.dark .expense-row-actions button,
+html.dark .expense-close-btn,
 .app.dark .expense-field input,
 .app.dark .expense-field select,
 .app.dark .expense-field textarea,
@@ -504,17 +524,25 @@
 .app.dark .expense-secondary-btn,
 .app.dark .expense-row-actions button,
 .app.dark .expense-close-btn {
-  background: #1d303e;
-  border-color: #344957;
-  color: #e5edf3;
+  background: var(--input-bg);
+  border-color: var(--line-strong);
+  color: var(--text);
 }
 
+html[data-theme="dark"] .expense-field span,
+html[data-theme="dark"] .expense-name-cell b,
+html[data-theme="dark"] .expenses-empty b,
+html.dark .expense-field span,
+html.dark .expense-name-cell b,
+html.dark .expenses-empty b,
 .app.dark .expense-field span,
 .app.dark .expense-name-cell b,
 .app.dark .expenses-empty b {
-  color: #e5edf3;
+  color: var(--text);
 }
 
+html[data-theme="dark"] .expenses-table tbody tr:hover,
+html.dark .expenses-table tbody tr:hover,
 .app.dark .expenses-table tbody tr:hover {
-  background: #203442;
+  background: var(--hover);
 }

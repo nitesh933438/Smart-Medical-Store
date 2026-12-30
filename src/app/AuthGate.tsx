@@ -1,5 +1,4 @@
 import {
-  lazy,
   Suspense,
   useCallback,
   useEffect,
@@ -69,10 +68,13 @@ import {
   setActiveSessionBinding,
   subscribeActiveSessionBinding,
 } from "./storeAccessContext";
+import { logAndLocalizeError } from "../utils/errorLocalization";
+import { lazyWithRetry } from "../utils/lazyWithRetry";
+import { sanitizeImageDataUrl } from "../utils/storeBranding";
 import "./AuthGate.css";
 import { SessionLockScreen } from "./SessionLockScreen";
 
-const AccessGate = lazy(() => import("./AccessGate"));
+const AccessGate = lazyWithRetry(() => import("./AccessGate"));
 
 type Mode = "login" | "signup" | "reset";
 type Theme = ThemePreference;
@@ -547,7 +549,6 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
       let fallbackMessage: string | null = code ? (messages[code] ?? null) : null;
       if (!fallbackMessage) {
-        const { logAndLocalizeError } = await import("../utils/errorLocalization");
         fallbackMessage = logAndLocalizeError(
           "AuthGate.submit",
           err,
@@ -585,7 +586,6 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
       let fallbackMessage: string | null = code ? (messages[code] ?? null) : null;
       if (!fallbackMessage) {
-        const { logAndLocalizeError } = await import("../utils/errorLocalization");
         fallbackMessage = logAndLocalizeError(
           "AuthGate.google",
           err,
@@ -618,6 +618,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
   if (user) {
     const userLabel = user.displayName || user.email || tx("fallbackAccountName");
+    const userPhotoUrl = sanitizeImageDataUrl(user.photoURL ?? undefined);
     const promptTitle = signOutPrompt?.blocked
       ? t("authSignOutBlocked", lang)
       : t("authSignOutWarning", lang);
@@ -659,7 +660,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
     return (
       <AuthActionsContext.Provider
-        value={{ signOutSafely: handleSignOutClick, userLabel }}
+        value={{ signOutSafely: handleSignOutClick, userLabel, userPhotoUrl }}
       >
         <Suspense
           fallback={
@@ -968,7 +969,10 @@ export default function AuthGate({ children }: { children: ReactNode }) {
           </div>
 
           <footer className="auth-panel-footer">
-            © 2026 Smart Medical Store <span>{tx("secureWorkspace")}</span>
+            <span>© {new Date().getFullYear()} Smart Medical Store · v0.1.0</span>
+            <span>
+              {tx("secureWorkspace")} · {t("footerBuiltBy", lang)}
+            </span>
           </footer>
         </section>
       </section>

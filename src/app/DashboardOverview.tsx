@@ -6,8 +6,10 @@ import {
   Building2,
   ChartNoAxesCombined,
   ClipboardList,
+  IndianRupee,
   Pill,
   RefreshCw,
+  ShieldAlert,
   Users,
 } from "lucide-react";
 
@@ -24,7 +26,7 @@ import { isBatchExpired } from "../database/local/complianceService";
 import { getAuditLogs } from "../database/local/auditService";
 import { getMedicines } from "../database/local/medicineService";
 import { useStoreAccess } from "./storeAccessContext";
-import { canAccessPage } from "./permissions";
+import { canAccessPage, type StorePage } from "./permissions";
 import type { AuditLogRecord } from "../types/domain";
 import type { AppLang } from "../utils/i18n";
 import { getIstDayBoundsMs } from "../utils/format";
@@ -36,6 +38,7 @@ import "./DashboardOverview.css";
 
 interface Props {
   tenantId: string;
+  onOpenPage?: (page: StorePage) => void;
 }
 
 interface DailySalesPoint {
@@ -49,6 +52,9 @@ interface DailySalesPoint {
 interface DashboardData {
   todaySalesPaise: number;
   todaySalesCount: number;
+  estimatedGrossProfitPaise: number;
+  profitMatchedItems: number;
+  profitTotalItems: number;
   totalMedicines: number;
   lowStockItems: number;
   outOfStockItems: number;
@@ -56,6 +62,7 @@ interface DashboardData {
   supplierDuePaise: number;
   expiredBatches: number;
   expiringSoon: number;
+  recalledQuarantinedBatches: number;
   stockValuePaise: number;
   activities: AuditLogRecord[];
   dailySales: DailySalesPoint[];
@@ -64,6 +71,9 @@ interface DashboardData {
 const emptyData: DashboardData = {
   todaySalesPaise: 0,
   todaySalesCount: 0,
+  estimatedGrossProfitPaise: 0,
+  profitMatchedItems: 0,
+  profitTotalItems: 0,
   totalMedicines: 0,
   lowStockItems: 0,
   outOfStockItems: 0,
@@ -71,6 +81,7 @@ const emptyData: DashboardData = {
   supplierDuePaise: 0,
   expiredBatches: 0,
   expiringSoon: 0,
+  recalledQuarantinedBatches: 0,
   stockValuePaise: 0,
   activities: [],
   dailySales: [],
@@ -101,7 +112,7 @@ function formatDate(timestamp: number, lang: AppLang) {
   }).format(new Date(timestamp));
 }
 
-export default function DashboardOverview({ tenantId }: Props) {
+export default function DashboardOverview({ tenantId, onOpenPage }: Props) {
   const { access } = useStoreAccess();
   const { lang, tx } = useModuleT(DASHBOARD_DICT);
   const role = access.role;
@@ -168,8 +179,16 @@ export default function DashboardOverview({ tenantId }: Props) {
       );
 
       const nowMs = Date.now();
+      const recalledQuarantinedBatches = batches.filter(
+        (batch) =>
+          batch.status === "recalled" || batch.status === "quarantined",
+      ).length;
       const usableStock = batches.filter(
-        (batch) => !isBatchExpired(batch, nowMs) && batch.quantity > 0,
+        (batch) =>
+          !isBatchExpired(batch, nowMs) &&
+          batch.status !== "recalled" &&
+          batch.status !== "quarantined" &&
+          batch.quantity > 0,
       );
 
       const stockByMedicine = new Map<string, number>();
@@ -180,6 +199,40 @@ export default function DashboardOverview({ tenantId }: Props) {
           (stockByMedicine.get(batch.medicineId) ?? 0) +
             batch.quantity,
         );
+      }
+
+      // Compute estimated gross profit strictly from matched batch purchase cost (integer paise).
+      const batchCostById = new Map<string, number>();
+      for (const batch of batches) {
+        if (
+          typeof batch.purchasePaise === "number" &&
+          Number.isFinite(batch.purchasePaise) &&
+          batch.purchasePaise >= 0
+        ) {
+          batchCostById.set(batch.id, Math.round(batch.purchasePaise));
+        }
+      }
+
+      let estimatedGrossProfitPaise = 0;
+      let profitMatchedItems = 0;
+      let profitTotalItems = 0;
+      if (canViewSales && canViewInventory && canViewPurchases) {
+        for (const sale of todaySales) {
+          for (const item of sale.items) {
+            profitTotalItems++;
+            const unitCostPaise = batchCostById.get(item.batchId);
+            if (unitCostPaise === undefined) continue;
+            const netSalesPaise =
+              typeof item.taxableValuePaise === "number"
+                ? Math.round(item.taxableValuePaise)
+                : Math.round(
+                    item.quantity * item.unitPricePaise - item.discountPaise,
+                  );
+            estimatedGrossProfitPaise +=
+              netSalesPaise - item.quantity * unitCostPaise;
+            profitMatchedItems++;
+          }
+        }
       }
 
       const activeMedicines = medicines.filter(
@@ -215,6 +268,12 @@ export default function DashboardOverview({ tenantId }: Props) {
 
         todaySalesCount: todaySales.length,
 
+        estimatedGrossProfitPaise,
+
+        profitMatchedItems,
+
+        profitTotalItems,
+
         totalMedicines: activeMedicines.length,
 
         lowStockItems,
@@ -234,6 +293,8 @@ export default function DashboardOverview({ tenantId }: Props) {
         expiredBatches: inventorySummary.expiredBatches,
 
         expiringSoon: inventorySummary.expiringSoon,
+
+        recalledQuarantinedBatches,
 
         stockValuePaise: inventorySummary.stockValuePaise,
 
@@ -288,8 +349,15 @@ export default function DashboardOverview({ tenantId }: Props) {
     };
   }, [loadDashboard]);
 
+  const canViewSales = canAccessPage(role, "New Sale");
+  const canViewPurchases = canAccessPage(role, "Purchases");
+  const canViewInventory = canAccessPage(role, "Inventory & Batches");
+  const canViewMedicines = canAccessPage(role, "Medicines");
+  const canViewAuditLogs = canAccessPage(role, "Audit Logs");
+
   const pendingPayments =
-    data.customerDuePaise + data.supplierDuePaise;
+    (canViewSales ? data.customerDuePaise : 0) +
+    (canViewPurchases ? data.supplierDuePaise : 0);
 
   const maxDailyValue = Math.max(
     0,
@@ -318,7 +386,7 @@ export default function DashboardOverview({ tenantId }: Props) {
       </div>
 
       {error && (
-        <div className="dashboard-error">
+        <div className="dashboard-error" role="alert">
           <AlertTriangle size={17} />
           {error}
         </div>
@@ -326,46 +394,90 @@ export default function DashboardOverview({ tenantId }: Props) {
 
       <section className="stats">
         {[
-          {
-            key: "todaySales",
-            title: tx("todaySales"),
-            value: formatMoney(data.todaySalesPaise, lang),
-            note: tx("todaySalesNote", { count: data.todaySalesCount }),
-            icon: ChartNoAxesCombined,
-            color: "teal",
-          },
-          {
-            key: "totalMedicines",
-            title: tx("totalMedicines"),
-            value: data.totalMedicines.toLocaleString(lang === "hi" ? "hi-IN" : "en-IN"),
-            note: tx("totalMedicinesNote"),
-            icon: Pill,
-            color: "blue",
-          },
-          {
-            key: "lowStock",
-            title: tx("lowStockItems"),
-            value: (
-              data.lowStockItems + data.outOfStockItems
-            ).toLocaleString(lang === "hi" ? "hi-IN" : "en-IN"),
-            note: tx("lowStockNote", {
-              out: data.outOfStockItems,
-              low: data.lowStockItems,
-            }),
-            icon: AlertTriangle,
-            color: "amber",
-          },
-          {
-            key: "pendingPayments",
-            title: tx("pendingPayments"),
-            value: formatMoney(pendingPayments, lang),
-            note: tx("pendingPaymentsNote", {
-              customer: formatMoney(data.customerDuePaise, lang),
-              supplier: formatMoney(data.supplierDuePaise, lang),
-            }),
-            icon: ClipboardList,
-            color: "purple",
-          },
+          ...(canViewSales
+            ? [
+                {
+                  key: "todaySales",
+                  title: tx("todaySales"),
+                  value: formatMoney(data.todaySalesPaise, lang),
+                  note: tx("todaySalesNote", { count: data.todaySalesCount }),
+                  icon: ChartNoAxesCombined,
+                  color: "teal",
+                },
+              ]
+            : []),
+          ...(canViewMedicines
+            ? [
+                {
+                  key: "totalMedicines",
+                  title: tx("totalMedicines"),
+                  value: data.totalMedicines.toLocaleString(
+                    lang === "hi" ? "hi-IN" : "en-IN",
+                  ),
+                  note: tx("totalMedicinesNote"),
+                  icon: Pill,
+                  color: "blue",
+                },
+              ]
+            : []),
+          ...(canViewMedicines && canViewInventory
+            ? [
+                {
+                  key: "lowStock",
+                  title: tx("lowStockItems"),
+                  value: (
+                    data.lowStockItems + data.outOfStockItems
+                  ).toLocaleString(lang === "hi" ? "hi-IN" : "en-IN"),
+                  note: tx("lowStockNote", {
+                    out: data.outOfStockItems,
+                    low: data.lowStockItems,
+                  }),
+                  icon: AlertTriangle,
+                  color: "amber",
+                },
+              ]
+            : []),
+          ...(canViewSales && canViewInventory && canViewPurchases
+            ? [
+                {
+                  key: "estGrossProfit",
+                  title: tx("estGrossProfit"),
+                  value:
+                    data.profitTotalItems === 0 || data.profitMatchedItems > 0
+                      ? formatMoney(data.estimatedGrossProfitPaise, lang)
+                      : "—",
+                  note:
+                    data.profitTotalItems > 0 && data.profitMatchedItems === 0
+                      ? tx("estGrossProfitUnmatched")
+                      : tx("estGrossProfitNote", {
+                          matched: data.profitMatchedItems,
+                          total: data.profitTotalItems,
+                        }),
+                  icon: IndianRupee,
+                  color: "teal",
+                },
+              ]
+            : []),
+          ...(canViewSales || canViewPurchases
+            ? [
+                {
+                  key: "pendingPayments",
+                  title: tx("pendingPayments"),
+                  value: formatMoney(pendingPayments, lang),
+                  note:
+                    canViewSales && canViewPurchases
+                      ? tx("pendingPaymentsNote", {
+                          customer: formatMoney(data.customerDuePaise, lang),
+                          supplier: formatMoney(data.supplierDuePaise, lang),
+                        })
+                      : canViewSales
+                        ? tx("customerDuesNote")
+                        : tx("supplierDuesNote"),
+                  icon: ClipboardList,
+                  color: "purple",
+                },
+              ]
+            : []),
         ].map(({ key, title, value, note, icon: Icon, color }) => (
           <article className="stat-card" key={key}>
             <div className={`stat-icon ${color}`}>
@@ -379,7 +491,8 @@ export default function DashboardOverview({ tenantId }: Props) {
         ))}
       </section>
 
-      {/* Seven-day sales chart */}
+      {/* Seven-day sales chart (only for roles with Sales access) */}
+      {canViewSales && (
       <section className="panel dashboard-sales-chart">
         <div className="panel-heading">
           <div>
@@ -468,8 +581,10 @@ export default function DashboardOverview({ tenantId }: Props) {
           </>
         )}
       </section>
+      )}
 
-      {/* Expiry alerts */}
+      {/* Expiry & Recall alerts (only for roles with Inventory access) */}
+      {canViewInventory && (
       <section className="dashboard-expiry-grid">
         <article className="dashboard-expiry-card expired">
           <div className="dashboard-expiry-icon">
@@ -494,10 +609,148 @@ export default function DashboardOverview({ tenantId }: Props) {
             <small>{tx("expiringSoonNote")}</small>
           </div>
         </article>
-      </section>
 
-      {/* Payment summaries */}
+        <article className="dashboard-expiry-card recalled">
+          <div className="dashboard-expiry-icon">
+            <ShieldAlert size={20} />
+          </div>
+
+          <div>
+            <span>{tx("recalledQuarantined")}</span>
+            <strong>{loading ? "..." : data.recalledQuarantinedBatches}</strong>
+            <small>{tx("recalledQuarantinedNote")}</small>
+          </div>
+        </article>
+      </section>
+      )}
+
+      {/* Actionable Pending Tasks */}
+      {!loading &&
+        (canViewInventory || canViewSales || canViewPurchases) &&
+        (() => {
+          const tasks: {
+            key: string;
+            tone: "danger" | "warning" | "info";
+            text: string;
+            target: StorePage;
+          }[] = [];
+
+          if (canViewInventory && data.expiredBatches > 0) {
+            tasks.push({
+              key: "expired",
+              tone: "danger",
+              text: tx("taskExpiredStock", { count: data.expiredBatches }),
+              target: "Inventory & Batches",
+            });
+          }
+          if (canViewInventory && data.recalledQuarantinedBatches > 0) {
+            tasks.push({
+              key: "recalled",
+              tone: "danger",
+              text: tx("taskRecalledStock", {
+                count: data.recalledQuarantinedBatches,
+              }),
+              target: "Inventory & Batches",
+            });
+          }
+          if (canViewInventory && data.expiringSoon > 0) {
+            tasks.push({
+              key: "expiring",
+              tone: "warning",
+              text: tx("taskExpiringSoon", { count: data.expiringSoon }),
+              target: "Inventory & Batches",
+            });
+          }
+          if (
+            canViewMedicines &&
+            canViewInventory &&
+            data.lowStockItems + data.outOfStockItems > 0
+          ) {
+            tasks.push({
+              key: "lowStock",
+              tone: "warning",
+              text: tx("taskLowStock", {
+                count: data.lowStockItems + data.outOfStockItems,
+              }),
+              target: "Medicines",
+            });
+          }
+          if (canViewSales && data.customerDuePaise > 0) {
+            tasks.push({
+              key: "customerDue",
+              tone: "info",
+              text: tx("taskCustomerDue", {
+                amount: formatMoney(data.customerDuePaise, lang),
+              }),
+              target: canAccessPage(role, "Payment Ledger")
+                ? "Payment Ledger"
+                : "New Sale",
+            });
+          }
+          if (canViewPurchases && data.supplierDuePaise > 0) {
+            tasks.push({
+              key: "supplierDue",
+              tone: "info",
+              text: tx("taskSupplierDue", {
+                amount: formatMoney(data.supplierDuePaise, lang),
+              }),
+              target: canAccessPage(role, "Payment Ledger")
+                ? "Payment Ledger"
+                : "Purchases",
+            });
+          }
+
+          return (
+            <section className="panel dashboard-tasks-panel">
+              <div className="panel-heading">
+                <div>
+                  <h2>{tx("pendingTasksTitle")}</h2>
+                  <p>{tx("pendingTasksSub")}</p>
+                </div>
+              </div>
+
+              {tasks.length === 0 ? (
+                <div className="dashboard-tasks-clear">
+                  {tx("pendingTasksAllClear")}
+                </div>
+              ) : (
+                <div className="dashboard-tasks-list">
+                  {tasks.map((task) => (
+                    <div className="dashboard-task-row" key={task.key}>
+                      <div className="dashboard-task-main">
+                        <span
+                          className={`dashboard-task-icon ${task.tone}`}
+                          aria-hidden="true"
+                        >
+                          {task.tone === "danger" ? (
+                            <AlertTriangle size={16} />
+                          ) : (
+                            <ClipboardList size={16} />
+                          )}
+                        </span>
+                        <span>{task.text}</span>
+                      </div>
+                      {onOpenPage && canAccessPage(role, task.target) && (
+                        <button
+                          type="button"
+                          className="dashboard-task-open"
+                          onClick={() => onOpenPage(task.target)}
+                        >
+                          {tx("taskOpenAction")}
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          );
+        })()}
+
+      {/* Payment summaries (gated by Sales / Purchases access) */}
+      {(canViewSales || canViewPurchases) && (
       <section className="dashboard-payment-grid">
+        {canViewSales && (
         <article className="dashboard-payment-card">
           <div className="dashboard-payment-heading">
             <span>{tx("customerDues")}</span>
@@ -512,7 +765,9 @@ export default function DashboardOverview({ tenantId }: Props) {
 
           <small>{tx("customerDuesNote")}</small>
         </article>
+        )}
 
+        {canViewPurchases && (
         <article className="dashboard-payment-card">
           <div className="dashboard-payment-heading">
             <span>{tx("supplierDues")}</span>
@@ -527,9 +782,12 @@ export default function DashboardOverview({ tenantId }: Props) {
 
           <small>{tx("supplierDuesNote")}</small>
         </article>
+        )}
       </section>
+      )}
 
-      {/* Inventory value */}
+      {/* Inventory value (only for roles with both Inventory and Purchases cost access) */}
+      {canViewInventory && canViewPurchases && (
       <section className="dashboard-stock-value">
         <div className="dashboard-stock-value-icon">
           <Pill size={22} />
@@ -547,8 +805,10 @@ export default function DashboardOverview({ tenantId }: Props) {
           <small>{tx("inventoryValueNote")}</small>
         </div>
       </section>
+      )}
 
-      {/* Recent activity */}
+      {/* Recent activity (only for roles with Audit Logs access) */}
+      {canViewAuditLogs && (
       <section className="panel bottom-panel">
         <div className="panel-heading">
           <div>
@@ -593,6 +853,7 @@ export default function DashboardOverview({ tenantId }: Props) {
           </div>
         )}
       </section>
+      )}
     </div>
   );
 }

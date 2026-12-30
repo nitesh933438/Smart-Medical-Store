@@ -79,6 +79,8 @@ export default function ReconciliationPage() {
 
   const [accounts, setAccounts] = useState<AccountRecord[]>([]);
   const [sessions, setSessions] = useState<ReconciliationRecord[]>([]);
+  const [sessionSearch, setSessionSearch] = useState("");
+  const [sessionStatusFilter, setSessionStatusFilter] = useState<"all" | "open" | "closed">("all");
   const [selectedId, setSelectedId] = useState<string>("");
   const [detail, setDetail] = useState<{
     reconciliation: ReconciliationRecord;
@@ -489,6 +491,31 @@ export default function ReconciliationPage() {
     }
   }
 
+  const hasSessionFilters = Boolean(
+    sessionSearch.trim() || sessionStatusFilter !== "all",
+  );
+
+  function clearSessionFilters() {
+    setSessionSearch("");
+    setSessionStatusFilter("all");
+  }
+
+  const filteredSessions = useMemo(() => {
+    const q = sessionSearch.trim().toLowerCase();
+    return sessions.filter((s) => {
+      if (sessionStatusFilter !== "all" && s.status !== sessionStatusFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        s.accountName.toLowerCase().includes(q) ||
+        s.periodStart.includes(q) ||
+        s.periodEnd.includes(q) ||
+        s.bookType.toLowerCase().includes(q)
+      );
+    });
+  }, [sessions, sessionSearch, sessionStatusFilter]);
+
   const activeRecon = detail?.reconciliation;
   const isClosed = activeRecon?.status === "closed";
 
@@ -557,9 +584,46 @@ export default function ReconciliationPage() {
       ) : (
         <div className="rec-layout">
           <aside className="rec-sidebar-panel">
-            <h2>{tx("sessionsCount", { count: sessions.length })}</h2>
+            <h2>{tx("sessionsCount", { count: filteredSessions.length })}</h2>
+            <div className="sms-filter-bar" style={{ paddingTop: 4, paddingBottom: 8 }}>
+              <input
+                type="search"
+                aria-label={tx("searchSessionsPlaceholder")}
+                value={sessionSearch}
+                onChange={(e) => setSessionSearch(e.target.value)}
+                placeholder={tx("searchSessionsPlaceholder")}
+                style={{ width: "100%" }}
+              />
+              <select
+                aria-label={tx("filterAllStatuses")}
+                value={sessionStatusFilter}
+                onChange={(e) =>
+                  setSessionStatusFilter(e.target.value as "all" | "open" | "closed")
+                }
+                style={{ flex: 1 }}
+              >
+                <option value="all">{tx("filterAllStatuses")}</option>
+                <option value="open">{tx("filterStatusOpen")}</option>
+                <option value="closed">{tx("filterStatusClosed")}</option>
+              </select>
+              {hasSessionFilters && (
+                <button
+                  type="button"
+                  className="sms-filter-clear"
+                  onClick={clearSessionFilters}
+                >
+                  {tx("clearFilters")}
+                </button>
+              )}
+              <span className="sms-filter-meta">
+                {tx("filteredCount", {
+                  shown: filteredSessions.length,
+                  total: sessions.length,
+                })}
+              </span>
+            </div>
             <div className="rec-session-list">
-              {sessions.map((session) => (
+              {filteredSessions.map((session) => (
                 <button
                   key={session.id}
                   type="button"

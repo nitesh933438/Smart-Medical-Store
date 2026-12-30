@@ -4,11 +4,15 @@ import type { FormEvent } from "react";
 import {
   Building2,
   Check,
+  ImagePlus,
   LockKeyhole,
   Palette,
+  PenTool,
   Save,
   Settings,
   ShieldCheck,
+  Trash2,
+  Upload,
 } from "lucide-react";
 
 import { useStoreAccess } from "./storeAccessContext";
@@ -41,6 +45,14 @@ import {
   type SessionLockMinutes,
 } from "../utils/sessionLock";
 import { PWAInstallButton } from "./PWAInstallButton";
+import SignaturePad from "./SignaturePad";
+import {
+  formatFullStoreAddress,
+  readStoreBranding,
+  resizeImageFileToDataUrl,
+  saveStoreBranding,
+  syncBrandingProfileCache,
+} from "../utils/storeBranding";
 
 import "./SettingsPage.css";
 
@@ -83,6 +95,10 @@ export default function SettingsPage() {
     openConflicts: number;
     recoveryLocks: number;
   } | null>(null);
+  const [logoDataUrl, setLogoDataUrl] = useState<string | undefined>(undefined);
+  const [signatureDataUrl, setSignatureDataUrl] = useState<string | undefined>(undefined);
+  const [invoiceFooterNote, setInvoiceFooterNote] = useState("");
+  const [showSigPad, setShowSigPad] = useState(false);
 
   const canEdit = canManagePage(access.role, "Settings");
 
@@ -95,11 +111,17 @@ export default function SettingsPage() {
     setLoading(true);
     setError("");
 
+    const localBranding = readStoreBranding(access.tenantId);
+    setLogoDataUrl(localBranding?.logoDataUrl);
+    setSignatureDataUrl(localBranding?.signatureDataUrl);
+    setInvoiceFooterNote(localBranding?.invoiceFooterNote ?? "");
+
     try {
       const cloudSettings = await getStoreSettings(access.tenantId);
 
       if (cloudSettings) {
         setSettings(cloudSettings);
+        syncBrandingProfileCache(access.tenantId, cloudSettings);
         if (!hasExplicitSavedThemePreference()) {
           setGlobalThemePreference(cloudSettings.theme);
         }
@@ -108,9 +130,15 @@ export default function SettingsPage() {
 
         setSettings({
           ...DEFAULT_SETTINGS,
-          storeName: access.tenantName ?? "",
-          ownerName: currentUser?.displayName ?? "",
+          storeName: localBranding?.storeName || access.tenantName || "",
+          ownerName: localBranding?.ownerName || currentUser?.displayName || "",
+          phone: localBranding?.phone ?? "",
           email: currentUser?.email ?? "",
+          gstin: localBranding?.gstin ?? "",
+          address: localBranding?.address ?? "",
+          city: localBranding?.city ?? "",
+          state: localBranding?.state ?? "",
+          postalCode: localBranding?.postalCode ?? "",
         });
       }
     } catch (err) {
@@ -176,6 +204,39 @@ export default function SettingsPage() {
     setError("");
   }
 
+  async function handleLogoFileChange(file: File | undefined) {
+    if (!file) return;
+    setError("");
+    setNotice("");
+    try {
+      const dataUrl = await resizeImageFileToDataUrl(file, {
+        maxWidth: 320,
+        maxHeight: 160,
+        preserveTransparency: true,
+      });
+      setLogoDataUrl(dataUrl);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : tx("brandingErrSaveLocal"));
+    }
+  }
+
+  async function handleSignatureFileChange(file: File | undefined) {
+    if (!file) return;
+    setError("");
+    setNotice("");
+    try {
+      const dataUrl = await resizeImageFileToDataUrl(file, {
+        maxWidth: 420,
+        maxHeight: 140,
+        preserveTransparency: true,
+      });
+      setSignatureDataUrl(dataUrl);
+      setShowSigPad(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : tx("brandingErrSaveLocal"));
+    }
+  }
+
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
@@ -234,6 +295,26 @@ export default function SettingsPage() {
         cleanedSettings,
         access.userId,
       );
+
+      try {
+        saveStoreBranding(access.tenantId, {
+          storeName: cleanedSettings.storeName,
+          ownerName: cleanedSettings.ownerName || undefined,
+          phone: cleanedSettings.phone || undefined,
+          address: cleanedSettings.address || undefined,
+          city: cleanedSettings.city || undefined,
+          state: cleanedSettings.state || undefined,
+          postalCode: cleanedSettings.postalCode || undefined,
+          gstin: cleanedSettings.gstin || undefined,
+          logoDataUrl,
+          signatureDataUrl,
+          invoiceFooterNote,
+        });
+      } catch {
+        setError(tx("brandingErrSaveLocal"));
+        setSaving(false);
+        return;
+      }
 
       setSettings(cleanedSettings);
       setGlobalThemePreference(cleanedSettings.theme);
@@ -339,9 +420,15 @@ export default function SettingsPage() {
 
               <input
                 type="tel"
+                inputMode="tel"
                 value={settings.phone}
                 onChange={(event) =>
-                  updateField("phone", event.target.value)
+                  updateField(
+                    "phone",
+                    event.target.value
+                      .replace(/[^+()\d\s-]/g, "")
+                      .slice(0, 20),
+                  )
                 }
                 placeholder={tx("phonePlaceholder")}
                 maxLength={20}
@@ -370,7 +457,13 @@ export default function SettingsPage() {
               <input
                 value={settings.gstin ?? ""}
                 onChange={(event) =>
-                  updateField("gstin", event.target.value.toUpperCase())
+                  updateField(
+                    "gstin",
+                    event.target.value
+                      .toUpperCase()
+                      .replace(/[^A-Z0-9]/g, "")
+                      .slice(0, 15),
+                  )
                 }
                 placeholder={tx("gstinPlaceholder")}
                 maxLength={15}
@@ -424,16 +517,231 @@ export default function SettingsPage() {
               <span>{tx("postalCodeLabel")}</span>
 
               <input
+                inputMode="numeric"
                 value={settings.postalCode}
                 onChange={(event) =>
-                  updateField("postalCode", event.target.value)
+                  updateField(
+                    "postalCode",
+                    event.target.value.replace(/\D/g, "").slice(0, 6),
+                  )
                 }
                 placeholder={tx("postalCodePlaceholder")}
-                maxLength={12}
+                maxLength={6}
                 disabled={!canEdit || saving}
               />
             </label>
           </div>
+        </section>
+
+        <section className="settings-card">
+          <div className="settings-card-heading">
+            <ImagePlus size={19} />
+
+            <div>
+              <h2>{tx("brandingTitle")}</h2>
+              <p>{tx("brandingSub")}</p>
+            </div>
+          </div>
+
+          <div className="settings-branding-grid">
+            <div className="settings-brand-box">
+              <strong>{tx("logoLabel")}</strong>
+              <div className="settings-logo-preview-wrap">
+                {logoDataUrl ? (
+                  <img
+                    src={logoDataUrl}
+                    alt={settings.storeName || tx("logoLabel")}
+                    className="settings-logo-preview"
+                  />
+                ) : (
+                  <span className="settings-brand-empty">
+                    {tx("noLogoHint")}
+                  </span>
+                )}
+              </div>
+
+              {canEdit && (
+                <div className="settings-brand-actions">
+                  <label className="settings-upload-label">
+                    <Upload size={14} aria-hidden="true" />
+                    {tx("uploadLogo")}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      disabled={saving}
+                      onChange={(e) => {
+                        void handleLogoFileChange(e.target.files?.[0]);
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                  {logoDataUrl && (
+                    <button
+                      type="button"
+                      className="sms-btn-secondary"
+                      disabled={saving}
+                      onClick={() => {
+                        setLogoDataUrl(undefined);
+                        setNotice("");
+                      }}
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                      {tx("removeLogo")}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="settings-brand-box">
+              <strong>{tx("signatureLabel")}</strong>
+              {showSigPad && canEdit ? (
+                <SignaturePad
+                  disabled={saving}
+                  clearLabel={tx("clearPad")}
+                  applyLabel={tx("applySignature")}
+                  hintLabel={tx("signaturePadHint")}
+                  onApply={(dataUrl) => {
+                    setSignatureDataUrl(dataUrl);
+                    setShowSigPad(false);
+                    setNotice(tx("brandingNoticeApplied"));
+                  }}
+                />
+              ) : (
+                <div className="settings-logo-preview-wrap">
+                  {signatureDataUrl ? (
+                    <img
+                      src={signatureDataUrl}
+                      alt={tx("signatureLabel")}
+                      className="settings-sig-preview"
+                    />
+                  ) : (
+                    <span className="settings-brand-empty">
+                      {tx("signaturePadHint")}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {canEdit && (
+                <div className="settings-brand-actions">
+                  <button
+                    type="button"
+                    className="sms-btn-secondary"
+                    disabled={saving}
+                    onClick={() => setShowSigPad((open) => !open)}
+                  >
+                    <PenTool size={14} aria-hidden="true" />
+                    {tx("drawSignatureTab")}
+                  </button>
+                  <label className="settings-upload-label">
+                    <Upload size={14} aria-hidden="true" />
+                    {tx("uploadSignatureBtn")}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      disabled={saving}
+                      onChange={(e) => {
+                        void handleSignatureFileChange(e.target.files?.[0]);
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                  {signatureDataUrl && (
+                    <button
+                      type="button"
+                      className="sms-btn-secondary"
+                      disabled={saving}
+                      onClick={() => {
+                        setSignatureDataUrl(undefined);
+                        setNotice("");
+                      }}
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                      {tx("removeSignature")}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <label className="settings-field" style={{ marginTop: 18 }}>
+            <span>{tx("footerNoteLabel")}</span>
+            <textarea
+              value={invoiceFooterNote}
+              onChange={(event) => {
+                setInvoiceFooterNote(event.target.value);
+                setNotice("");
+              }}
+              placeholder={tx("footerNotePlaceholder")}
+              maxLength={180}
+              disabled={!canEdit || saving}
+            />
+          </label>
+
+          <div className="settings-bill-preview" aria-label={tx("livePreviewTitle")}>
+            <div className="settings-bill-preview-head">
+              <div className="settings-bill-preview-brand">
+                {logoDataUrl && (
+                  <img
+                    src={logoDataUrl}
+                    alt={settings.storeName || tx("logoLabel")}
+                  />
+                )}
+                <div>
+                  <h3>{settings.storeName.trim() || access.tenantName || "Smart Medical Store"}</h3>
+                  {settings.ownerName.trim() && (
+                    <p><strong>{settings.ownerName.trim()}</strong></p>
+                  )}
+                  {(settings.address || settings.city || settings.state || settings.postalCode) && (
+                    <p>
+                      {[
+                        formatFullStoreAddress({
+                          address: settings.address,
+                          city: settings.city,
+                          postalCode: settings.postalCode,
+                        }),
+                        settings.state.trim(),
+                      ]
+                        .filter(Boolean)
+                        .join(", ")}
+                    </p>
+                  )}
+                  {(settings.phone.trim() || settings.gstin?.trim()) && (
+                    <p>
+                      {[
+                        settings.phone.trim() ? `Ph: ${settings.phone.trim()}` : "",
+                        settings.gstin?.trim() ? `GSTIN: ${settings.gstin.trim().toUpperCase()}` : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div style={{ fontSize: 11, color: "#64748b", textAlign: "right" }}>
+                <strong style={{ color: "#09746a", display: "block" }}>
+                  {tx("livePreviewTitle")}
+                </strong>
+                <span>{tx("livePreviewSub")}</span>
+              </div>
+            </div>
+
+            <div className="settings-bill-preview-foot">
+              <span>{invoiceFooterNote.trim() || tx("footerNotePlaceholder")}</span>
+              <div className="settings-bill-preview-sig">
+                {signatureDataUrl && (
+                  <img src={signatureDataUrl} alt={tx("signatureLabel")} />
+                )}
+                <strong>
+                  For {settings.storeName.trim() || access.tenantName || "Smart Medical Store"}
+                </strong>
+              </div>
+            </div>
+          </div>
+
+          <p className="settings-security-note">{tx("localBrandingNote")}</p>
         </section>
 
         <section className="settings-card">
@@ -480,8 +788,8 @@ export default function SettingsPage() {
             </select>
           </label>
 
-          <div style={{ marginTop: 14, maxWidth: 240 }}>
-            <PWAInstallButton lang={lang} showInstalledBadge />
+          <div style={{ marginTop: 14, maxWidth: 260 }}>
+            <PWAInstallButton lang={lang} showInstalledBadge showManualGuide />
           </div>
         </section>
 

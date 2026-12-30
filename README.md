@@ -1,99 +1,179 @@
 # Smart Medical Store
 
-An offline-first, multi-tenant pharmacy management SaaS built with React 19, TypeScript, Vite 6, Dexie (IndexedDB `v16`), Firebase Authentication/Firestore, and a shell-only PWA service worker (`vite-plugin-pwa`).
+**Offline-first, multi-tenant pharmacy management SaaS** built for independent Indian pharmacies — uniting point-of-sale billing, batch-level FEFO inventory, Schedule H/H1/X compliance, double-entry accounting, bidirectional cloud sync, and an installable cross-device PWA.
 
-## Included modules
+---
 
-- Store registration, email verification, and Super Admin approval workflow
-- Email/password, Google sign-in, and password reset
-- Store overview dashboard with live connection/sync health
-- Medicines catalog and inventory batches (FEFO, expiry, quarantine/recall alerts)
-- Sales (POS + online-authorized Schedule H/H1/X/Rx dispensing with durable recovery) & Purchases
-- Sales returns, purchase returns, customer receipts, supplier payments, and payment ledger
-- Double-entry accounting (29-account Indian pharmacy COA, immutable posted journals, reversals)
-- 20 financial & operational reports + ledger integrity verifier
-- Cash & bank reconciliation with period closing locks and append-only audit trail
-- Compliance Center (drug licences, prescriptions, Rule 65 register, GST reports, notes, barcode lookup)
-- Staff invitations, role-based access control (`owner`, `manager`, `pharmacist`, `cashier`, `accountant`, `staff`, isolated `super_admin`), and audit logs
-- SHA-256 verified Backup & Restore v5 (27 Dexie stores + paginated cloud snapshot)
-- Phase 5: Unified Light/Dark/System themes, Hindi/English (`EN`/`हिं`) shell & compliance support, WCAG AA accessibility, lazy route splitting, and safe installable PWA shell
-- Phase 6–12 Remediation: Role-scoped inbound multi-device cloud sync (`inboundSync.ts`) with conflict review UI, shared-device idle auto-lock & pre-switch pending-work checker, machine-readable RBAC matrix, expanded EN/HI dictionaries, and policy-enforced `bun run audit:check` gate
+## Table of Contents
 
-## Package manager & local setup (Bun)
+- [Core Capabilities](#core-capabilities)
+- [Roles & Access Control](#roles--access-control)
+- [Tech Stack](#tech-stack)
+- [Architecture & Safety Highlights](#architecture--safety-highlights)
+- [Quick Start (Bun)](#quick-start-bun)
+- [Environment Configuration](#environment-configuration)
+- [Scripts & Verification](#scripts--verification)
+- [Firebase Emulator & CI Safety](#firebase-emulator--ci-safety)
+- [Data Safety & Backup Guidance](#data-safety--backup-guidance)
+- [Documentation Index](#documentation-index)
+- [Operational Boundaries & Release Status](#operational-boundaries--release-status)
+
+---
+
+## Core Capabilities
+
+| Area | Highlights |
+| --- | --- |
+| **Access & Onboarding** | Store registration, email verification, Super Admin approval workflow, Email/Password & Google sign-in, password reset, and isolated multi-tenant store workspaces. |
+| **Dashboard & Workspace** | Overview dashboard with quick actions, live connectivity & sync status panel, responsive mobile drawer, collapsible desktop sidebar, and role-aware navigation hubs. |
+| **Catalog & Inventory** | Medicines master, HSN/GST metadata, batch tracking with **FEFO** selection, expiry warnings, quarantine/recall alerts, and barcode lookup support. |
+| **Billing & Returns** | Fast POS sales (thermal & A4 PDF/HTML invoices with custom logo, signature & footer note), purchases with GST supply-type detection, sales returns, purchase returns, customer receipts, supplier payments, and payment ledger. |
+| **Double-Entry Accounting** | 29-account Indian pharmacy Chart of Accounts, automated journal posting across operational workflows, immutable posted journals with safe reversals, and ledger integrity verifier (`verifyLedgerIntegrity`). |
+| **Reports & Reconciliation** | 20 financial & operational reports, cash & bank reconciliation, period closing locks, and append-only audit trail. |
+| **Pharmacy Compliance** | Drug licences, prescription records, Rule 65 register, GST summaries, credit/debit notes, and **online-authorized** Schedule `H`/`H1`/`X` dispensing. |
+| **Backup & Restore (v5)** | SHA-256 tamper-verified backup covering **27 Dexie stores** plus paginated cloud snapshot export/restore safeguards. |
+| **Theme, Language & PWA** | Unified **Light / Dark / System** themes, full **English / Hindi (`EN` / `हिं`)** bilingual interface, safe-area responsive design (`320px` to wide desktop), keyboard accessibility, lazy route splitting, and installable shell-only PWA across Android, iOS/iPadOS, Windows, and macOS. |
+
+---
+
+## Roles & Access Control
+
+Access is enforced across both the UI (`permissions.ts`) and Firestore security rules (`firestore.rules`):
+
+| Role | Scope |
+| --- | --- |
+| `owner` | Full store control, settings, staff invitations, compliance, accounting, backup & restore, sync resolution. |
+| `manager` | Day-to-day operations, purchases, inventory, sales, compliance, reports, and ledger oversight. |
+| `pharmacist` | Medicines, batches, prescriptions, Rule 65 & restricted dispensing workflows, and billing support. |
+| `cashier` | Point-of-sale billing, customer receipts, and cashier-scoped customer ledger operations. |
+| `accountant` | Double-entry journals, bank reconciliation, GST & financial reports, and ledger verification. |
+| `staff` | Limited operational access scoped strictly by the RBAC matrix. |
+| `super_admin` | Isolated platform administration console for store onboarding/approval (separate from tenant operational records). |
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
+| --- | --- |
+| **Frontend** | React `19`, TypeScript `~5.7`, Vite `6`, Lucide React |
+| **Local Database** | Dexie `4` (IndexedDB `v16`, offline-first storage + sync queues, checkpoints & conflict tracking) |
+| **Cloud & Auth** | Firebase `11` (Authentication & Cloud Firestore) |
+| **Documents & Export** | jsPDF `4` (A4 & thermal pharmacy invoices) |
+| **PWA & Offline Shell** | `vite-plugin-pwa` `2` (Workbox shell-only precaching) |
+| **Testing & Quality** | Vitest `5`, `fake-indexeddb`, `@firebase/rules-unit-testing`, ESLint `10`, TypeScript strict checks |
+| **Package Manager** | Bun (`bun.lock` only) |
+
+---
+
+## Architecture & Safety Highlights
+
+- **Offline-First Storage & Bidirectional Cloud Sync**
+  - Operational records persist locally in Dexie `v16` (`syncCheckpoints`, `syncConflicts`).
+  - Outbound writes flow through `syncEngine.ts` with idempotency keys, retry backoff, and `canRoleSyncOperation` role checks.
+  - Inbound multi-device pulls use `inboundSync.ts` with bounded pagination, role/tenant scoping aligned with `firestore.rules`, echo prevention (pulled records are never re-enqueued), create-once immutability checks, and an explicit **conflict review UI** rather than silent last-write-wins overwrites.
+- **Restricted Dispensing Fail-Closed Safety**
+  - Schedule `H`/`H1`/`X` and prescription-restricted sales require an active online connection and commit atomically with `SmartMedicalRecoveryDB` durable recovery safeguards. They remain **fail-closed offline**.
+- **Shared-Device Idle Auto-Lock**
+  - Configurable inactivity lock (`SessionLockScreen`) hides workspace content while preserving non-secret lock metadata across reloads and tabs, keeps Firebase re-authentication fail-closed, stops the sync scheduler while locked/signed out, and never discards unsynced IndexedDB work or pending recovery records.
+  - Settings includes a live pending-work check before switching devices or clearing storage.
+- **Shell-Only PWA Service Worker**
+  - Workbox precaches only the app shell and static assets. Firebase Auth, Firestore, and all sensitive business, patient, and financial API traffic are explicitly **`NetworkOnly`** and never runtime-cached.
+  - Install prompts work natively on supported browsers, with built-in device-aware setup guides for **Android**, **iPhone/iPad (Safari)**, and **Desktop** inside Settings and Help & Shortcuts.
+
+---
+
+## Quick Start (Bun)
 
 This repository uses **Bun** and `bun.lock` exclusively (do **not** commit `package-lock.json`).
 
 ```bash
+# 1. Install dependencies from lockfile
 bun install --frozen-lockfile
+
+# 2. Create local environment file
 cp .env.example .env.local
-```
 
-Configure the Firebase web-app values in `.env.local` (never commit `.env` or `.env.local`):
-
-```dotenv
-VITE_FIREBASE_API_KEY=
-VITE_FIREBASE_AUTH_DOMAIN=
-VITE_FIREBASE_PROJECT_ID=
-VITE_FIREBASE_APP_ID=
-```
-
-Start the dev server:
-
-```bash
+# 3. Start the development server (port 3000)
 bun run dev
 ```
 
-## Verification commands
+---
 
-```bash
-bun run typecheck
-bun run lint
-bun run test
-bun run build
-bun run audit:check
+## Environment Configuration
+
+Fill in your Firebase web-app credentials inside `.env.local` (never commit `.env` or `.env.local`):
+
+```dotenv
+VITE_FIREBASE_API_KEY=
+VITE_FIREBASE_APP_ID=
+VITE_FIREBASE_AUTH_DOMAIN=
+VITE_FIREBASE_PROJECT_ID=
+
+# Optional: local Firebase Emulator Suite (dev mode only)
+# VITE_USE_FIREBASE_EMULATORS=false
+# VITE_FIREBASE_EMULATOR_HOST=127.0.0.1
+# VITE_FIREBASE_AUTH_EMULATOR_PORT=9099
+# VITE_FIREBASE_FIRESTORE_EMULATOR_PORT=8080
 ```
 
-### Local Firebase Emulator Suite (optional)
+---
 
-`firebase.json` configures local emulators (Auth `9099`, Firestore `8080`, Hosting `5000`, Emulator UI `4000`) and does **not** touch production Firebase. `.github/workflows/security-tests.yml` runs automatically on pushes and pull requests to `main`, `master`, and `release/**` (as well as `workflow_dispatch`) using Temurin JDK 21 and `bun run audit:check`, typecheck, ESLint, unit tests, build, and `bun run test:rules:ci`. Run the workflow on GitHub Actions to confirm a fresh emulator pass whenever Java/JDK 21 is unavailable locally.
+## Scripts & Verification
+
+| Command | Purpose |
+| --- | --- |
+| `bun run dev` | Start Vite dev server on `0.0.0.0:3000` |
+| `bun run typecheck` | Run TypeScript project type checking (`tsc -b --pretty`) |
+| `bun run lint` | Run ESLint across the repository |
+| `bun run test` | Run Vitest unit & integration test suite |
+| `bun run test:watch` | Run Vitest in interactive watch mode |
+| `bun run build` | Typecheck and produce production bundle in `dist/` |
+| `bun run preview` | Preview the built production bundle locally |
+| `bun run audit:check` | Enforce dependency advisory policy (`scripts/check-bun-audit.ts`) |
+| `bun run test:rules` | Run Firestore & Auth rules tests against local emulators (requires Java/JDK 21+) |
+| `bun run test:rules:ci` | CI runner for `tests/firestore.rules.test.ts` |
+
+Run the standard local verification gate:
 
 ```bash
-bun run test:rules
+bun run typecheck && bun run lint && bun run test && bun run build && bun run audit:check
 ```
 
-## Firebase CLI safety
+---
 
-The Firebase CLI default project is configured as the demo emulator project. Production Firebase must not be deployed until the complete release gate is approved. Do not run unqualified `firebase deploy` commands.
+## Firebase Emulator & CI Safety
 
-## Architecture & PWA safety
+- `firebase.json` configures local emulators (Auth `9099`, Firestore `8080`, Hosting `5000`, Emulator UI `4000`) and targets the demo project (`demo-smart-medical-store`) so production Firebase is untouched.
+- `.github/workflows/security-tests.yml` runs on pushes/PRs to `main`, `master`, and `release/**` (plus `workflow_dispatch`) using Temurin JDK 21 for audit checks, typecheck, ESLint, unit tests, build, and `bun run test:rules:ci`.
+- **Deployment safety:** Do not run unqualified `firebase deploy` commands until the full release gate is approved.
 
-- **Offline-first IndexedDB + Bidirectional Cloud Sync:** Operational records are stored locally in Dexie `v16` (`syncCheckpoints`, `syncConflicts` added in v16). Outbound writes use `syncEngine.ts` with idempotency, backoff, and `canRoleSyncOperation`. Inbound multi-device pulls use `inboundSync.ts` with bounded pagination, role/tenant scoping (matching `firestore.rules` including cashier customer-only ledger queries), echo prevention (never re-enqueuing pulled records), immutable create-once checks, and explicit conflict review instead of silent last-write-wins on stock quantities, journals, reconciliations, or locally pending edits.
-- **Shared-Device Security:** Configurable idle auto-lock (`SessionLockScreen`) hides store screens after inactivity, persists non-secret lock metadata (`locked`, `userId`, `tenantId`, `role`, `lockedAt`) across page reloads and tabs, detects offline connectivity cleanly while keeping Firebase re-authentication fail-closed, and clears lock state on unlock, account switch, or sign-out without deleting unsynced IndexedDB work or restricted recovery records. `AuthGate` / `AccessGate` / `AuthenticatedWorkspace` key cleanly by user, tenant, and role, stopping the sync scheduler on lock/sign-out. Settings provides a live pending-work check before switching devices or clearing storage.
-- **Restricted Dispensing Safety:** Schedule `H`/`H1`/`X` and prescription-restricted dispensing requires an active online connection and commits atomically with `SmartMedicalRecoveryDB` recovery safeguards. It remains **fail-closed offline**.
-- **Shell-Only PWA Service Worker:** `vite-plugin-pwa` (Workbox) precaches only the app shell and static assets. Firebase Auth, Firestore, and all sensitive business/patient/financial API requests are explicitly configured as **`NetworkOnly`** and are **never** runtime-cached.
+---
 
-## Preserved Phase 4 audit limitations & operational boundaries
+## Data Safety & Backup Guidance
 
-See `docs/PHASE-5-DESIGN-A11Y-PWA.md` and `docs/PHASE-4-COMPLIANCE-REPORT.md` for the full list of preserved Phase 4 limitations (`DL-1`–`DL-6`) and operational boundaries, including:
-- Offline `cashier` accounting JEs remain local until an `owner`, `manager`, or `accountant` signs in to sync or runs `backfillAccountingLedger`.
-- Inventory `1200` GL reconciles directly with tax-exclusive batch cost; tax-inclusive batch `purchasePaise` surfaces a drift warning in `verifyLedgerIntegrity`.
-- Financial reports and GST summaries support internal reconciliation and do not replace external CA audit or statutory GSTN filings.
-- Historical `FINAL-REVIEW.md` preserves the original Phase 0/1 review snapshot (its old "sync disabled" note is superseded by Phase 2–4).
+- **Never clear browser IndexedDB data** unless a SHA-256 verified Backup v5 file has been exported and stored safely.
+- **Export a fresh backup** before switching devices, updating browsers, or testing restore operations.
+- Store branding metadata (name, owner, phone, email, GSTIN, address) syncs to the cloud; uploaded logos, signatures, profile avatar overrides, and custom bill footer notes remain stored locally on the device and are embedded into offline PDF/HTML bills.
+
+---
+
+## Documentation Index
+
+- [`docs/PHASE-6-12-RELEASE-AUDIT.md`](docs/PHASE-6-12-RELEASE-AUDIT.md) — Phase 6–12 implementation record, verification matrix, advisory policy, and release status.
+- [`docs/COMPREHENSIVE-SYSTEM-AUDIT.md`](docs/COMPREHENSIVE-SYSTEM-AUDIT.md) — Source-level module, role, device, sync, localization, data-safety, and CI audit.
+- [`docs/RELEASE-REMEDIATION-PLAN.md`](docs/RELEASE-REMEDIATION-PLAN.md) — Prioritized acceptance criteria for remaining release work.
+- [`docs/PHASE-5-DESIGN-A11Y-PWA.md`](docs/PHASE-5-DESIGN-A11Y-PWA.md) — Theme system, accessibility, localization, and shell-only PWA architecture.
+- [`docs/PHASE-4-ACCOUNTING-MODEL.md`](docs/PHASE-4-ACCOUNTING-MODEL.md) & [`docs/PHASE-4-BACKUP-RESTORE.md`](docs/PHASE-4-BACKUP-RESTORE.md) — Double-entry COA and Backup v5 design.
+- [`docs/PHASE-4-COMPLIANCE-REPORT.md`](docs/PHASE-4-COMPLIANCE-REPORT.md) — Preserved compliance audit notes and operational boundaries (`DL-1`–`DL-6`).
+
+---
+
+## Operational Boundaries & Release Status
+
+- Offline `cashier` accounting journals stay local until an `owner`, `manager`, or `accountant` signs in to sync or runs `backfillAccountingLedger`.
+- Inventory `1200` GL reconciles directly with tax-exclusive batch cost; tax-inclusive batch `purchasePaise` raises a drift warning in `verifyLedgerIntegrity`.
+- Financial reports and GST summaries assist internal reconciliation and do not replace external CA audits or statutory GSTN filings.
+- Live Firestore Emulator rules tests (`tests/firestore.rules.test.ts`) require JDK 21+ (verified via GitHub Actions when Java is absent locally).
+- Final manual cross-device QA (360px–1920px viewports, screen readers, Android Chrome / iOS Safari PWA install, and real multi-device sync) should be completed on physical hardware before production rollout.
 - No production deployment has been performed (`smart-medical-store-33f28` remains untouched).
-
-## Current release limitations
-
-- Full Hindi/English (`EN`/`हिं`) localization is implemented across shell, gates, modules, compliance, and error boundaries, verified by parity and error-localization tests.
-- Live Firestore Emulator rules tests (`tests/firestore.rules.test.ts`) must be verified on GitHub Actions under JDK 21 (local container lacks Java/JDK 21).
-- Real browser/device manual QA (360px–1920px, screen readers, Android Chrome / iOS Safari PWA install, multi-tab & real two-device sync) has not been executed yet.
-
-## Audit and release plan
-
-- `docs/PHASE-6-12-RELEASE-AUDIT.md` — Phase 6–12 implementation record, verification matrix, advisory policy, and honest release status.
-- `docs/COMPREHENSIVE-SYSTEM-AUDIT.md` — prior source-level module, role, device, sync, localization, data-safety and CI audit.
-- `docs/RELEASE-REMEDIATION-PLAN.md` — prioritized acceptance criteria for remaining release work.
-
-## Data safety
-
-- Do not clear browser IndexedDB data unless a SHA-256 verified backup exists.
-- Export a backup before changing devices or testing restore.

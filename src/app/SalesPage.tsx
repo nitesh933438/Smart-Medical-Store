@@ -78,7 +78,12 @@ import type {
   PrescriptionRecord,
 } from "../types/complianceTypes";
 
-import { formatIstDateKey, tryIstDateKeyToNoonMs } from "../utils/format";
+import {
+  formatIstDateKey,
+  suggestUniqueInvoiceNumber,
+  tryIstDateKeyToNoonMs,
+} from "../utils/format";
+import { buildStoreHeaderInfo, readStoreBranding } from "../utils/storeBranding";
 import { useModuleT } from "../utils/useAppLang";
 import { localizeError, logAndLocalizeError } from "../utils/errorLocalization";
 import { SALES_DICT } from "../utils/i18nOps";
@@ -181,6 +186,11 @@ export default function SalesPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<
+    "all" | "paid" | "partial" | "due"
+  >("all");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [selectedSale, setSelectedSale] = useState<SaleRecord | null>(null);
   const [printSale, setPrintSale] = useState<SaleRecord | null>(null);
@@ -199,6 +209,8 @@ export default function SalesPage() {
   const [draftItems, setDraftItems] = useState<DraftSaleItem[]>([
     { ...emptyItem },
   ]);
+  const [quickScanQuery, setQuickScanQuery] = useState("");
+  const [quickScanNotice, setQuickScanNotice] = useState("");
   const [error, setError] = useState("");
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator === "undefined" ? true : navigator.onLine,
@@ -507,18 +519,45 @@ export default function SalesPage() {
     };
   }, [tenantId, prescriptionId, tx]);
 
+  const hasActiveFilters = Boolean(
+    search.trim() || paymentStatusFilter !== "all" || fromDate || toDate,
+  );
+
+  function clearFilters() {
+    setSearch("");
+    setPaymentStatusFilter("all");
+    setFromDate("");
+    setToDate("");
+  }
+
   const filteredSales = useMemo(() => {
     const query = search.trim().toLowerCase();
 
-    if (!query) return sales;
+    return sales.filter((sale) => {
+      if (paymentStatusFilter !== "all") {
+        if (paymentStatusFilter === "paid" && sale.duePaise > 0) return false;
+        if (
+          paymentStatusFilter === "partial" &&
+          !(sale.paidPaise > 0 && sale.duePaise > 0)
+        ) {
+          return false;
+        }
+        if (paymentStatusFilter === "due" && sale.duePaise <= 0) return false;
+      }
+      if (fromDate || toDate) {
+        const key = formatIstDateKey(new Date(sale.saleDate));
+        if (fromDate && key < fromDate) return false;
+        if (toDate && key > toDate) return false;
+      }
+      if (!query) return true;
 
-    return sales.filter(
-      (sale) =>
+      return (
         sale.invoiceNumber.toLowerCase().includes(query) ||
         sale.customerName.toLowerCase().includes(query) ||
-        (sale.customerPhone ?? "").includes(query),
-    );
-  }, [sales, search]);
+        (sale.customerPhone ?? "").includes(query)
+      );
+    });
+  }, [sales, search, paymentStatusFilter, fromDate, toDate]);
 
   const completedSales = sales.filter(
     (sale) => sale.status === "completed",
@@ -621,11 +660,29 @@ export default function SalesPage() {
         if (itemIndex !== index) return item;
         const next: DraftSaleItem = { ...item, [field]: value };
         if (field === "medicineId") {
-          const med = medicineMap.get(String(value));
+          const medId = String(value);
+          const med = medicineMap.get(medId);
+          const fefoBatch = batches
+            .filter(
+              (b) =>
+                b.medicineId === medId &&
+                b.quantity > 0 &&
+                !isBatchExpired(b) &&
+                !isBatchRecalled(b) &&
+                b.status !== "quarantined",
+            )
+            .sort(
+              (a, b) =>
+                a.expiryYear - b.expiryYear || a.expiryMonth - b.expiryMonth,
+            )[0];
           next.gstRateBps =
             med?.gstRateBps !== undefined ? String(med.gstRateBps) : "";
           next.gstInclusive = med?.gstInclusive ?? true;
           next.hsnCode = med?.hsnCode ?? "";
+          next.unitPrice =
+            fefoBatch && fefoBatch.mrpPaise > 0
+              ? (fefoBatch.mrpPaise / 100).toFixed(2)
+              : "";
           next.tax = "";
         }
         return next;
@@ -645,6 +702,89 @@ export default function SalesPage() {
     );
   };
 
+  const handleQuickScanAdd = () => {
+    const q = quickScanQuery.trim().toLowerCase();
+    if (!q) return;
+
+    const batchBarcodeHit = batches.find(
+      (b) => b.batchBarcode && b.batchBarcode.trim().toLowerCase() === q,
+    );
+    const match =
+      (batchBarcodeHit
+        ? activeMedicines.find((m) => m.id === batchBarcodeHit.medicineId)
+        : undefined) ||
+      activeMedicines.find(
+        (m) =>
+          (m.barcode && m.barcode.trim().toLowerCase() === q) ||
+          (m.sku && m.sku.trim().toLowerCase() === q),
+      ) ||
+      activeMedicines.find((m) =>
+        `${m.name} ${m.genericName ?? ""} ${m.strength ?? ""}`
+          .toLowerCase()
+          .includes(q),
+      );
+
+    if (!match) {
+      setQuickScanNotice(tx("quickScanNoMatch"));
+      return;
+    }
+
+    const fefoBatch = batches
+      .filter(
+        (b) =>
+          b.medicineId === match.id &&
+          b.quantity > 0 &&
+          !isBatchExpired(b) &&
+          !isBatchRecalled(b) &&
+          b.status !== "quarantined",
+      )
+      .sort(
+        (a, b) =>
+          a.expiryYear - b.expiryYear || a.expiryMonth - b.expiryMonth,
+      )[0];
+
+    setDraftItems((current) => {
+      const existingIdx = current.findIndex(
+        (row) => row.medicineId === match.id,
+      );
+      if (existingIdx >= 0) {
+        return current.map((row, i) =>
+          i === existingIdx
+            ? {
+                ...row,
+                quantity: String(
+                  Math.max(1, Number(row.quantity || "0") + 1),
+                ),
+              }
+            : row,
+        );
+      }
+
+      const newItem: DraftSaleItem = {
+        medicineId: match.id,
+        quantity: "1",
+        unitPrice:
+          fefoBatch && fefoBatch.mrpPaise > 0
+            ? (fefoBatch.mrpPaise / 100).toFixed(2)
+            : "",
+        discount: "0",
+        tax: "",
+        gstRateBps:
+          match.gstRateBps !== undefined ? String(match.gstRateBps) : "",
+        gstInclusive: match.gstInclusive ?? true,
+        hsnCode: match.hsnCode ?? "",
+      };
+      const emptyIdx = current.findIndex((row) => !row.medicineId);
+      if (emptyIdx >= 0) {
+        return current.map((row, i) => (i === emptyIdx ? newItem : row));
+      }
+      return [...current, newItem];
+    });
+
+    setQuickScanQuery("");
+    setQuickScanNotice("");
+  };
+
   const resetForm = (force = false) => {
     if (!force && activeRecovery) {
       setError(
@@ -652,16 +792,24 @@ export default function SalesPage() {
       );
       return;
     }
+    const todayKey = formatIstDateKey();
     setCustomerId("");
     setCustomerGstin("");
     setSupplyType("intra_state");
     setPrescriptionId("");
-    setInvoiceNumber("");
-    setSaleDate(formatIstDateKey());
+    setInvoiceNumber(
+      suggestUniqueInvoiceNumber(
+        sales.map((s) => s.invoiceNumber),
+        todayKey,
+      ),
+    );
+    setSaleDate(todayKey);
     setPaymentMethod("cash");
     setPaidAmount("0");
     setNotes("");
     setDraftItems([{ ...emptyItem }]);
+    setQuickScanQuery("");
+    setQuickScanNotice("");
     setError("");
     setSaleFlowStatus("idle");
     setRetryStableIds(null);
@@ -1062,6 +1210,53 @@ export default function SalesPage() {
           </div>
         </div>
 
+        <div className="sms-filter-bar" style={{ paddingLeft: 18, paddingRight: 18 }}>
+          <select
+            aria-label={tx("filterAllPayments")}
+            value={paymentStatusFilter}
+            onChange={(e) =>
+              setPaymentStatusFilter(
+                e.target.value as "all" | "paid" | "partial" | "due",
+              )
+            }
+          >
+            <option value="all">{tx("filterAllPayments")}</option>
+            <option value="paid">{tx("filterPaid")}</option>
+            <option value="partial">{tx("filterPartial")}</option>
+            <option value="due">{tx("filterDue")}</option>
+          </select>
+
+          <input
+            type="date"
+            aria-label={tx("filterFromDate")}
+            value={fromDate}
+            onChange={(e) => setFromDate(e.target.value)}
+          />
+          <input
+            type="date"
+            aria-label={tx("filterToDate")}
+            value={toDate}
+            onChange={(e) => setToDate(e.target.value)}
+          />
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              className="sms-filter-clear"
+              onClick={clearFilters}
+            >
+              {tx("clearFilters")}
+            </button>
+          )}
+
+          <span className="sms-filter-meta">
+            {tx("filteredCount", {
+              shown: filteredSales.length,
+              total: sales.length,
+            })}
+          </span>
+        </div>
+
         {loading ? (
           <div className="purchase-empty">{tx("loading")}</div>
         ) : filteredSales.length === 0 ? (
@@ -1069,6 +1264,15 @@ export default function SalesPage() {
             <ShoppingCart size={32} />
             <strong>{tx("noSales")}</strong>
             <span>{tx("createFirst")}</span>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                className="sms-filter-clear"
+                onClick={clearFilters}
+              >
+                {tx("clearFilters")}
+              </button>
+            )}
           </div>
         ) : (
           <div className="purchase-table-wrap">
@@ -1115,15 +1319,26 @@ export default function SalesPage() {
                     </td>
                     <td>{paymentMethodLabel(sale.paymentMethod)}</td>
                     <td>
-                      <button
-                        type="button"
-                        className="purchase-icon-btn"
-                        title={tx("viewSale")}
-                        aria-label={tx("viewSale")}
-                        onClick={() => setSelectedSale(sale)}
-                      >
-                        <Eye size={17} />
-                      </button>
+                      <div className="sms-row-actions">
+                        <button
+                          type="button"
+                          className="purchase-icon-btn"
+                          title={tx("viewSale")}
+                          aria-label={tx("viewSale")}
+                          onClick={() => setSelectedSale(sale)}
+                        >
+                          <Eye size={17} />
+                        </button>
+                        <button
+                          type="button"
+                          className="purchase-icon-btn"
+                          title={tx("reprintInvoice")}
+                          aria-label={tx("reprintInvoice")}
+                          onClick={() => setPrintSale(sale)}
+                        >
+                          <Printer size={17} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                   );
@@ -1185,7 +1400,24 @@ export default function SalesPage() {
                 </label>
 
                 <label>
-                  {tx("labelInvoiceNumber")}
+                  <span className="sms-label-action">
+                    <span>{tx("labelInvoiceNumber")}</span>
+                    <button
+                      type="button"
+                      className="sms-text-action-btn"
+                      onClick={(event) => {
+                        event.preventDefault();
+                        setInvoiceNumber(
+                          suggestUniqueInvoiceNumber(
+                            sales.map((s) => s.invoiceNumber),
+                            saleDate,
+                          ),
+                        );
+                      }}
+                    >
+                      {tx("autoGenerateInvoice")}
+                    </button>
+                  </span>
                   <input
                     required
                     value={invoiceNumber}
@@ -1212,9 +1444,13 @@ export default function SalesPage() {
                   <select
                     required
                     value={paymentMethod}
-                    onChange={(event) =>
-                      setPaymentMethod(event.target.value as PaymentMethod)
-                    }
+                    onChange={(event) => {
+                      const nextMethod = event.target.value as PaymentMethod;
+                      setPaymentMethod(nextMethod);
+                      if (nextMethod === "credit") {
+                        setPaidAmount("0");
+                      }
+                    }}
                   >
                     <option value="cash">{tx("payCash")}</option>
                     <option value="upi">{tx("payUpi")}</option>
@@ -1243,7 +1479,12 @@ export default function SalesPage() {
                   <input
                     value={customerGstin}
                     onChange={(event) =>
-                      setCustomerGstin(event.target.value.toUpperCase())
+                      setCustomerGstin(
+                        event.target.value
+                          .toUpperCase()
+                          .replace(/[^A-Z0-9]/g, "")
+                          .slice(0, 15),
+                      )
                     }
                     placeholder={tx("phCustomerGstin")}
                     maxLength={15}
@@ -1267,7 +1508,22 @@ export default function SalesPage() {
                 </label>
 
                 <label>
-                  {tx("labelPaidAmount")}
+                  <span className="sms-label-action">
+                    <span>{tx("labelPaidAmount")}</span>
+                    {estimatedTotals.roundedTotalPaise > 0 && (
+                      <button
+                        type="button"
+                        className="sms-text-action-btn"
+                        onClick={() =>
+                          setPaidAmount(
+                            (estimatedTotals.roundedTotalPaise / 100).toFixed(2),
+                          )
+                        }
+                      >
+                        {tx("markFullPaid")}
+                      </button>
+                    )}
+                  </span>
                   <input
                     required
                     type="number"
@@ -1320,6 +1576,55 @@ export default function SalesPage() {
                   </span>
                 </p>
               )}
+
+              <div className="sms-quick-scan-bar">
+                <label htmlFor="sms-sale-quick-scan">
+                  {tx("quickScanLabel")}
+                </label>
+                <div className="sms-quick-scan-controls">
+                  <input
+                    id="sms-sale-quick-scan"
+                    list="sms-sale-quick-options"
+                    value={quickScanQuery}
+                    onChange={(e) => {
+                      setQuickScanQuery(e.target.value);
+                      if (quickScanNotice) setQuickScanNotice("");
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleQuickScanAdd();
+                      }
+                    }}
+                    placeholder={tx("quickScanPlaceholder")}
+                  />
+                  <datalist id="sms-sale-quick-options">
+                    {activeMedicines.map((m) => (
+                      <option key={m.id} value={m.name}>
+                        {[
+                          m.genericName,
+                          m.strength,
+                          m.barcode ? `Barcode ${m.barcode}` : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </option>
+                    ))}
+                  </datalist>
+                  <button
+                    type="button"
+                    className="sms-quick-scan-btn"
+                    onClick={handleQuickScanAdd}
+                  >
+                    {tx("quickScanAddBtn")}
+                  </button>
+                </div>
+                {quickScanNotice && (
+                  <span className="sms-inline-warn" role="status">
+                    {quickScanNotice}
+                  </span>
+                )}
+              </div>
 
               <div className="purchase-items-heading">
                 <h3>{tx("saleItems")}</h3>
@@ -1378,7 +1683,7 @@ export default function SalesPage() {
                           ? rxUsageMap.get(item.medicineId)
                           : undefined;
                         return (
-                          <small style={{ display: "block", marginTop: 4, color: stockInfo && stockInfo.sellableQty > 0 ? "#0f766e" : "#b91c1c" }}>
+                          <small style={{ display: "block", marginTop: 4, color: stockInfo && stockInfo.sellableQty > 0 ? "var(--success)" : "var(--danger)" }}>
                             {tx("fefoSellable", { qty: stockInfo?.sellableQty ?? 0 })}
                             {stockInfo?.earliestExpiry ? tx("earliestExp", { date: stockInfo.earliestExpiry }) : ""}
                             {stockInfo && stockInfo.blockedCount > 0
@@ -1409,6 +1714,22 @@ export default function SalesPage() {
                           updateItem(index, "quantity", event.target.value)
                         }
                       />
+                      {item.medicineId && (() => {
+                        const stockInfo = batchStockByMedicine.get(item.medicineId);
+                        const qtyNum = Number(item.quantity);
+                        if (
+                          stockInfo &&
+                          Number.isFinite(qtyNum) &&
+                          qtyNum > stockInfo.sellableQty
+                        ) {
+                          return (
+                            <span className="sms-inline-warn" role="alert">
+                              {tx("lowStockWarn", { qty: stockInfo.sellableQty })}
+                            </span>
+                          );
+                        }
+                        return null;
+                      })()}
                     </label>
 
                     <label>
@@ -1460,7 +1781,11 @@ export default function SalesPage() {
                       <input
                         value={item.hsnCode}
                         onChange={(event) =>
-                          updateItem(index, "hsnCode", event.target.value)
+                          updateItem(
+                            index,
+                            "hsnCode",
+                            event.target.value.replace(/\D/g, "").slice(0, 8),
+                          )
                         }
                         placeholder={tx("phHsnCode")}
                         maxLength={8}
@@ -1738,19 +2063,17 @@ export default function SalesPage() {
       {printSale && (
         <GstInvoiceModal
           document={{ kind: "sale", record: printSale }}
-          store={{
-            storeName: storeSettings?.storeName || access.tenantName || "Smart Medical Store",
-            gstin: storeSettings?.gstin || undefined,
-            address: storeSettings?.address || undefined,
-            phone: storeSettings?.phone || undefined,
-            state: storeSettings?.state || undefined,
+          store={buildStoreHeaderInfo({
+            settings: storeSettings,
+            branding: readStoreBranding(tenantId),
+            fallbackStoreName: access.tenantName || "Smart Medical Store",
             drugLicenceNumbers: licences
               .filter((l) => {
                 const eff = computeEffectiveLicenceStatus(l);
                 return eff === "active" || eff === "expiring_soon";
               })
               .map((l) => l.licenceNumber),
-          }}
+          })}
           onClose={() => setPrintSale(null)}
         />
       )}

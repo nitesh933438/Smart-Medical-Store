@@ -766,4 +766,29 @@ export const ERROR_EXACT_PART_B: Record<string, ErrorTranslationEntry> = {
     en: "You are offline. Restricted (Schedule H/H1/X) and prescription-required sales cannot be completed offline. Reconnect to the internet and retry.",
     hi: "आप ऑफ़लाइन हैं। प्रतिबंधित (Schedule H/H1/X) और पर्चे वाली बिक्री ऑफ़लाइन पूरी नहीं की जा सकती। इंटरनेट से जुड़ें और फिर प्रयास करें।",
   },
+  "Canvas unavailable.": {
+    code: "PDF_CANVAS_UNAVAILABLE",
+    en: "PDF rendering is unavailable in this browser. Try Download HTML or Print.",
+    hi: "इस ब्राउज़र में PDF रेंडरिंग उपलब्ध नहीं है। HTML डाउनलोड या प्रिंट का प्रयास करें।",
+  },
+  "Could not generate a safe image preview.": {
+    code: "BRANDING_IMAGE_UNSAFE",
+    en: "Could not generate a safe image preview. Please choose another PNG or JPG image.",
+    hi: "सुरक्षित इमेज पूर्वावलोकन नहीं बन सका। कृपया कोई अन्य PNG या JPG इमेज चुनें।",
+  },
+  "Image is too large. Please choose a file under 5 MB.": {
+    code: "BRANDING_IMAGE_TOO_LARGE",
+    en: "Image is too large. Please choose a file under 5 MB.",
+    hi: "इमेज बहुत बड़ी है। कृपया 5 MB से छोटी फ़ाइल चुनें।",
+  },
+  "Please select a PNG, JPG, or WebP image file.": {
+    code: "BRANDING_IMAGE_TYPE",
+    en: "Please select a PNG, JPG, or WebP image file.",
+    hi: "कृपया PNG, JPG या WebP इमेज फ़ाइल चुनें।",
+  },
+  "Unable to process image in this browser.": {
+    code: "BRANDING_IMAGE_PROCESS",
+    en: "Unable to process this image in your browser. Please try a different image.",
+    hi: "इस ब्राउज़र में यह इमेज प्रोसेस नहीं हो सकी। कृपया कोई अन्य इमेज आज़माएँ।",
+  },
 };

@@ -127,6 +127,10 @@ export default function ExpensesPage() {
   const [pendingDeleteExpense, setPendingDeleteExpense] =
     useState<ExpenseRecord | null>(null);
   const [search, setSearch] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState<"all" | ExpenseCategory>("all");
+  const [methodFilter, setMethodFilter] = useState<"all" | PaymentMethod>("all");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const formDialogRef = useAccessibleDialog<HTMLDivElement>({
@@ -179,13 +183,40 @@ export default function ExpensesPage() {
     };
   }, [loadExpenses]);
 
+  const hasActiveFilters = Boolean(
+    search.trim() ||
+      categoryFilter !== "all" ||
+      methodFilter !== "all" ||
+      fromDate ||
+      toDate,
+  );
+
+  function clearFilters() {
+    setSearch("");
+    setCategoryFilter("all");
+    setMethodFilter("all");
+    setFromDate("");
+    setToDate("");
+  }
+
   const filteredExpenses = useMemo(() => {
     const term = search.trim().toLowerCase();
 
-    if (!term) return expenses;
+    return expenses.filter((expense) => {
+      if (categoryFilter !== "all" && expense.category !== categoryFilter) {
+        return false;
+      }
+      if (methodFilter !== "all" && expense.paymentMethod !== methodFilter) {
+        return false;
+      }
+      if (fromDate || toDate) {
+        const key = toDateInput(expense.expenseDate);
+        if (fromDate && key < fromDate) return false;
+        if (toDate && key > toDate) return false;
+      }
+      if (!term) return true;
 
-    return expenses.filter((expense) =>
-      [
+      return [
         expense.title,
         expense.category,
         expense.description ?? "",
@@ -194,9 +225,9 @@ export default function ExpensesPage() {
       ]
         .join(" ")
         .toLowerCase()
-        .includes(term),
-    );
-  }, [expenses, search]);
+        .includes(term);
+    });
+  }, [expenses, search, categoryFilter, methodFilter, fromDate, toDate]);
 
   const totalExpense = filteredExpenses.reduce(
     (total, expense) => total + expense.amountPaise,
@@ -483,6 +514,7 @@ export default function ExpensesPage() {
           <label className="expense-search">
             <Search size={17} />
             <input
+              aria-label={tx("searchPlaceholder")}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder={tx("searchPlaceholder")}
@@ -490,8 +522,70 @@ export default function ExpensesPage() {
           </label>
         </div>
 
+        <div className="sms-filter-bar">
+          <select
+            aria-label={tx("filterAllCategories")}
+            value={categoryFilter}
+            onChange={(e) =>
+              setCategoryFilter(e.target.value as "all" | ExpenseCategory)
+            }
+          >
+            <option value="all">{tx("filterAllCategories")}</option>
+            {categoryValues.map((cat) => (
+              <option key={cat} value={cat}>
+                {categoryLabel(cat, lang)}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label={tx("filterAllPayments")}
+            value={methodFilter}
+            onChange={(e) =>
+              setMethodFilter(e.target.value as "all" | PaymentMethod)
+            }
+          >
+            <option value="all">{tx("filterAllPayments")}</option>
+            {paymentMethods.map((method) => (
+              <option key={method} value={method}>
+                {paymentLabel(method, lang)}
+              </option>
+            ))}
+          </select>
+
+          <input
+            type="date"
+            aria-label={tx("filterFromDate")}
+            value={fromDate}
+            onChange={(e) => setFromDate(e.target.value)}
+          />
+          <input
+            type="date"
+            aria-label={tx("filterToDate")}
+            value={toDate}
+            onChange={(e) => setToDate(e.target.value)}
+          />
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              className="sms-filter-clear"
+              onClick={clearFilters}
+            >
+              {tx("clearFilters")}
+            </button>
+          )}
+
+          <span className="sms-filter-meta">
+            {tx("filteredCount", {
+              shown: filteredExpenses.length,
+              total: expenses.length,
+            })}
+          </span>
+        </div>
+
         {error && !showForm && (
-          <div className="expense-error">{error}</div>
+          <div className="expense-error" role="alert">{error}</div>
         )}
 
         {loading ? (
@@ -502,13 +596,22 @@ export default function ExpensesPage() {
               <ReceiptText size={25} />
             </div>
             <b>
-              {search ? tx("emptyMatch") : tx("emptyNone")}
+              {hasActiveFilters ? tx("emptyMatch") : tx("emptyNone")}
             </b>
             <p>
-              {search
+              {hasActiveFilters
                 ? tx("emptySearchDesc")
                 : tx("emptyNoneDesc")}
             </p>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                className="sms-filter-clear"
+                onClick={clearFilters}
+              >
+                {tx("clearFilters")}
+              </button>
+            )}
           </div>
         ) : (
           <div className="expenses-table-wrap">
@@ -705,7 +808,7 @@ export default function ExpensesPage() {
                 </label>
               </div>
 
-              {error && <div className="expense-error">{error}</div>}
+              {error && <div className="expense-error" role="alert">{error}</div>}
 
               <div className="expense-form-actions">
                 <button

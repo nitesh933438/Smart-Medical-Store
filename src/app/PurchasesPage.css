@@ -201,12 +201,12 @@
 }
 
 .purchase-due {
-  color: #d97706;
+  color: var(--warning);
   font-weight: 700;
 }
 
 .purchase-paid {
-  color: #0e9f91;
+  color: var(--accent);
   font-weight: 700;
 }
 

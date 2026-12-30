@@ -128,6 +128,13 @@ export function getIstDayBoundsMs(atDateMs = Date.now()): {
   };
 }
 
+const timeFormatterIN = new Intl.DateTimeFormat("en-IN", {
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: true,
+  timeZone: IST_TIME_ZONE,
+});
+
 /**
  * Formats a timestamp in Indian English format (DD MMM YYYY, IST).
  */
@@ -136,8 +143,51 @@ export function formatDateIN(timestamp: number): string {
 }
 
 /**
+ * Formats a timestamp's clock time in IST (e.g., "02:35 pm") regardless of device timezone.
+ */
+export function formatIstTime(timestamp: number): string {
+  return timeFormatterIN.format(new Date(timestamp));
+}
+
+/**
  * Formats integer paise as Indian Rupees (₹).
  */
 export function formatINR(paise: number): string {
   return inrFormatter.format(paise / 100);
+}
+
+/**
+ * Generates a collision-safe sequential invoice number (INV-YYYYMMDD-NNN)
+ * for the given IST YYYY-MM-DD date key against existing invoice numbers.
+ */
+export function suggestUniqueInvoiceNumber(
+  existingInvoiceNumbers: string[],
+  dateKey: string,
+): string {
+  const digits = /^\d{4}-\d{2}-\d{2}$/.test(dateKey.trim())
+    ? dateKey.trim().replace(/-/g, "")
+    : formatIstDateKey().replace(/-/g, "");
+  const prefix = `INV-${digits}-`;
+  const existingSet = new Set(
+    existingInvoiceNumbers.map((inv) => inv.trim().toUpperCase()),
+  );
+  let maxSeq = 0;
+  for (const inv of existingSet) {
+    if (inv.startsWith(prefix)) {
+      const tail = inv.slice(prefix.length);
+      if (/^\d+$/.test(tail)) {
+        const parsed = Number(tail);
+        if (Number.isSafeInteger(parsed) && parsed > maxSeq) {
+          maxSeq = parsed;
+        }
+      }
+    }
+  }
+  let candidateSeq = maxSeq + 1;
+  let candidate = `${prefix}${String(candidateSeq).padStart(3, "0")}`;
+  while (existingSet.has(candidate.toUpperCase())) {
+    candidateSeq += 1;
+    candidate = `${prefix}${String(candidateSeq).padStart(3, "0")}`;
+  }
+  return candidate;
 }

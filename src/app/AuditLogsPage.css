@@ -179,8 +179,8 @@
   flex-shrink: 0;
   padding: 4px 8px;
   border-radius: 20px;
-  background: rgba(14, 159, 145, 0.1);
-  color: #087e73;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
   font-size: 10px;
   font-weight: 800;
   text-transform: capitalize;

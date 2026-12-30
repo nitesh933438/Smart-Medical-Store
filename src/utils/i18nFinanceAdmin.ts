@@ -59,13 +59,13 @@ export const PAYMENT_LEDGER_DICT = {
   methodBankTransfer: { en: "Bank transfer", hi: "बैंक ट्रांसफ़र" },
   methodCredit: { en: "Credit", hi: "उधार (क्रेडिट)" },
   methodOther: { en: "Other", hi: "अन्य" },
-  labelCustomer: { en: "Customer", hi: "ग्राहक" },
-  labelSupplier: { en: "Supplier", hi: "सप्लायर" },
+  labelCustomer: { en: "Customer *", hi: "ग्राहक *" },
+  labelSupplier: { en: "Supplier *", hi: "सप्लायर *" },
   selectCustomer: { en: "Select customer", hi: "ग्राहक चुनें" },
   selectSupplier: { en: "Select supplier", hi: "सप्लायर चुनें" },
-  labelAmount: { en: "Amount (₹)", hi: "राशि (₹)" },
+  labelAmount: { en: "Amount (₹) *", hi: "राशि (₹) *" },
   labelMethod: { en: "Payment method", hi: "भुगतान माध्यम" },
-  labelDate: { en: "Payment date", hi: "भुगतान तिथि" },
+  labelDate: { en: "Payment date *", hi: "भुगतान तिथि *" },
   labelNotes: { en: "Notes", hi: "नोट्स" },
   phNotes: {
     en: "Payment details (optional)",
@@ -133,6 +133,16 @@ export const PAYMENT_LEDGER_DICT = {
     en: "Payment saved: {amount}. Allocated: {allocated}. Advance: {advance}.",
     hi: "भुगतान सहेजा गया: {amount}। समायोजित: {allocated}। अग्रिम: {advance}।",
   },
+  filterAllParties: { en: "All parties", hi: "सभी पार्टियाँ" },
+  filterCustomerOnly: { en: "Customers", hi: "ग्राहक" },
+  filterSupplierOnly: { en: "Suppliers", hi: "सप्लायर" },
+  filterAllMethods: { en: "All methods", hi: "सभी माध्यम" },
+  filterAllTypes: { en: "All entry types", hi: "सभी प्रविष्टि प्रकार" },
+  clearFilters: { en: "Clear filters", hi: "फ़िल्टर हटाएँ" },
+  filteredCount: {
+    en: "Showing {shown} of {total} entries",
+    hi: "{total} में से {shown} प्रविष्टियाँ",
+  },
 } as const satisfies BilingualDict;
 
 export const STAFF_DICT = {
@@ -162,7 +172,7 @@ export const STAFF_DICT = {
     en: "Create an invitation for an employee's email address.",
     hi: "किसी कर्मचारी के ईमेल पते के लिए आमंत्रण बनाएँ।",
   },
-  labelEmail: { en: "Employee email", hi: "कर्मचारी ईमेल" },
+  labelEmail: { en: "Employee email *", hi: "कर्मचारी ईमेल *" },
   phEmail: { en: "employee@example.com", hi: "employee@example.com" },
   labelAssignRole: { en: "Assign role", hi: "भूमिका सौंपें" },
   creating: { en: "Creating...", hi: "बनाया जा रहा है..." },
@@ -371,6 +381,34 @@ export const STAFF_DICT = {
   shareInviteId: { en: "Invitation ID", hi: "आमंत्रण ID" },
   shareEmail: { en: "Email", hi: "ईमेल" },
   shareRole: { en: "Role", hi: "भूमिका" },
+  searchStaffPlaceholder: {
+    en: "Search staff by name or email...",
+    hi: "नाम या ईमेल से स्टाफ़ खोजें...",
+  },
+  filterAllRoles: { en: "All roles", hi: "सभी भूमिकाएँ" },
+  filterAllStatuses: { en: "All statuses", hi: "सभी स्थितियाँ" },
+  clearFilters: { en: "Clear filters", hi: "फ़िल्टर हटाएँ" },
+  filteredCount: {
+    en: "Showing {shown} of {total} members",
+    hi: "{total} में से {shown} सदस्य",
+  },
+  noMatchingStaff: {
+    en: "No matching staff members",
+    hi: "कोई मिलता-जुलता स्टाफ़ सदस्य नहीं",
+  },
+  adjustStaffFiltersHint: {
+    en: "Try changing your search or clearing filters.",
+    hi: "अपनी खोज बदलें या फ़िल्टर हटाएँ।",
+  },
+  confirmSuspendTitle: {
+    en: "Suspend staff member?",
+    hi: "स्टाफ़ सदस्य को निलंबित करें?",
+  },
+  confirmSuspendMessage: {
+    en: "Suspend {name}? They will immediately lose store access until reactivated.",
+    hi: "{name} को निलंबित करें? पुनः सक्रिय किए जाने तक वे तुरंत स्टोर पहुँच खो देंगे।",
+  },
+  dismissMessage: { en: "Dismiss message", hi: "संदेश बंद करें" },
 } as const satisfies BilingualDict;
 
 export const BACKUP_RESTORE_DICT = {
@@ -816,4 +854,16 @@ export const RECONCILIATION_DICT = {
   srcGstDebitNote: { en: "GST Debit Note", hi: "GST डेबिट नोट" },
   srcInventoryAdjustment: { en: "Inventory Adjustment", hi: "इन्वेंटरी समायोजन" },
   srcReversal: { en: "Reversal", hi: "रिवर्सल" },
+  searchSessionsPlaceholder: {
+    en: "Search account or period...",
+    hi: "खाता या अवधि खोजें...",
+  },
+  filterAllStatuses: { en: "All statuses", hi: "सभी स्थितियाँ" },
+  filterStatusOpen: { en: "Open", hi: "खुला (Open)" },
+  filterStatusClosed: { en: "Closed", hi: "बंद (Closed)" },
+  clearFilters: { en: "Clear filters", hi: "फ़िल्टर हटाएँ" },
+  filteredCount: {
+    en: "{shown} of {total}",
+    hi: "{total} में से {shown}",
+  },
 } as const satisfies BilingualDict;

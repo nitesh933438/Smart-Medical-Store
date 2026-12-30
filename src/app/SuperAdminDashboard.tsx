@@ -2012,8 +2012,11 @@ export default function SuperAdminDashboard() {
             )}
 
             <footer className="sa-footer">
-              <span>© 2026 Smart Medical Store</span>
-              <span>{labels.tagline}</span>
+              <span>© {new Date().getFullYear()} Smart Medical Store · v0.1.0</span>
+              <span>
+                {labels.tagline} ·{" "}
+                {lang === "hi" ? "डेवलपर: नितेश कुमार" : "Developed by Nitesh Kumar"}
+              </span>
             </footer>
           </div>
         </main>

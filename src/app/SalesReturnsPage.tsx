@@ -58,6 +58,10 @@ export default function SalesReturnsPage({
   const [reason, setReason] = useState("");
   const [notes, setNotes] = useState("");
   const [search, setSearch] = useState("");
+  const [refundFilter, setRefundFilter] = useState<"all" | PaymentMethod>("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "completed" | "cancelled">("all");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -189,17 +193,39 @@ export default function SalesReturnsPage({
     }
   }
 
-  const filteredReturns = returns.filter((record) => {
+  const hasActiveFilters = Boolean(
+    search.trim() || refundFilter !== "all" || statusFilter !== "all" || fromDate || toDate,
+  );
+
+  function clearFilters() {
+    setSearch("");
+    setRefundFilter("all");
+    setStatusFilter("all");
+    setFromDate("");
+    setToDate("");
+  }
+
+  const filteredReturns = useMemo(() => {
     const query = search.trim().toLowerCase();
 
-    if (!query) return true;
+    return returns.filter((record) => {
+      if (refundFilter !== "all" && record.refundMethod !== refundFilter) {
+        return false;
+      }
+      if (statusFilter !== "all" && record.status !== statusFilter) {
+        return false;
+      }
+      if (fromDate && record.returnDate < fromDate) return false;
+      if (toDate && record.returnDate > toDate) return false;
+      if (!query) return true;
 
-    return (
-      record.invoiceNumber.toLowerCase().includes(query) ||
-      record.customerName.toLowerCase().includes(query) ||
-      record.id.toLowerCase().includes(query)
-    );
-  });
+      return (
+        record.invoiceNumber.toLowerCase().includes(query) ||
+        record.customerName.toLowerCase().includes(query) ||
+        record.id.toLowerCase().includes(query)
+      );
+    });
+  }, [returns, search, refundFilter, statusFilter, fromDate, toDate]);
 
   if (!tenantId) {
     return <div className="rl-page">{tx("noAccess")}</div>;
@@ -225,8 +251,16 @@ export default function SalesReturnsPage({
         </button>
       </div>
 
-      {error && <div className="rl-alert rl-alert-error">{error}</div>}
-      {success && <div className="rl-alert rl-alert-success">{success}</div>}
+      {error && (
+        <div className="rl-alert rl-alert-error" role="alert">
+          {error}
+        </div>
+      )}
+      {success && (
+        <div className="rl-alert rl-alert-success" role="status">
+          {success}
+        </div>
+      )}
 
       <div className="rl-layout">
         {canManage && (
@@ -396,6 +430,7 @@ export default function SalesReturnsPage({
               <Search size={16} />
 
               <input
+                aria-label={tx("searchPlaceholder")}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder={tx("searchPlaceholder")}
@@ -403,10 +438,79 @@ export default function SalesReturnsPage({
             </label>
           </div>
 
+          <div className="sms-filter-bar">
+            <select
+              aria-label={tx("filterAllRefunds")}
+              value={refundFilter}
+              onChange={(e) => setRefundFilter(e.target.value as "all" | PaymentMethod)}
+            >
+              <option value="all">{tx("filterAllRefunds")}</option>
+              <option value="cash">{tx("refundCash")}</option>
+              <option value="upi">{tx("refundUpi")}</option>
+              <option value="card">{tx("refundCard")}</option>
+              <option value="bank_transfer">{tx("refundBank")}</option>
+              <option value="credit">{tx("refundCredit")}</option>
+              <option value="other">{tx("refundOther")}</option>
+            </select>
+
+            <select
+              aria-label={tx("filterAllStatuses")}
+              value={statusFilter}
+              onChange={(e) =>
+                setStatusFilter(e.target.value as "all" | "completed" | "cancelled")
+              }
+            >
+              <option value="all">{tx("filterAllStatuses")}</option>
+              <option value="completed">{tx("statusCompleted")}</option>
+              <option value="cancelled">{tx("statusCancelled")}</option>
+            </select>
+
+            <input
+              type="date"
+              aria-label={tx("filterFromDate")}
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+            />
+            <input
+              type="date"
+              aria-label={tx("filterToDate")}
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+            />
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                className="sms-filter-clear"
+                onClick={clearFilters}
+              >
+                {tx("clearFilters")}
+              </button>
+            )}
+
+            <span className="sms-filter-meta">
+              {tx("filteredCount", {
+                shown: filteredReturns.length,
+                total: returns.length,
+              })}
+            </span>
+          </div>
+
           {loading ? (
             <div className="rl-empty">{tx("loading")}</div>
           ) : filteredReturns.length === 0 ? (
-            <div className="rl-empty">{tx("empty")}</div>
+            <div className="rl-empty">
+              <p>{tx("empty")}</p>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  className="sms-filter-clear"
+                  onClick={clearFilters}
+                >
+                  {tx("clearFilters")}
+                </button>
+              )}
+            </div>
           ) : (
             <div className="rl-table-wrap">
               <table className="rl-table">

@@ -70,6 +70,7 @@ export default function CustomersPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
+  const [balanceFilter, setBalanceFilter] = useState<"all" | "with_balance" | "zero_balance">("all");
   const [modalOpen, setModalOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<CustomerRecord | null>(null);
   const [form, setForm] = useState<CustomerForm>(emptyForm);
@@ -124,6 +125,16 @@ export default function CustomersPage() {
   }, [loadCustomers]);
 
 
+  const hasActiveFilters = Boolean(
+    search.trim() || statusFilter !== "all" || balanceFilter !== "all",
+  );
+
+  function clearFilters() {
+    setSearch("");
+    setStatusFilter("all");
+    setBalanceFilter("all");
+  }
+
   const filteredCustomers = useMemo(() => {
     const term = search.trim().toLowerCase();
 
@@ -138,9 +149,15 @@ export default function CustomersPage() {
       const matchesStatus =
         statusFilter === "all" || customer.status === statusFilter;
 
-      return matchesSearch && matchesStatus;
+      const matchesBalance =
+        balanceFilter === "all" ||
+        (balanceFilter === "with_balance"
+          ? customer.openingBalancePaise > 0
+          : customer.openingBalancePaise === 0);
+
+      return matchesSearch && matchesStatus && matchesBalance;
     });
-  }, [customers, search, statusFilter]);
+  }, [customers, search, statusFilter, balanceFilter]);
 
   const activeCount = customers.filter((c) => c.status === "active").length;
   const inactiveCount = customers.length - activeCount;
@@ -186,7 +203,8 @@ export default function CustomersPage() {
       return;
     }
 
-    const amount = Number(form.openingBalance);
+    const amount =
+      form.openingBalance.trim() === "" ? 0 : Number(form.openingBalance);
 
     if (!Number.isFinite(amount) || amount < 0) {
       setError(tx("errInvalidBalance"));
@@ -385,6 +403,37 @@ export default function CustomersPage() {
           <option value="active">{tx("active")}</option>
           <option value="inactive">{tx("inactive")}</option>
         </select>
+
+        <select
+          aria-label={tx("filterAllBalances")}
+          value={balanceFilter}
+          onChange={(event) =>
+            setBalanceFilter(
+              event.target.value as "all" | "with_balance" | "zero_balance",
+            )
+          }
+        >
+          <option value="all">{tx("filterAllBalances")}</option>
+          <option value="with_balance">{tx("filterWithBalance")}</option>
+          <option value="zero_balance">{tx("filterZeroBalance")}</option>
+        </select>
+
+        {hasActiveFilters && (
+          <button
+            type="button"
+            className="sms-filter-clear"
+            onClick={clearFilters}
+          >
+            {tx("clearFilters")}
+          </button>
+        )}
+
+        <span className="sms-filter-meta">
+          {tx("filteredCount", {
+            shown: filteredCustomers.length,
+            total: customers.length,
+          })}
+        </span>
       </div>
 
       <div className="customer-table-card">
@@ -395,6 +444,15 @@ export default function CustomersPage() {
             <Users size={34} />
             <h3>{tx("emptyTitle")}</h3>
             <p>{tx("emptyDesc")}</p>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                className="sms-filter-clear"
+                onClick={clearFilters}
+              >
+                {tx("clearFilters")}
+              </button>
+            )}
           </div>
         ) : (
           <div className="customer-table-wrap">
@@ -613,6 +671,7 @@ export default function CustomersPage() {
                     type="number"
                     min="0"
                     step="0.01"
+                    placeholder="0.00"
                     value={form.openingBalance}
                     onChange={(event) => updateField("openingBalance", event.target.value)}
                   />
@@ -629,7 +688,7 @@ export default function CustomersPage() {
                 </label>
               </div>
 
-              {error && <div className="customer-alert">{error}</div>}
+              {error && <div className="customer-alert" role="alert">{error}</div>}
 
               <div className="customer-modal-footer">
                 <button

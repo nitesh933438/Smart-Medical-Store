@@ -452,3 +452,113 @@
     font-size: 9px;
   }
 }
+
+/* Actionable Pending Tasks & Recalled Stock Card */
+
+.dashboard-expiry-grid {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.dashboard-expiry-card.recalled .dashboard-expiry-icon {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.dashboard-tasks-panel {
+  padding: 20px;
+}
+
+.dashboard-tasks-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 10px;
+}
+
+.dashboard-task-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.dashboard-task-row:last-child {
+  border-bottom: 0;
+}
+
+.dashboard-task-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+.dashboard-task-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.dashboard-task-icon.danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.dashboard-task-icon.warning {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.dashboard-task-icon.info {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.dashboard-task-open {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+
+.dashboard-task-open:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.dashboard-tasks-clear {
+  margin-top: 10px;
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--success-soft);
+  color: var(--success);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.stat-card strong,
+.dashboard-expiry-card strong,
+.dashboard-payment-card strong,
+.dashboard-stock-value strong {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 600px) {
+  .dashboard-task-open {
+    min-height: 44px;
+  }
+}

@@ -96,12 +96,36 @@ export default function StoreRegistrationForm({
               {field.label}
               <input
                 type={field.type || "text"}
+                inputMode={
+                  field.key === "phone"
+                    ? "tel"
+                    : field.key === "postalCode"
+                      ? "numeric"
+                      : undefined
+                }
                 autoComplete={field.autoComplete}
                 value={form[field.key]}
-                onChange={(event) => updateField(field.key, event.target.value)}
+                onChange={(event) => {
+                  const raw = event.target.value;
+                  const next =
+                    field.key === "phone"
+                      ? raw.replace(/[^+()\d\s-]/g, "").slice(0, 15)
+                      : field.key === "postalCode"
+                        ? raw.replace(/\D/g, "").slice(0, 6)
+                        : raw;
+                  updateField(field.key, next);
+                }}
                 required
                 readOnly={field.key === "ownerEmail"}
-                maxLength={field.key === "address" ? 250 : 100}
+                maxLength={
+                  field.key === "address"
+                    ? 250
+                    : field.key === "postalCode"
+                      ? 6
+                      : field.key === "phone"
+                        ? 15
+                        : 100
+                }
                 className="sms-gate-input"
               />
             </label>

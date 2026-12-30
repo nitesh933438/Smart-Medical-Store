@@ -11,6 +11,7 @@ export interface SignOutContextOverride {
 export interface AuthActionsContextValue {
   signOutSafely: (override?: SignOutContextOverride) => Promise<void>;
   userLabel: string;
+  userPhotoUrl?: string;
 }
 
 export const AuthActionsContext =

@@ -206,6 +206,21 @@ export const INVENTORY_DICT = {
     en: "Batch deleted, but audit logging failed. Please review later.",
     hi: "बैच हटाया गया, लेकिन ऑडिट लॉगिंग विफल रही। कृपया बाद में समीक्षा करें।",
   },
+  statusRecalled: { en: "Recalled", hi: "वापस मंगाया गया" },
+  statusQuarantined: { en: "Quarantined", hi: "क्वारंटाइन" },
+  filterAllBatches: { en: "All batches", hi: "सभी बैच" },
+  filterAvailable: { en: "Available", hi: "उपलब्ध" },
+  filterExpiringSoon: { en: "Expiring soon", hi: "शीघ्र समाप्त" },
+  filterExpired: { en: "Expired", hi: "समाप्त (Expired)" },
+  filterLowStock: { en: "Low stock (1–10)", hi: "कम स्टॉक (1–10)" },
+  filterOutOfStock: { en: "Out of stock", hi: "स्टॉक समाप्त" },
+  filterRecalled: { en: "Recalled", hi: "वापस मंगाया गया" },
+  filterQuarantined: { en: "Quarantined", hi: "क्वारंटाइन" },
+  clearFilters: { en: "Clear filters", hi: "फ़िल्टर हटाएँ" },
+  filteredCount: {
+    en: "Showing {shown} of {total} batches",
+    hi: "{total} में से {shown} बैच",
+  },
 } as const satisfies BilingualDict;
 
 export const PURCHASES_DICT = {
@@ -376,6 +391,42 @@ export const PURCHASES_DICT = {
     en: "Purchase saved, but audit logging failed. Please review later.",
     hi: "खरीद सहेजी गई, लेकिन ऑडिट लॉगिंग विफल रही। कृपया बाद में समीक्षा करें।",
   },
+  filterAllSuppliers: { en: "All suppliers", hi: "सभी सप्लायर" },
+  filterAllPayments: { en: "All payment statuses", hi: "सभी भुगतान स्थितियाँ" },
+  filterPaid: { en: "Paid", hi: "भुगतान पूर्ण" },
+  filterPartial: { en: "Partial due", hi: "आंशिक बकाया" },
+  filterDue: { en: "Unpaid / Due", hi: "अवैतनिक / बकाया" },
+  filterFromDate: { en: "From date", hi: "प्रारंभ तिथि" },
+  filterToDate: { en: "To date", hi: "अंतिम तिथि" },
+  clearFilters: { en: "Clear filters", hi: "फ़िल्टर हटाएँ" },
+  filteredCount: {
+    en: "Showing {shown} of {total} purchases",
+    hi: "{total} में से {shown} खरीद",
+  },
+  duplicateInvoiceWarn: {
+    en: "An invoice with number {invoice} already exists for this supplier. Verify before saving.",
+    hi: "इस सप्लायर के लिए इनवॉइस {invoice} पहले से दर्ज है। सहेजने से पहले जांचें।",
+  },
+  supplierCurrentDue: {
+    en: "Current outstanding due: {amount}",
+    hi: "वर्तमान बकाया: {amount}",
+  },
+  quickSearchMedicine: {
+    en: "Filter medicine list (name, salt, barcode)…",
+    hi: "दवा सूची खोजें (नाम, सॉल्ट, बारकोड)…",
+  },
+  mrpBelowCostWarn: {
+    en: "MRP is lower than purchase price — please verify.",
+    hi: "MRP खरीद मूल्य से कम है — कृपया जांचें।",
+  },
+  markFullPaid: {
+    en: "Mark full paid",
+    hi: "पूरा भुगतान भरें",
+  },
+  reprintInvoice: {
+    en: "Reprint invoice",
+    hi: "इनवॉइस दोबारा प्रिंट करें",
+  },
 } as const satisfies BilingualDict;
 
 export const PURCHASE_RETURNS_DICT = {
@@ -395,12 +446,12 @@ export const PURCHASE_RETURNS_DICT = {
     en: "Select the original supplier invoice and item.",
     hi: "मूल सप्लायर इनवॉइस और आइटम चुनें।",
   },
-  labelInvoice: { en: "Original purchase invoice", hi: "मूल खरीद इनवॉइस" },
+  labelInvoice: { en: "Original purchase invoice *", hi: "मूल खरीद इनवॉइस *" },
   selectCompletedPurchase: {
     en: "Select completed purchase",
     hi: "पूर्ण खरीद चुनें",
   },
-  labelItem: { en: "Medicine / purchase item", hi: "दवा / खरीद आइटम" },
+  labelItem: { en: "Medicine / purchase item *", hi: "दवा / खरीद आइटम *" },
   selectItem: { en: "Select item", hi: "आइटम चुनें" },
   itemOptionMeta: {
     en: "{name} — Batch {batch} — Purchased {qty}",
@@ -408,8 +459,8 @@ export const PURCHASE_RETURNS_DICT = {
   },
   originalQty: { en: "Original purchased quantity", hi: "मूल खरीदी गई मात्रा" },
   originalTotal: { en: "Original item total", hi: "मूल आइटम कुल" },
-  labelReturnQty: { en: "Return quantity", hi: "वापसी मात्रा" },
-  labelReturnDate: { en: "Return date", hi: "वापसी तिथि" },
+  labelReturnQty: { en: "Return quantity *", hi: "वापसी मात्रा *" },
+  labelReturnDate: { en: "Return date *", hi: "वापसी तिथि *" },
   infoNote: {
     en: "The returned quantity will be deducted from the original batch. The return amount is recorded as supplier credit. No cash payment or refund is assumed.",
     hi: "लौटाई गई मात्रा मूल बैच से घटाई जाएगी। वापसी राशि सप्लायर क्रेडिट के रूप में दर्ज होती है। किसी नकद भुगतान या रिफ़ंड की धारणा नहीं की जाती।",
@@ -477,6 +528,14 @@ export const PURCHASE_RETURNS_DICT = {
     en: "Purchase return saved. Supplier credit: {amount}. This is recorded as supplier credit, not as a cash refund.",
     hi: "खरीद वापसी सहेजी गई। सप्लायर क्रेडिट: {amount}। यह नकद रिफ़ंड नहीं बल्कि सप्लायर क्रेडिट के रूप में दर्ज किया गया है।",
   },
+  filterAllStatuses: { en: "All statuses", hi: "सभी स्थितियाँ" },
+  filterFromDate: { en: "From date", hi: "प्रारंभ तिथि" },
+  filterToDate: { en: "To date", hi: "अंतिम तिथि" },
+  clearFilters: { en: "Clear filters", hi: "फ़िल्टर हटाएँ" },
+  filteredCount: {
+    en: "Showing {shown} of {total} returns",
+    hi: "{total} में से {shown} वापसी",
+  },
 } as const satisfies BilingualDict;
 
 export const SALES_RETURNS_DICT = {
@@ -496,12 +555,12 @@ export const SALES_RETURNS_DICT = {
     en: "Select the original invoice and returned item.",
     hi: "मूल इनवॉइस और लौटाया गया आइटम चुनें।",
   },
-  labelInvoice: { en: "Original sale invoice", hi: "मूल बिक्री इनवॉइस" },
+  labelInvoice: { en: "Original sale invoice *", hi: "मूल बिक्री इनवॉइस *" },
   selectCompletedSale: {
     en: "Select completed sale",
     hi: "पूर्ण बिक्री चुनें",
   },
-  labelItem: { en: "Medicine / sale item", hi: "दवा / बिक्री आइटम" },
+  labelItem: { en: "Medicine / sale item *", hi: "दवा / बिक्री आइटम *" },
   selectItem: { en: "Select item", hi: "आइटम चुनें" },
   itemOptionMeta: {
     en: "{name} — Batch {batch} — Sold {qty}",
@@ -509,11 +568,11 @@ export const SALES_RETURNS_DICT = {
   },
   originalQty: { en: "Original sold quantity", hi: "मूल बेची गई मात्रा" },
   originalTotal: { en: "Original item total", hi: "मूल आइटम कुल" },
-  labelReturnQty: { en: "Return quantity", hi: "वापसी मात्रा" },
-  labelReturnDate: { en: "Return date", hi: "वापसी तिथि" },
+  labelReturnQty: { en: "Return quantity *", hi: "वापसी मात्रा *" },
+  labelReturnDate: { en: "Return date *", hi: "वापसी तिथि *" },
   labelRefundMethod: {
-    en: "Refund / settlement method",
-    hi: "रिफ़ंड / निपटान माध्यम",
+    en: "Refund / settlement method *",
+    hi: "रिफ़ंड / निपटान माध्यम *",
   },
   refundCash: { en: "Cash refund", hi: "नकद रिफ़ंड" },
   refundUpi: { en: "UPI refund", hi: "UPI रिफ़ंड" },
@@ -589,6 +648,15 @@ export const SALES_RETURNS_DICT = {
   successSaved: {
     en: "Return saved successfully. Amount: {amount}",
     hi: "वापसी सफलतापूर्वक सहेजी गई। राशि: {amount}",
+  },
+  filterAllRefunds: { en: "All settlements", hi: "सभी निपटान विधियाँ" },
+  filterAllStatuses: { en: "All statuses", hi: "सभी स्थितियाँ" },
+  filterFromDate: { en: "From date", hi: "प्रारंभ तिथि" },
+  filterToDate: { en: "To date", hi: "अंतिम तिथि" },
+  clearFilters: { en: "Clear filters", hi: "फ़िल्टर हटाएँ" },
+  filteredCount: {
+    en: "Showing {shown} of {total} returns",
+    hi: "{total} में से {shown} वापसी",
   },
 } as const satisfies BilingualDict;
 
@@ -966,4 +1034,47 @@ export const SALES_DICT = {
     hi: "बिक्री तिथि भविष्य की नहीं हो सकती।",
   },
   errSaveSale: { en: "Sale could not be saved.", hi: "बिक्री सहेजी नहीं जा सकी।" },
+  filterAllPayments: { en: "All payment statuses", hi: "सभी भुगतान स्थितियाँ" },
+  filterPaid: { en: "Paid", hi: "भुगतान पूर्ण" },
+  filterPartial: { en: "Partial due", hi: "आंशिक बकाया" },
+  filterDue: { en: "Unpaid / Due", hi: "अवैतनिक / बकाया" },
+  filterFromDate: { en: "From date", hi: "प्रारंभ तिथि" },
+  filterToDate: { en: "To date", hi: "अंतिम तिथि" },
+  clearFilters: { en: "Clear filters", hi: "फ़िल्टर हटाएँ" },
+  filteredCount: {
+    en: "Showing {shown} of {total} sales",
+    hi: "{total} में से {shown} बिक्री",
+  },
+  quickScanLabel: {
+    en: "Quick add by medicine name, salt, or barcode",
+    hi: "दवा का नाम, सॉल्ट या बारकोड से तुरंत जोड़ें",
+  },
+  quickScanPlaceholder: {
+    en: "Scan barcode or type medicine name & press Enter…",
+    hi: "बारकोड स्कैन करें या दवा का नाम लिखकर Enter दबाएँ…",
+  },
+  quickScanAddBtn: {
+    en: "Add",
+    hi: "जोड़ें",
+  },
+  quickScanNoMatch: {
+    en: "No matching active medicine found.",
+    hi: "कोई मिलती हुई सक्रिय दवा नहीं मिली।",
+  },
+  markFullPaid: {
+    en: "Mark full paid",
+    hi: "पूरा भुगतान भरें",
+  },
+  lowStockWarn: {
+    en: "Insufficient sellable stock ({qty} left)",
+    hi: "पर्याप्त बिक्री योग्य स्टॉक नहीं ({qty} शेष)",
+  },
+  autoGenerateInvoice: {
+    en: "Auto generate",
+    hi: "स्वतः बनाएँ",
+  },
+  reprintInvoice: {
+    en: "Reprint invoice",
+    hi: "इनवॉइस दोबारा प्रिंट करें",
+  },
 } as const satisfies BilingualDict;

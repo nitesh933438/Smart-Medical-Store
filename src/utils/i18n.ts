@@ -138,6 +138,38 @@ const APP_LABELS = {
     en: 'Tap "Add" to launch in full-screen app mode.',
     hi: 'पूर्ण-स्क्रीन ऐप मोड में चलाने के लिए "Add" पर टैप करें।',
   },
+  installGuideTitle: {
+    en: "Install Smart Medical Store on any device",
+    hi: "किसी भी डिवाइस पर स्मार्ट मेडिकल स्टोर इंस्टॉल करें",
+  },
+  installGuideNote: {
+    en: "Open the published app link in your browser (not an embedded preview). Once installed, it opens like a standalone app and works offline for OTC & local records.",
+    hi: "ब्राउज़र में पब्लिश किया गया ऐप लिंक खोलें (एम्बेडेड प्रीव्यू में नहीं)। इंस्टॉल होने के बाद यह सीधे ऐप की तरह खुलता है और OTC व स्थानीय रिकॉर्ड के लिए ऑफ़लाइन भी चलता है।",
+  },
+  installGuideAndroidTitle: {
+    en: "Android Phone / Tablet (Chrome / Edge)",
+    hi: "Android फ़ोन / टैबलेट (Chrome / Edge)",
+  },
+  installGuideAndroidStep: {
+    en: 'Tap the browser menu (⋮) → "Install app" or "Add to Home screen" → Confirm.',
+    hi: 'ब्राउज़र मेनू (⋮) दबाएँ → "Install app" या "Add to Home screen" चुनें → पुष्टि करें।',
+  },
+  installGuideIosTitle: {
+    en: "iPhone / iPad (Safari)",
+    hi: "iPhone / iPad (Safari)",
+  },
+  installGuideDesktopTitle: {
+    en: "Windows / Mac / Laptop",
+    hi: "Windows / Mac / लैपटॉप",
+  },
+  installGuideDesktopStep: {
+    en: 'Chrome or Edge: Click the Install icon in the address bar (or Menu → "Install Smart Medical Store").',
+    hi: 'Chrome या Edge: एड्रेस बार में Install आइकन दबाएँ (या मेनू → "Install Smart Medical Store")।',
+  },
+  installGuideSafariMacStep: {
+    en: 'Mac Safari: Click File → "Add to Dock".',
+    hi: 'Mac Safari: File → "Add to Dock" चुनें।',
+  },
   chunkErrorTitle: {
     en: "Could not load this module",
     hi: "यह मॉड्यूल लोड नहीं हो सका",
@@ -156,6 +188,150 @@ const APP_LABELS = {
   footerTagline: {
     en: "Built for independent pharmacies",
     hi: "स्वतंत्र फ़ार्मेसियों के लिए निर्मित",
+  },
+  footerAriaLabel: {
+    en: "Workspace footer",
+    hi: "कार्यक्षेत्र फ़ुटर",
+  },
+  footerBackToTop: {
+    en: "Back to top",
+    hi: "ऊपर जाएं",
+  },
+  footerHelpShort: {
+    en: "Help",
+    hi: "मदद",
+  },
+  footerBackupShort: {
+    en: "Backup",
+    hi: "बैकअप",
+  },
+  footerOfflineReady: {
+    en: "Offline-ready OTC • Cloud-synced",
+    hi: "ऑफ़लाइन OTC तैयार • क्लाउड-सिंक्ड",
+  },
+  footerColOperations: {
+    en: "Store Operations",
+    hi: "स्टोर संचालन",
+  },
+  footerColFinance: {
+    en: "Finance & Compliance",
+    hi: "वित्त और अनुपालन",
+  },
+  footerColSupport: {
+    en: "Support & Safety",
+    hi: "सहायता और सुरक्षा",
+  },
+  footerSafetyOtc: {
+    en: "OTC billing works offline and queues safely. Schedule H/H1/X sales require an active internet connection.",
+    hi: "OTC बिलिंग ऑफ़लाइन चलती है और सुरक्षित कतार में रहती है। Schedule H/H1/X बिक्री के लिए इंटरनेट आवश्यक है।",
+  },
+  footerSafetyBackup: {
+    en: "Export a SHA-256 verified backup regularly before changing devices or clearing browser storage.",
+    hi: "डिवाइस बदलने या ब्राउज़र डेटा साफ़ करने से पहले नियमित रूप से SHA-256 सत्यापित बैकअप निर्यात करें।",
+  },
+  footerOwnerPrefix: {
+    en: "Owner",
+    hi: "मालिक",
+  },
+  footerGstinPrefix: {
+    en: "GSTIN",
+    hi: "GSTIN",
+  },
+  footerAllRights: {
+    en: "All rights reserved.",
+    hi: "सर्वाधिकार सुरक्षित।",
+  },
+  footerPoweredBy: {
+    en: "Powered by Smart Medical Store",
+    hi: "Smart Medical Store द्वारा संचालित",
+  },
+  footerHelpShortcuts: {
+    en: "Help & Shortcuts",
+    hi: "सहायता और शॉर्टकट",
+  },
+  footerSwitchLang: {
+    en: "हिंदी में देखें",
+    hi: "View in English",
+  },
+  footerRolePrefix: {
+    en: "Role",
+    hi: "भूमिका",
+  },
+  footerOnlineStatus: {
+    en: "Online · Cloud Sync Ready",
+    hi: "ऑनलाइन · क्लाउड सिंक तैयार",
+  },
+  footerOfflineStatus: {
+    en: "Offline · Local OTC Mode",
+    hi: "ऑफ़लाइन · लोकल OTC मोड",
+  },
+  footerBuiltBy: {
+    en: "Developed by Nitesh Kumar",
+    hi: "डेवलपर: नितेश कुमार",
+  },
+  footerPrivacyShort: {
+    en: "Privacy & Security",
+    hi: "गोपनीयता और सुरक्षा",
+  },
+  footerTermsShort: {
+    en: "Terms & Compliance",
+    hi: "नियम और अनुपालन",
+  },
+  footerPrivacyTitle: {
+    en: "Data Privacy & Offline Security",
+    hi: "डेटा गोपनीयता और ऑफ़लाइन सुरक्षा",
+  },
+  footerPrivacyItem1Title: {
+    en: "Offline-First Local Storage: ",
+    hi: "ऑफ़लाइन-प्रथम लोकल स्टोरेज: ",
+  },
+  footerPrivacyItem1Body: {
+    en: "Daily bills, inventory batches, and accounting journals save first in your browser's encrypted-origin IndexedDB (Dexie) so billing never stops during network drops.",
+    hi: "रोज़ाना के बिल, स्टॉक बैच और खाता प्रविष्टियाँ पहले आपके ब्राउज़र के IndexedDB (Dexie) में सुरक्षित सहेजी जाती हैं ताकि नेटवर्क न होने पर भी काम न रुके।",
+  },
+  footerPrivacyItem2Title: {
+    en: "Tenant-Isolated Cloud Sync: ",
+    hi: "स्टोर-आधारित सुरक्षित क्लाउड सिंक: ",
+  },
+  footerPrivacyItem2Body: {
+    en: "Firebase Authentication and Firestore security rules restrict every store record by tenant ID and user role. No third-party ad or analytics trackers are used.",
+    hi: "Firebase Auth और Firestore नियम हर स्टोर का डेटा केवल उसके अधिकृत स्टाफ़ तक सीमित रखते हैं। किसी भी थर्ड-पार्टी विज्ञापन या ट्रैकर का उपयोग नहीं होता।",
+  },
+  footerPrivacyItem3Title: {
+    en: "Device-Local Branding & Shell PWA: ",
+    hi: "डिवाइस-लोकल ब्रांडिंग और सुरक्षित PWA: ",
+  },
+  footerPrivacyItem3Body: {
+    en: "Store logo, digital signature, profile avatar, and bill footer notes stay on this device. The service worker caches only static UI files, keeping auth and patient API traffic network-only.",
+    hi: "स्टोर लोगो, डिजिटल हस्ताक्षर, प्रोफ़ाइल फ़ोटो और बिल फ़ुटर नोट आपके डिवाइस पर रहते हैं। PWA केवल ऐप शेल कैश करता है, संवेदनशील डेटा कभी कैश नहीं होता।",
+  },
+  footerTermsTitle: {
+    en: "Terms & Pharmacy Compliance Notice",
+    hi: "नियम और फ़ार्मेसी अनुपालन सूचना",
+  },
+  footerTermsItem1Title: {
+    en: "Schedule H / H1 / X & Rx Control: ",
+    hi: "Schedule H / H1 / X और प्रिस्क्रिप्शन नियंत्रण: ",
+  },
+  footerTermsItem1Body: {
+    en: "OTC sales work offline and queue automatically. Prescription-restricted medicines require an active internet connection, verified drug licence, and authorized pharmacist binding.",
+    hi: "OTC बिक्री ऑफ़लाइन चलती है और अपने-आप सिंक कतार में जुड़ती है। प्रतिबंधित दवाओं की बिक्री के लिए सक्रिय इंटरनेट, सत्यापित लाइसेंस और फार्मासिस्ट अनुमति अनिवार्य है।",
+  },
+  footerTermsItem2Title: {
+    en: "Accounting & GST Reports: ",
+    hi: "लेखांकन और GST रिपोर्ट: ",
+  },
+  footerTermsItem2Body: {
+    en: "Built-in double-entry journals, Rule 65 logs, and GST summaries assist internal pharmacy reconciliation and do not replace certified CA audits or official GSTN filings.",
+    hi: "डबल-एंट्री जर्नल, Rule 65 रजिस्टर और GST सारांश आंतरिक मिलान में मदद करते हैं; ये प्रमाणित CA ऑडिट या आधिकारिक GSTN फाइलिंग का विकल्प नहीं हैं।",
+  },
+  footerTermsItem3Title: {
+    en: "Backup Responsibility: ",
+    hi: "बैकअप सुरक्षा जिम्मेदारी: ",
+  },
+  footerTermsItem3Body: {
+    en: "Export a SHA-256 verified Backup v5 file regularly and always before clearing browser storage, resetting a device, or changing browsers.",
+    hi: "ब्राउज़र डेटा साफ़ करने, डिवाइस रीसेट करने या नया ब्राउज़र बदलने से पहले नियमित रूप से SHA-256 सत्यापित बैकअप फ़ाइल अवश्य निर्यात करें।",
   },
   // Common actions & states
   confirm: { en: "Confirm", hi: "पुष्टि करें" },

@@ -316,6 +316,15 @@ export const ACCOUNTING_DICT = {
   srcGstDebitNote: { en: "GST Debit Note", hi: "GST डेबिट नोट" },
   srcInventoryAdjustment: { en: "Inventory Adjustment", hi: "इन्वेंटरी समायोजन" },
   srcReversal: { en: "Reversal", hi: "रिवर्सल" },
+  searchJournalsPlaceholder: {
+    en: "Search voucher, reference, or narration...",
+    hi: "वाउचर, संदर्भ या विवरण खोजें...",
+  },
+  clearFilters: { en: "Clear filters", hi: "फ़िल्टर हटाएँ" },
+  filteredCount: {
+    en: "Showing {shown} of {total}",
+    hi: "{total} में से {shown}",
+  },
 } as const satisfies BilingualDict;
 
 export const REPORTS_DICT = {

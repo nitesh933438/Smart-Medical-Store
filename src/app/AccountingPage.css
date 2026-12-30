@@ -107,25 +107,15 @@
 }
 
 .acc-alert.error {
-  border: 1px solid #f0c0c0;
-  background: rgba(180, 35, 24, 0.08);
-  color: #b42318;
+  border: 1px solid var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .acc-alert.success {
-  border: 1px solid #b9e8da;
-  background: rgba(14, 159, 145, 0.09);
-  color: #0b7a6c;
-}
-
-.dark .acc-alert.error {
-  color: #f8b4b4;
-  border-color: #6b2b2b;
-}
-
-.dark .acc-alert.success {
-  color: #7ee3d2;
-  border-color: #21574e;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
 }
 
 .acc-kpi-grid {
@@ -162,12 +152,12 @@
 
 .acc-kpi strong.good,
 .acc-je-totals .good {
-  color: #0b9879;
+  color: var(--success);
 }
 
 .acc-kpi strong.warn,
 .acc-je-totals .warn {
-  color: #d18a24;
+  color: var(--warning);
 }
 
 .acc-kpi small {
@@ -300,24 +290,19 @@
 
 .acc-status.active,
 .acc-status.posted {
-  background: rgba(14, 159, 145, 0.12);
-  color: #0b8074;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
 }
 
 .acc-status.draft {
-  background: rgba(212, 148, 39, 0.14);
-  color: #a96f13;
+  background: var(--warning-soft);
+  color: var(--warning);
 }
 
 .acc-status.inactive,
 .acc-status.reversed {
   background: var(--soft);
   color: var(--muted);
-}
-
-.dark .acc-status.active,
-.dark .acc-status.posted {
-  color: #6ce0d1;
 }
 
 .acc-system-tag {

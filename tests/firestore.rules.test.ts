@@ -5047,7 +5047,7 @@ describe("Firestore security rules", () => {
 
     // Pharmacist: paymentLedger read denied (single doc & collection list)
     await assertFails(getDoc(doc(pharmacist, "tenants", TENANT_A, "paymentLedger", "led-cust")));
-    await assertFails(getDoc(pharmacist, "tenants", TENANT_A, "paymentLedger", "led-sup"));
+    await assertFails(getDoc(doc(pharmacist, "tenants", TENANT_A, "paymentLedger", "led-sup")));
     await assertFails(getDocs(collection(pharmacist, "tenants", TENANT_A, "paymentLedger")));
 
     // Pharmacist: paymentLedger create denied (both customer & supplier)

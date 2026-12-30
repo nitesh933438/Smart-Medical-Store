@@ -315,8 +315,8 @@
   display: inline-flex;
   padding: 5px 9px;
   border-radius: 20px;
-  color: #087b55;
-  background: rgba(16, 185, 129, 0.1);
+  color: var(--success);
+  background: var(--success-soft);
   font-size: 10px;
   font-weight: 750;
   text-transform: capitalize;
@@ -358,23 +358,23 @@
 }
 
 .rl-stat-green {
-  color: #0b9470;
-  background: rgba(16, 185, 129, 0.12);
+  color: var(--success);
+  background: var(--success-soft);
 }
 
 .rl-stat-blue {
-  color: #2874ca;
-  background: rgba(59, 130, 246, 0.12);
+  color: var(--info);
+  background: var(--info-soft);
 }
 
 .rl-stat-purple {
-  color: #8056c9;
-  background: rgba(139, 92, 246, 0.12);
+  color: var(--purple);
+  background: var(--purple-soft);
 }
 
 .rl-stat-orange {
-  color: #c47a23;
-  background: rgba(245, 158, 11, 0.13);
+  color: var(--warning);
+  background: var(--warning-soft);
 }
 
 .rl-stat-label {
@@ -414,9 +414,9 @@
 }
 
 .rl-toggle.active {
-  color: #087f74;
+  color: var(--accent-strong);
   background: var(--surface, #ffffff);
-  box-shadow: 0 2px 7px rgba(25, 48, 65, 0.08);
+  box-shadow: var(--shadow-sm);
 }
 
 @keyframes rl-fade-in {

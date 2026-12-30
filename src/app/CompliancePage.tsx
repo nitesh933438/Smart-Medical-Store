@@ -57,6 +57,7 @@ import { getMedicines } from "../database/local/medicineService";
 import { getSales } from "../database/local/salesService";
 import { getPurchases } from "../database/local/purchaseService";
 import { getStoreSettings } from "../database/cloud/storeSettings";
+import { buildStoreHeaderInfo, readStoreBranding } from "../utils/storeBranding";
 import {
   buildEan13BarRects,
   createUsbScannerTracker,
@@ -435,17 +436,27 @@ export default function CompliancePage({
     if (!tenantId) return;
     let cancelled = false;
     (async () => {
+      const localBranding = readStoreBranding(tenantId);
+      if (!cancelled && localBranding) {
+        setStoreHeader((prev) =>
+          buildStoreHeaderInfo({
+            branding: localBranding,
+            fallbackStoreName: prev.storeName,
+            drugLicenceNumbers: prev.drugLicenceNumbers,
+          }),
+        );
+      }
       try {
         const settings = await getStoreSettings(tenantId);
         if (!cancelled && settings) {
-          setStoreHeader((prev) => ({
-            ...prev,
-            storeName: settings.storeName || prev.storeName,
-            gstin: settings.gstin || prev.gstin,
-            address: settings.address || undefined,
-            state: settings.state || undefined,
-            phone: settings.phone || undefined,
-          }));
+          setStoreHeader((prev) =>
+            buildStoreHeaderInfo({
+              settings,
+              branding: readStoreBranding(tenantId),
+              fallbackStoreName: prev.storeName,
+              drugLicenceNumbers: prev.drugLicenceNumbers,
+            }),
+          );
         }
       } catch {
         // Offline mode gracefully keeps local header info.
@@ -1004,7 +1015,7 @@ export default function CompliancePage({
               </div>
               <form className="rl-form" onSubmit={handleAddLicence}>
                 <label className="rl-field">
-                  <span>{tCompliance("licenceNumber", lang)}</span>
+                  <span>{tCompliance("licenceNumber", lang)} *</span>
                   <input
                     required
                     value={licNumber}
@@ -1027,7 +1038,7 @@ export default function CompliancePage({
                 </label>
                 <div className="rl-two-columns">
                   <label className="rl-field">
-                    <span>{tCompliance("issuingAuthority", lang)}</span>
+                    <span>{tCompliance("issuingAuthority", lang)} *</span>
                     <input
                       required
                       value={licAuthority}
@@ -1036,7 +1047,7 @@ export default function CompliancePage({
                     />
                   </label>
                   <label className="rl-field">
-                    <span>{tx("labelState")}</span>
+                    <span>{tx("labelState")} *</span>
                     <input
                       required
                       value={licState}
@@ -1047,7 +1058,7 @@ export default function CompliancePage({
                 </div>
                 <div className="rl-two-columns">
                   <label className="rl-field">
-                    <span>{tx("labelIssueDate")}</span>
+                    <span>{tx("labelIssueDate")} *</span>
                     <input
                       type="date"
                       required
@@ -1284,7 +1295,7 @@ export default function CompliancePage({
               <form className="rl-form" onSubmit={handleAddPrescription}>
                 <div className="rl-two-columns">
                   <label className="rl-field">
-                    <span>{tCompliance("rxReference", lang)}</span>
+                    <span>{tCompliance("rxReference", lang)} *</span>
                     <input
                       required
                       value={rxRefNo}
@@ -1293,7 +1304,7 @@ export default function CompliancePage({
                     />
                   </label>
                   <label className="rl-field">
-                    <span>{tx("labelDate")}</span>
+                    <span>{tx("labelDate")} *</span>
                     <input
                       type="date"
                       required
@@ -1304,7 +1315,7 @@ export default function CompliancePage({
                 </div>
                 <div className="rl-two-columns">
                   <label className="rl-field">
-                    <span>{tCompliance("doctorName", lang)}</span>
+                    <span>{tCompliance("doctorName", lang)} *</span>
                     <input
                       required
                       value={rxDoctor}
@@ -1330,7 +1341,7 @@ export default function CompliancePage({
                 </label>
                 <div className="rl-two-columns">
                   <label className="rl-field">
-                    <span>{tCompliance("patientName", lang)}</span>
+                    <span>{tCompliance("patientName", lang)} *</span>
                     <input
                       required
                       value={rxPatient}
@@ -1816,7 +1827,7 @@ export default function CompliancePage({
                   </select>
                 </label>
                 <label className="rl-field">
-                  <span>{tx("labelOriginalInvoice")}</span>
+                  <span>{tx("labelOriginalInvoice")} *</span>
                   <select
                     required
                     value={noteInvoiceId}
@@ -1836,7 +1847,7 @@ export default function CompliancePage({
                 </label>
                 <div className="rl-two-columns">
                   <label className="rl-field">
-                    <span>{tx("labelTaxableValueRupees")}</span>
+                    <span>{tx("labelTaxableValueRupees")} *</span>
                     <input
                       type="number"
                       step="0.01"
@@ -1873,7 +1884,7 @@ export default function CompliancePage({
                   </p>
                 )}
                 <label className="rl-field">
-                  <span>{tx("labelReason")}</span>
+                  <span>{tx("labelReason")} *</span>
                   <input
                     required
                     value={noteReason}
@@ -2224,13 +2235,27 @@ export default function CompliancePage({
         </article>
       )}
 
-      {previewDoc && (
-        <GstInvoiceModal
-          document={previewDoc}
-          store={storeHeader}
-          onClose={() => setPreviewDoc(null)}
-        />
-      )}
+      {previewDoc && (() => {
+        const localBranding = readStoreBranding(tenantId);
+        return (
+          <GstInvoiceModal
+            document={previewDoc}
+            store={{
+              ...storeHeader,
+              storeName: localBranding?.storeName || storeHeader.storeName,
+              ownerName: localBranding?.ownerName || storeHeader.ownerName,
+              phone: localBranding?.phone || storeHeader.phone,
+              gstin: localBranding?.gstin || storeHeader.gstin,
+              state: localBranding?.state || storeHeader.state,
+              logoUrl: localBranding?.logoDataUrl || storeHeader.logoUrl,
+              signatureUrl: localBranding?.signatureDataUrl || storeHeader.signatureUrl,
+              invoiceFooterNote:
+                localBranding?.invoiceFooterNote || storeHeader.invoiceFooterNote,
+            }}
+            onClose={() => setPreviewDoc(null)}
+          />
+        );
+      })()}
     </section>
   );
 }

@@ -32,6 +32,8 @@ import {
   type CreateMedicineInput,
 } from "../database/local/medicineService";
 import { addAuditLog } from "../database/local/auditService";
+import { getBatches } from "../database/local/inventoryService";
+import { isBatchExpired } from "../database/local/complianceService";
 import { COMMON_GST_RATE_BPS, formatGstRatePercent } from "../utils/gst";
 import type { MedicineRecord } from "../types/domain";
 import type { DrugSchedule } from "../types/complianceTypes";
@@ -80,7 +82,16 @@ export default function MedicinesPage() {
   const tenantId = access.tenantId;
 
   const [medicines, setMedicines] = useState<MedicineRecord[]>([]);
+  const [stockByMedicine, setStockByMedicine] = useState<Map<string, number>>(
+    () => new Map(),
+  );
   const [search, setSearch] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [manufacturerFilter, setManufacturerFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
+  const [stockFilter, setStockFilter] = useState<
+    "all" | "in_stock" | "low_stock" | "out_of_stock"
+  >("all");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -111,10 +122,24 @@ export default function MedicinesPage() {
       setError("");
 
       try {
-        const result = term.trim()
-          ? await searchMedicines(tenantId, term)
-          : await getMedicines(tenantId);
+        const [result, batches] = await Promise.all([
+          term.trim()
+            ? searchMedicines(tenantId, term)
+            : getMedicines(tenantId),
+          getBatches(tenantId).catch(() => []),
+        ]);
 
+        const nowMs = Date.now();
+        const nextStock = new Map<string, number>();
+        for (const batch of batches) {
+          if (batch.quantity > 0 && !isBatchExpired(batch, nowMs) && batch.status !== "recalled" && batch.status !== "quarantined") {
+            nextStock.set(
+              batch.medicineId,
+              (nextStock.get(batch.medicineId) ?? 0) + batch.quantity,
+            );
+          }
+        }
+        setStockByMedicine(nextStock);
         setMedicines(result.sort((a, b) => a.name.localeCompare(b.name)));
       } catch (err) {
         setError(
@@ -127,25 +152,85 @@ export default function MedicinesPage() {
     [tenantId, lang, tx],
   );
 
+  // Single load path: immediate on mount/tenant change, debounced when typing search.
   useEffect(() => {
-    let cancelled = false;
-    void Promise.resolve().then(() => {
-      if (!cancelled) {
-        void loadMedicines();
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [loadMedicines]);
-
-  useEffect(() => {
+    const delay = search.trim() ? 250 : 0;
     const timer = window.setTimeout(() => {
       void loadMedicines(search);
-    }, 250);
+    }, delay);
 
     return () => window.clearTimeout(timer);
   }, [loadMedicines, search]);
+
+  const categoryOptions = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          medicines
+            .map((m) => m.category?.trim())
+            .filter((v): v is string => Boolean(v)),
+        ),
+      ).sort((a, b) => a.localeCompare(b)),
+    [medicines],
+  );
+
+  const manufacturerOptions = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          medicines
+            .map((m) => m.manufacturer?.trim())
+            .filter((v): v is string => Boolean(v)),
+        ),
+      ).sort((a, b) => a.localeCompare(b)),
+    [medicines],
+  );
+
+  const hasActiveFilters = Boolean(
+    search.trim() ||
+      categoryFilter !== "all" ||
+      manufacturerFilter !== "all" ||
+      statusFilter !== "all" ||
+      stockFilter !== "all",
+  );
+
+  function clearFilters() {
+    setSearch("");
+    setCategoryFilter("all");
+    setManufacturerFilter("all");
+    setStatusFilter("all");
+    setStockFilter("all");
+  }
+
+  const filteredMedicines = useMemo(
+    () =>
+      medicines.filter((item) => {
+        if (
+          categoryFilter !== "all" &&
+          (item.category?.trim() ?? "") !== categoryFilter
+        ) {
+          return false;
+        }
+        if (
+          manufacturerFilter !== "all" &&
+          (item.manufacturer?.trim() ?? "") !== manufacturerFilter
+        ) {
+          return false;
+        }
+        const itemStatus = item.status === "inactive" ? "inactive" : "active";
+        if (statusFilter !== "all" && itemStatus !== statusFilter) {
+          return false;
+        }
+        if (stockFilter !== "all") {
+          const qty = stockByMedicine.get(item.id) ?? 0;
+          if (stockFilter === "out_of_stock" && qty !== 0) return false;
+          if (stockFilter === "low_stock" && (qty <= 0 || qty > 10)) return false;
+          if (stockFilter === "in_stock" && qty <= 0) return false;
+        }
+        return true;
+      }),
+    [medicines, categoryFilter, manufacturerFilter, statusFilter, stockFilter, stockByMedicine],
+  );
 
   const activeCount = useMemo(
     () => medicines.filter((item) => item.status !== "inactive").length,
@@ -153,6 +238,43 @@ export default function MedicinesPage() {
   );
 
   const inactiveCount = medicines.length - activeCount;
+
+  const duplicateMatches = useMemo(() => {
+    if (!showForm) return [];
+    const nameNorm = form.name.trim().toLowerCase();
+    const genericNorm = form.genericName.trim().toLowerCase();
+    const barcodeNorm = form.barcode.trim().toLowerCase();
+    if (nameNorm.length < 3 && genericNorm.length < 3 && barcodeNorm.length < 4) {
+      return [];
+    }
+    return medicines
+      .filter((m) => m.id !== editingId)
+      .map((m) => {
+        const mBarcode = (m.barcode ?? "").trim().toLowerCase();
+        const mName = m.name.trim().toLowerCase();
+        const mGeneric = (m.genericName ?? "").trim().toLowerCase();
+        if (barcodeNorm && mBarcode && mBarcode === barcodeNorm) {
+          return { medicine: m, reason: "barcode" as const };
+        }
+        const nameHit = nameNorm.length >= 3 && mName === nameNorm;
+        const genericHit =
+          genericNorm.length >= 3 &&
+          mGeneric.length >= 3 &&
+          mGeneric === genericNorm &&
+          (!form.strength.trim() ||
+            (m.strength ?? "").trim().toLowerCase() ===
+              form.strength.trim().toLowerCase());
+        if (nameHit || genericHit) {
+          return { medicine: m, reason: "name" as const };
+        }
+        return null;
+      })
+      .filter(
+        (entry): entry is { medicine: MedicineRecord; reason: "barcode" | "name" } =>
+          entry !== null,
+      )
+      .slice(0, 3);
+  }, [showForm, medicines, editingId, form.name, form.genericName, form.barcode, form.strength]);
 
   function openAddForm() {
     setEditingId(null);
@@ -411,8 +533,32 @@ export default function MedicinesPage() {
         </article>
       </section>
 
-      {notice && <div className="medicine-notice" role="status">{notice}</div>}
-      {error && <div className="medicine-error" role="alert">{error}</div>}
+      {notice && (
+        <div className="medicine-notice sms-banner-row" role="status">
+          <span>{notice}</span>
+          <button
+            type="button"
+            className="sms-inline-dismiss"
+            onClick={() => setNotice("")}
+            aria-label={tx("dismissMessage")}
+          >
+            <X size={15} />
+          </button>
+        </div>
+      )}
+      {error && !showForm && (
+        <div className="medicine-error sms-banner-row" role="alert">
+          <span>{error}</span>
+          <button
+            type="button"
+            className="sms-inline-dismiss"
+            onClick={() => setError("")}
+            aria-label={tx("dismissMessage")}
+          >
+            <X size={15} />
+          </button>
+        </div>
+      )}
 
       <section className="panel medicine-list-panel">
         <div className="medicine-toolbar">
@@ -432,21 +578,107 @@ export default function MedicinesPage() {
           </div>
         </div>
 
+        <div className="sms-filter-bar">
+          <select
+            aria-label={tx("filterAllCategories")}
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+          >
+            <option value="all">{tx("filterAllCategories")}</option>
+            {categoryOptions.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label={tx("filterAllManufacturers")}
+            value={manufacturerFilter}
+            onChange={(e) => setManufacturerFilter(e.target.value)}
+          >
+            <option value="all">{tx("filterAllManufacturers")}</option>
+            {manufacturerOptions.map((mfg) => (
+              <option key={mfg} value={mfg}>
+                {mfg}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label={tx("filterAllStatuses")}
+            value={statusFilter}
+            onChange={(e) =>
+              setStatusFilter(e.target.value as "all" | "active" | "inactive")
+            }
+          >
+            <option value="all">{tx("filterAllStatuses")}</option>
+            <option value="active">{tx("active")}</option>
+            <option value="inactive">{tx("inactive")}</option>
+          </select>
+
+          <select
+            aria-label={tx("filterAllStock")}
+            value={stockFilter}
+            onChange={(e) =>
+              setStockFilter(
+                e.target.value as
+                  | "all"
+                  | "in_stock"
+                  | "low_stock"
+                  | "out_of_stock",
+              )
+            }
+          >
+            <option value="all">{tx("filterAllStock")}</option>
+            <option value="in_stock">{tx("filterInStock")}</option>
+            <option value="low_stock">{tx("filterLowStock")}</option>
+            <option value="out_of_stock">{tx("filterOutOfStock")}</option>
+          </select>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              className="sms-filter-clear"
+              onClick={clearFilters}
+            >
+              {tx("clearFilters")}
+            </button>
+          )}
+
+          <span className="sms-filter-meta">
+            {tx("filteredCount", {
+              shown: filteredMedicines.length,
+              total: medicines.length,
+            })}
+          </span>
+        </div>
+
         {loading ? (
           <div className="medicine-empty">{tx("loading")}</div>
-        ) : medicines.length === 0 ? (
+        ) : filteredMedicines.length === 0 ? (
           <div className="medicine-empty">
             <div><Pill size={27} /></div>
             <b>{tx("emptyTitle")}</b>
             <p>
-              {search
+              {hasActiveFilters
                 ? tx("emptySearch")
                 : tx("emptyDefault")}
             </p>
-            {canManage && !search && (
-              <button type="button" className="primary-btn" onClick={openAddForm}>
-                <Plus size={16} /> {tx("addFirst")}
+            {hasActiveFilters ? (
+              <button
+                type="button"
+                className="sms-filter-clear"
+                onClick={clearFilters}
+              >
+                {tx("clearFilters")}
               </button>
+            ) : (
+              canManage && (
+                <button type="button" className="primary-btn" onClick={openAddForm}>
+                  <Plus size={16} /> {tx("addFirst")}
+                </button>
+              )
             )}
           </div>
         ) : (
@@ -457,6 +689,7 @@ export default function MedicinesPage() {
                   <th>{tx("colMedicine")}</th>
                   <th>{tx("colManufacturer")}</th>
                   <th>{tx("colCategory")}</th>
+                  <th>{tx("colStock")}</th>
                   <th>{tx("colSku")}</th>
                   <th>{tx("colStatus")}</th>
                   {canManage && <th>{tx("colActions")}</th>}
@@ -464,7 +697,7 @@ export default function MedicinesPage() {
               </thead>
 
               <tbody>
-                {medicines.map((medicine) => (
+                {filteredMedicines.map((medicine) => (
                   <tr key={medicine.id}>
                     <td>
                       <div className="medicine-name-cell">
@@ -499,6 +732,9 @@ export default function MedicinesPage() {
                     </td>
                     <td>{medicine.manufacturer || "—"}</td>
                     <td>{medicine.category || "—"}</td>
+                    <td className="tabular-nums">
+                      {stockByMedicine.get(medicine.id) ?? 0} {tx("unitsShort")}
+                    </td>
                     <td>{medicine.sku || "—"}</td>
                     <td>
                       <span className={`medicine-status ${medicine.status === "inactive" ? "inactive" : "active"}`}>
@@ -565,6 +801,42 @@ export default function MedicinesPage() {
             </div>
 
             <form onSubmit={handleSave}>
+              {duplicateMatches.length > 0 && (
+                <div className="sms-dup-alert" role="status">
+                  <strong>{tx("duplicateWarningTitle")}</strong>
+                  {duplicateMatches.map(({ medicine: match, reason }) => (
+                    <div className="sms-dup-alert-row" key={match.id}>
+                      <span>
+                        <b>{match.name}</b>
+                        {match.strength ? ` ${match.strength}` : ""} ·{" "}
+                        {reason === "barcode"
+                          ? tx("duplicateMatchBarcode")
+                          : tx("duplicateMatchName")}
+                        {match.barcode ? ` (${match.barcode})` : ""}
+                      </span>
+                      <button
+                        type="button"
+                        className="sms-dup-edit-btn"
+                        onClick={() => openEditForm(match)}
+                      >
+                        {tx("editExisting")}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <datalist id="sms-medicine-manufacturers">
+                {manufacturerOptions.map((item) => (
+                  <option key={item} value={item} />
+                ))}
+              </datalist>
+              <datalist id="sms-medicine-categories">
+                {categoryOptions.map((item) => (
+                  <option key={item} value={item} />
+                ))}
+              </datalist>
+
               <div className="medicine-form-grid">
                 <label>
                   {tx("fieldName")}
@@ -588,6 +860,7 @@ export default function MedicinesPage() {
                 <label>
                   {tx("fieldManufacturer")}
                   <input
+                    list="sms-medicine-manufacturers"
                     value={form.manufacturer}
                     onChange={(e) => changeField("manufacturer", e.target.value)}
                     placeholder={tx("phManufacturer")}
@@ -597,6 +870,7 @@ export default function MedicinesPage() {
                 <label>
                   {tx("fieldCategory")}
                   <input
+                    list="sms-medicine-categories"
                     value={form.category}
                     onChange={(e) => changeField("category", e.target.value)}
                     placeholder={tx("phCategory")}
@@ -680,8 +954,14 @@ export default function MedicinesPage() {
                 <label>
                   {tx("fieldHsn")}
                   <input
+                    inputMode="numeric"
                     value={form.hsnCode}
-                    onChange={(e) => changeField("hsnCode", e.target.value)}
+                    onChange={(e) =>
+                      changeField(
+                        "hsnCode",
+                        e.target.value.replace(/\D/g, "").slice(0, 8),
+                      )
+                    }
                     placeholder={tx("phHsn")}
                     maxLength={8}
                   />
@@ -792,7 +1072,7 @@ export default function MedicinesPage() {
                 </label>
               </div>
 
-              {error && <div className="medicine-error">{error}</div>}
+              {error && <div className="medicine-error" role="alert">{error}</div>}
 
               <div className="medicine-form-actions">
                 <button

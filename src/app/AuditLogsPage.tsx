@@ -13,6 +13,7 @@ import { canAccessPage } from "./permissions";
 import { getAuditLogs } from "../database/local/auditService";
 import type { AuditLogRecord } from "../types/domain";
 import { AUDIT_LOGS_DICT } from "../utils/i18nCore";
+import { formatIstDateKey } from "../utils/format";
 import { useModuleT } from "../utils/useAppLang";
 import { logAndLocalizeError } from "../utils/errorLocalization";
 import "./AuditLogsPage.css";
@@ -23,6 +24,10 @@ export default function AuditLogsPage() {
 
   const [logs, setLogs] = useState<AuditLogRecord[]>([]);
   const [search, setSearch] = useState("");
+  const [actionFilter, setActionFilter] = useState("all");
+  const [entityFilter, setEntityFilter] = useState("all");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -61,13 +66,41 @@ export default function AuditLogsPage() {
     };
   }, [loadLogs]);
 
+  const actionOptions = useMemo(
+    () => Array.from(new Set(logs.map((l) => l.action))).sort(),
+    [logs],
+  );
+  const entityOptions = useMemo(
+    () => Array.from(new Set(logs.map((l) => l.entity))).sort(),
+    [logs],
+  );
+
+  const hasActiveFilters = Boolean(
+    search.trim() || actionFilter !== "all" || entityFilter !== "all" || fromDate || toDate,
+  );
+
+  function clearFilters() {
+    setSearch("");
+    setActionFilter("all");
+    setEntityFilter("all");
+    setFromDate("");
+    setToDate("");
+  }
+
   const filteredLogs = useMemo(() => {
     const term = search.trim().toLowerCase();
 
-    if (!term) return logs;
+    return logs.filter((log) => {
+      if (actionFilter !== "all" && log.action !== actionFilter) return false;
+      if (entityFilter !== "all" && log.entity !== entityFilter) return false;
+      if (fromDate || toDate) {
+        const key = formatIstDateKey(new Date(log.createdAt));
+        if (fromDate && key < fromDate) return false;
+        if (toDate && key > toDate) return false;
+      }
+      if (!term) return true;
 
-    return logs.filter((log) =>
-      [
+      return [
         log.description,
         log.entity,
         log.action,
@@ -77,9 +110,9 @@ export default function AuditLogsPage() {
       ]
         .join(" ")
         .toLowerCase()
-        .includes(term)
-    );
-  }, [logs, search]);
+        .includes(term);
+    });
+  }, [logs, search, actionFilter, entityFilter, fromDate, toDate]);
 
   if (!canView) {
     return (
@@ -138,12 +171,66 @@ export default function AuditLogsPage() {
         </div>
 
         <span className="audit-result-count">
-          {tx("recordsCount", { count: filteredLogs.length })}
+          {tx("filteredCount", {
+            shown: filteredLogs.length,
+            total: logs.length,
+          })}
         </span>
       </div>
 
+      <div className="sms-filter-bar">
+        <select
+          aria-label={tx("filterAllActions")}
+          value={actionFilter}
+          onChange={(e) => setActionFilter(e.target.value)}
+        >
+          <option value="all">{tx("filterAllActions")}</option>
+          {actionOptions.map((action) => (
+            <option key={action} value={action}>
+              {action.replaceAll("_", " ")}
+            </option>
+          ))}
+        </select>
+
+        <select
+          aria-label={tx("filterAllEntities")}
+          value={entityFilter}
+          onChange={(e) => setEntityFilter(e.target.value)}
+        >
+          <option value="all">{tx("filterAllEntities")}</option>
+          {entityOptions.map((entity) => (
+            <option key={entity} value={entity}>
+              {entity.replaceAll("_", " ")}
+            </option>
+          ))}
+        </select>
+
+        <input
+          type="date"
+          aria-label={tx("filterFromDate")}
+          value={fromDate}
+          onChange={(e) => setFromDate(e.target.value)}
+        />
+        <input
+          type="date"
+          aria-label={tx("filterToDate")}
+          value={toDate}
+          onChange={(e) => setToDate(e.target.value)}
+        />
+
+        {hasActiveFilters && (
+          <button
+            type="button"
+            className="sms-filter-clear"
+            onClick={clearFilters}
+          >
+            {tx("clearFilters")}
+          </button>
+        )}
+      </div>
+
       {error && (
-        <div className="audit-error">
+        <div className="audit-error" role="alert">
           <AlertCircle size={18} />
           {error}
         </div>
@@ -159,10 +246,19 @@ export default function AuditLogsPage() {
           <Activity size={32} />
           <h3>{tx("emptyTitle")}</h3>
           <p>
-            {search
+            {hasActiveFilters
               ? tx("emptySearch")
               : tx("emptyDefault")}
           </p>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              className="sms-filter-clear"
+              onClick={clearFilters}
+            >
+              {tx("clearFilters")}
+            </button>
+          )}
         </div>
       ) : (
         <div className="audit-list">

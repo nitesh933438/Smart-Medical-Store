@@ -97,25 +97,15 @@
 }
 
 .rec-alert.error {
-  border: 1px solid #f0c0c0;
-  background: rgba(180, 35, 24, 0.08);
-  color: #b42318;
+  border: 1px solid var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .rec-alert.success {
-  border: 1px solid #b9e8da;
-  background: rgba(14, 159, 145, 0.09);
-  color: #0b7a6c;
-}
-
-.dark .rec-alert.error {
-  color: #f8b4b4;
-  border-color: #6b2b2b;
-}
-
-.dark .rec-alert.success {
-  color: #7ee3d2;
-  border-color: #21574e;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
 }
 
 .rec-layout {
@@ -195,24 +185,19 @@
 
 .rec-badge.open,
 .rec-badge.matched {
-  background: rgba(14, 159, 145, 0.12);
-  color: #0b8074;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
 }
 
 .rec-badge.partially_matched {
-  background: rgba(212, 148, 39, 0.14);
-  color: #a96f13;
+  background: var(--warning-soft);
+  color: var(--warning);
 }
 
 .rec-badge.closed,
 .rec-badge.unmatched {
   background: var(--soft);
   color: var(--muted);
-}
-
-.dark .rec-badge.open,
-.dark .rec-badge.matched {
-  color: #6ce0d1;
 }
 
 .rec-workspace {
@@ -257,11 +242,11 @@
 }
 
 .rec-summary-grid strong.good {
-  color: #0b9879;
+  color: var(--success);
 }
 
 .rec-summary-grid strong.warn {
-  color: #d18a24;
+  color: var(--warning);
 }
 
 .rec-import-box {
@@ -348,7 +333,7 @@
 }
 
 .rec-row-actions button.danger {
-  color: #b42318;
+  color: var(--danger);
 }
 
 .rec-match-bar {

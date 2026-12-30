@@ -56,6 +56,20 @@ const money = (paise: number, lang: "en" | "hi" = "en") =>
 const expiryLabel = (month: number, year: number) =>
   `${String(month).padStart(2, "0")}/${year}`;
 
+function isExpired(batch: BatchRecord) {
+  return isBatchExpired(batch);
+}
+
+function isExpiringSoon(batch: BatchRecord) {
+  if (isExpired(batch)) return false;
+
+  const ist = getIstDateParts();
+  const expiry = batch.expiryYear * 12 + batch.expiryMonth;
+  const current = ist.year * 12 + ist.month;
+
+  return expiry <= current + 3;
+}
+
 function createInitialForm() {
   const ist = getIstDateParts();
   return {
@@ -96,6 +110,16 @@ export default function InventoryPage() {
   const [valuation, setValuation] = useState<StockValuationReport | null>(null);
 
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<
+    | "all"
+    | "available"
+    | "expiring_soon"
+    | "expired"
+    | "low_stock"
+    | "out_of_stock"
+    | "recalled"
+    | "quarantined"
+  >("all");
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<BatchRecord | null>(null);
   const [form, setForm] = useState(createInitialForm);
@@ -180,25 +204,48 @@ export default function InventoryPage() {
     [medicines],
   );
 
+  const hasActiveFilters = Boolean(search.trim() || statusFilter !== "all");
+
+  function clearFilters() {
+    setSearch("");
+    setStatusFilter("all");
+  }
+
   const filteredBatches = useMemo(() => {
     const term = search.trim().toLowerCase();
 
     return [...batches]
       .filter((batch) => {
         const medicineName = medicineMap.get(batch.medicineId) || "";
-
-        return (
+        const matchesSearch =
           !term ||
           medicineName.toLowerCase().includes(term) ||
-          batch.batchNumber.toLowerCase().includes(term)
-        );
+          batch.batchNumber.toLowerCase().includes(term);
+        if (!matchesSearch) return false;
+
+        if (statusFilter === "all") return true;
+        if (statusFilter === "recalled") return batch.status === "recalled";
+        if (statusFilter === "quarantined") return batch.status === "quarantined";
+
+        const expired = isExpired(batch);
+        const soon = isExpiringSoon(batch);
+        const isComplianceHeld =
+          batch.status === "recalled" || batch.status === "quarantined";
+
+        if (statusFilter === "expired") return expired;
+        if (statusFilter === "expiring_soon") return !expired && soon;
+        if (statusFilter === "out_of_stock") return batch.quantity === 0;
+        if (statusFilter === "low_stock") {
+          return !expired && !isComplianceHeld && batch.quantity > 0 && batch.quantity <= 10;
+        }
+        return !expired && !soon && !isComplianceHeld && batch.quantity > 0;
       })
       .sort(
         (a, b) =>
           a.expiryYear - b.expiryYear ||
           a.expiryMonth - b.expiryMonth,
       );
-  }, [batches, medicineMap, search]);
+  }, [batches, medicineMap, search, statusFilter]);
 
   async function recordAudit(
     entityId: string,
@@ -489,20 +536,6 @@ export default function InventoryPage() {
     }
   }
 
-  function isExpired(batch: BatchRecord) {
-    return isBatchExpired(batch);
-  }
-
-  function isExpiringSoon(batch: BatchRecord) {
-    if (isExpired(batch)) return false;
-
-    const ist = getIstDateParts();
-    const expiry = batch.expiryYear * 12 + batch.expiryMonth;
-    const current = ist.year * 12 + ist.month;
-
-    return expiry <= current + 3;
-  }
-
   return (
     <div className="inventory-page">
       <section className="inventory-heading">
@@ -536,8 +569,8 @@ export default function InventoryPage() {
         </div>
       </section>
 
-      {error && (
-        <div className="inventory-alert error">
+      {error && !showForm && !adjusting && !confirmDeleteBatch && (
+        <div className="inventory-alert error" role="alert">
           <AlertTriangle size={17} />
           {error}
           <button type="button" onClick={() => setError("")} aria-label={tx("close")}>
@@ -547,7 +580,7 @@ export default function InventoryPage() {
       )}
 
       {notice && (
-        <div className="inventory-alert success">
+        <div className="inventory-alert success" role="status">
           {notice}
           <button type="button" onClick={() => setNotice("")} aria-label={tx("close")}>
             <X size={15} />
@@ -603,6 +636,52 @@ export default function InventoryPage() {
           </div>
         </div>
 
+        <div className="sms-filter-bar">
+          <select
+            aria-label={tx("filterAllBatches")}
+            value={statusFilter}
+            onChange={(e) =>
+              setStatusFilter(
+                e.target.value as
+                  | "all"
+                  | "available"
+                  | "expiring_soon"
+                  | "expired"
+                  | "low_stock"
+                  | "out_of_stock"
+                  | "recalled"
+                  | "quarantined",
+              )
+            }
+          >
+            <option value="all">{tx("filterAllBatches")}</option>
+            <option value="available">{tx("filterAvailable")}</option>
+            <option value="expiring_soon">{tx("filterExpiringSoon")}</option>
+            <option value="expired">{tx("filterExpired")}</option>
+            <option value="low_stock">{tx("filterLowStock")}</option>
+            <option value="out_of_stock">{tx("filterOutOfStock")}</option>
+            <option value="recalled">{tx("filterRecalled")}</option>
+            <option value="quarantined">{tx("filterQuarantined")}</option>
+          </select>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              className="sms-filter-clear"
+              onClick={clearFilters}
+            >
+              {tx("clearFilters")}
+            </button>
+          )}
+
+          <span className="sms-filter-meta">
+            {tx("filteredCount", {
+              shown: filteredBatches.length,
+              total: batches.length,
+            })}
+          </span>
+        </div>
+
         {loading ? (
           <div className="inventory-empty">{tx("loading")}</div>
         ) : filteredBatches.length === 0 ? (
@@ -614,6 +693,15 @@ export default function InventoryPage() {
                 ? tx("addMedicinesFirst")
                 : tx("changeSearch")}
             </p>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                className="sms-filter-clear"
+                onClick={clearFilters}
+              >
+                {tx("clearFilters")}
+              </button>
+            )}
           </div>
         ) : (
           <div className="inventory-table-wrap">
@@ -633,6 +721,8 @@ export default function InventoryPage() {
 
               <tbody>
                 {filteredBatches.map((batch) => {
+                  const recalled = batch.status === "recalled";
+                  const quarantined = batch.status === "quarantined";
                   const expired = isExpired(batch);
                   const soon = isExpiringSoon(batch);
 
@@ -649,16 +739,30 @@ export default function InventoryPage() {
                       <td>
                         <span
                           className={`inventory-badge ${
-                            expired ? "expired" : soon ? "soon" : batch.quantity === 0 ? "empty" : "active"
+                            recalled
+                              ? "expired"
+                              : quarantined
+                                ? "soon"
+                                : expired
+                                  ? "expired"
+                                  : soon
+                                    ? "soon"
+                                    : batch.quantity === 0
+                                      ? "empty"
+                                      : "active"
                           }`}
                         >
-                          {expired
-                            ? tx("statusExpired")
-                            : soon
-                              ? tx("statusSoon")
-                              : batch.quantity === 0
-                                ? tx("statusOut")
-                                : tx("statusAvailable")}
+                          {recalled
+                            ? tx("statusRecalled")
+                            : quarantined
+                              ? tx("statusQuarantined")
+                              : expired
+                                ? tx("statusExpired")
+                                : soon
+                                  ? tx("statusSoon")
+                                  : batch.quantity === 0
+                                    ? tx("statusOut")
+                                    : tx("statusAvailable")}
                         </span>
                       </td>
 
@@ -1118,11 +1222,21 @@ export default function InventoryPage() {
               </button>
             </div>
 
+            {error && (
+              <div className="inventory-alert error" role="alert">
+                <AlertTriangle size={17} />
+                {error}
+              </div>
+            )}
+
             <div className="inventory-form-actions">
               <button
                 type="button"
                 className="inventory-secondary-btn"
-                onClick={() => setConfirmDeleteBatch(null)}
+                onClick={() => {
+                  setError("");
+                  setConfirmDeleteBatch(null);
+                }}
                 disabled={saving}
               >
                 {tx("cancel")}

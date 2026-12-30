@@ -1,5 +1,5 @@
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import {
   Check,
@@ -7,6 +7,7 @@ import {
   Mail,
   Plus,
   RefreshCw,
+  Search,
   ShieldCheck,
   UserMinus,
   Users,
@@ -131,6 +132,11 @@ export default function StaffPage() {
   const [email, setEmail] = useState("");
   const [selectedRole, setSelectedRole] =
     useState<InvitationRole>("cashier");
+  const [staffSearch, setStaffSearch] = useState("");
+  const [roleFilter, setRoleFilter] = useState<"all" | StaffRole>("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "suspended">("all");
+  const [pendingSuspendMember, setPendingSuspendMember] =
+    useState<StaffMember | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
@@ -442,6 +448,30 @@ export default function StaffPage() {
     }
   }
 
+  const hasStaffFilters = Boolean(
+    staffSearch.trim() || roleFilter !== "all" || statusFilter !== "all",
+  );
+
+  function clearStaffFilters() {
+    setStaffSearch("");
+    setRoleFilter("all");
+    setStatusFilter("all");
+  }
+
+  const filteredMembers = useMemo(() => {
+    const q = staffSearch.trim().toLowerCase();
+    return members.filter((member) => {
+      if (roleFilter !== "all" && member.role !== roleFilter) return false;
+      if (statusFilter !== "all" && member.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        (member.name || "").toLowerCase().includes(q) ||
+        (member.email || "").toLowerCase().includes(q) ||
+        member.role.toLowerCase().includes(q)
+      );
+    });
+  }, [members, staffSearch, roleFilter, statusFilter]);
+
   if (!canView) {
     return (
       <section className="panel staff-access-denied">
@@ -473,16 +503,36 @@ export default function StaffPage() {
       </div>
 
       {error && (
-        <div className="staff-alert error">
-          <X size={17} />
-          {error}
+        <div className="staff-alert error sms-banner-row" role="alert">
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <X size={17} />
+            {error}
+          </span>
+          <button
+            type="button"
+            className="sms-inline-dismiss"
+            onClick={() => setError("")}
+            aria-label={tx("dismissMessage")}
+          >
+            <X size={15} />
+          </button>
         </div>
       )}
 
       {message && (
-        <div className="staff-alert success">
-          <Check size={17} />
-          {message}
+        <div className="staff-alert success sms-banner-row" role="status">
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <Check size={17} />
+            {message}
+          </span>
+          <button
+            type="button"
+            className="sms-inline-dismiss"
+            onClick={() => setMessage("")}
+            aria-label={tx("dismissMessage")}
+          >
+            <X size={15} />
+          </button>
         </div>
       )}
 
@@ -652,16 +702,85 @@ export default function StaffPage() {
             <h2>{tx("teamTitle")}</h2>
             <p>{tx("teamSub")}</p>
           </div>
-          <span className="staff-count">{members.length}</span>
+          <span className="staff-count">{filteredMembers.length}</span>
+        </div>
+
+        <div className="sms-filter-bar">
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 6, flex: "1 1 200px" }}>
+            <Search size={15} aria-hidden="true" />
+            <input
+              type="search"
+              aria-label={tx("searchStaffPlaceholder")}
+              value={staffSearch}
+              onChange={(e) => setStaffSearch(e.target.value)}
+              placeholder={tx("searchStaffPlaceholder")}
+              style={{ width: "100%" }}
+            />
+          </div>
+
+          <select
+            aria-label={tx("filterAllRoles")}
+            value={roleFilter}
+            onChange={(e) => setRoleFilter(e.target.value as "all" | StaffRole)}
+          >
+            <option value="all">{tx("filterAllRoles")}</option>
+            {(["owner", ...roles] as StaffRole[]).map((r) => (
+              <option key={r} value={r}>
+                {roleLabels[r] ?? r}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label={tx("filterAllStatuses")}
+            value={statusFilter}
+            onChange={(e) =>
+              setStatusFilter(e.target.value as "all" | "active" | "suspended")
+            }
+          >
+            <option value="all">{tx("filterAllStatuses")}</option>
+            <option value="active">{tx("statusActive")}</option>
+            <option value="suspended">{tx("statusSuspended")}</option>
+          </select>
+
+          {hasStaffFilters && (
+            <button
+              type="button"
+              className="sms-filter-clear"
+              onClick={clearStaffFilters}
+            >
+              {tx("clearFilters")}
+            </button>
+          )}
+
+          <span className="sms-filter-meta">
+            {tx("filteredCount", {
+              shown: filteredMembers.length,
+              total: members.length,
+            })}
+          </span>
         </div>
 
         {loading ? (
           <div className="staff-empty">{tx("loadingStaff")}</div>
-        ) : members.length === 0 ? (
+        ) : filteredMembers.length === 0 ? (
           <div className="staff-empty">
             <Users size={26} />
-            <b>{tx("noStaff")}</b>
-            <span>{tx("inviteFirstHint")}</span>
+            <b>{hasStaffFilters ? tx("noMatchingStaff") : tx("noStaff")}</b>
+            <span>
+              {hasStaffFilters
+                ? tx("adjustStaffFiltersHint")
+                : tx("inviteFirstHint")}
+            </span>
+            {hasStaffFilters && (
+              <button
+                type="button"
+                className="sms-filter-clear"
+                onClick={clearStaffFilters}
+              >
+                {tx("clearFilters")}
+              </button>
+            )}
           </div>
         ) : (
           <div className="staff-table-wrap">
@@ -676,7 +795,7 @@ export default function StaffPage() {
               </thead>
 
               <tbody>
-                {members.map((member) => (
+                {filteredMembers.map((member) => (
                   <tr key={member.userId}>
                     <td>
                       <div className="staff-identity">
@@ -745,7 +864,13 @@ export default function StaffPage() {
                                 ? tx("cannotSuspendSelfTitle")
                                 : undefined
                           }
-                          onClick={() => void handleStatusChange(member)}
+                          onClick={() => {
+                            if (member.status === "active") {
+                              setPendingSuspendMember(member);
+                            } else {
+                              void handleStatusChange(member);
+                            }
+                          }}
                         >
                           <UserMinus size={15} />
                           {member.status === "active"
@@ -820,6 +945,34 @@ export default function StaffPage() {
         onConfirm={() => {
           if (pendingCancelInvitation) {
             void handleCancelInvitation(pendingCancelInvitation);
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingSuspendMember)}
+        title={tx("confirmSuspendTitle")}
+        message={
+          pendingSuspendMember
+            ? tx("confirmSuspendMessage", {
+                name:
+                  pendingSuspendMember.name ||
+                  pendingSuspendMember.email ||
+                  tx("staffMemberFallback"),
+              })
+            : ""
+        }
+        confirmLabel={tx("suspend")}
+        tone="danger"
+        busy={Boolean(busyAction)}
+        onCancel={() => {
+          if (!busyAction) setPendingSuspendMember(null);
+        }}
+        onConfirm={() => {
+          const target = pendingSuspendMember;
+          setPendingSuspendMember(null);
+          if (target) {
+            void handleStatusChange(target);
           }
         }}
       />

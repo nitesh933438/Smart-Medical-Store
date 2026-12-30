@@ -18,7 +18,7 @@ export default defineConfig({
       manifest: {
         id: "/",
         name: "Smart Medical Store",
-        short_name: "Smart Medical",
+        short_name: "Smart Med",
         description:
           "Offline-first pharmacy management, billing, inventory, accounting, and compliance workspace.",
         start_url: "/",
@@ -117,6 +117,7 @@ export default defineConfig({
           "vendor-firebase-firestore": ["firebase/firestore"],
           "vendor-dexie": ["dexie"],
           "vendor-icons": ["lucide-react"],
+          "vendor-pdf": ["jspdf"],
         },
       },
     },
@@ -133,6 +134,7 @@ export default defineConfig({
       "firebase/auth",
       "firebase/firestore",
       "lucide-react",
+      "jspdf",
     ],
   },
   server: { host: "0.0.0.0", port: 3000, allowedHosts: true },

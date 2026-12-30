@@ -196,6 +196,7 @@ export default function AccountingPage() {
   const [journalAccountFilter, setJournalAccountFilter] = useState("");
   const [journalStartDate, setJournalStartDate] = useState("");
   const [journalEndDate, setJournalEndDate] = useState("");
+  const [journalSearch, setJournalSearch] = useState("");
 
   // Create Account Modal
   const [showCreateAcc, setShowCreateAcc] = useState(false);
@@ -311,7 +312,30 @@ export default function AccountingPage() {
     });
   }, [accounts, groupFilter, coaSearch]);
 
+  const hasCoaFilters = Boolean(coaSearch.trim() || groupFilter !== "all");
+  const hasJournalFilters = Boolean(
+    journalSearch.trim() ||
+      journalStatusFilter !== "all" ||
+      journalAccountFilter ||
+      journalStartDate ||
+      journalEndDate,
+  );
+
+  function clearCoaFilters() {
+    setCoaSearch("");
+    setGroupFilter("all");
+  }
+
+  function clearJournalFilters() {
+    setJournalSearch("");
+    setJournalStatusFilter("all");
+    setJournalAccountFilter("");
+    setJournalStartDate("");
+    setJournalEndDate("");
+  }
+
   const filteredJournals = useMemo(() => {
+    const q = journalSearch.trim().toLowerCase();
     return journals.filter((entry) => {
       if (journalStatusFilter !== "all" && entry.status !== journalStatusFilter) {
         return false;
@@ -324,10 +348,18 @@ export default function AccountingPage() {
       ) {
         return false;
       }
+      if (q) {
+        const match =
+          entry.entryNumber.toLowerCase().includes(q) ||
+          (entry.referenceNumber ?? "").toLowerCase().includes(q) ||
+          entry.narration.toLowerCase().includes(q);
+        if (!match) return false;
+      }
       return true;
     });
   }, [
     journals,
+    journalSearch,
     journalStatusFilter,
     journalAccountFilter,
     journalStartDate,
@@ -829,6 +861,21 @@ export default function AccountingPage() {
                 <option value="income">{tx("groupIncome")}</option>
                 <option value="expense">{tx("groupExpenses")}</option>
               </select>
+              {hasCoaFilters && (
+                <button
+                  type="button"
+                  className="sms-filter-clear"
+                  onClick={clearCoaFilters}
+                >
+                  {tx("clearFilters")}
+                </button>
+              )}
+              <span className="sms-filter-meta">
+                {tx("filteredCount", {
+                  shown: filteredAccounts.length,
+                  total: accounts.length,
+                })}
+              </span>
             </div>
 
             {canEditCoa && (
@@ -930,6 +977,13 @@ export default function AccountingPage() {
         <section className="acc-panel">
           <div className="acc-toolbar">
             <div className="acc-filter-row">
+              <input
+                type="search"
+                aria-label={tx("searchJournalsPlaceholder")}
+                value={journalSearch}
+                onChange={(e) => setJournalSearch(e.target.value)}
+                placeholder={tx("searchJournalsPlaceholder")}
+              />
               <select
                 aria-label={tx("filterAllStatuses")}
                 value={journalStatusFilter}
@@ -968,6 +1022,23 @@ export default function AccountingPage() {
                 value={journalEndDate}
                 onChange={(e) => setJournalEndDate(e.target.value)}
               />
+
+              {hasJournalFilters && (
+                <button
+                  type="button"
+                  className="sms-filter-clear"
+                  onClick={clearJournalFilters}
+                >
+                  {tx("clearFilters")}
+                </button>
+              )}
+
+              <span className="sms-filter-meta">
+                {tx("filteredCount", {
+                  shown: filteredJournals.length,
+                  total: journals.length,
+                })}
+              </span>
             </div>
           </div>
 
@@ -976,6 +1047,15 @@ export default function AccountingPage() {
               <BookOpenCheck size={28} />
               <strong>{tx("noJournalsTitle")}</strong>
               <p>{tx("noJournalsDesc")}</p>
+              {hasJournalFilters && (
+                <button
+                  type="button"
+                  className="sms-filter-clear"
+                  onClick={clearJournalFilters}
+                >
+                  {tx("clearFilters")}
+                </button>
+              )}
             </div>
           ) : (
             <div className="acc-journal-list">

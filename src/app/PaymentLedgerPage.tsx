@@ -127,6 +127,9 @@ export default function PaymentLedgerPage() {
   const [transactionDate, setTransactionDate] = useState(today());
   const [notes, setNotes] = useState("");
   const [search, setSearch] = useState("");
+  const [partyFilter, setPartyFilter] = useState<"all" | "customer" | "supplier">("all");
+  const [methodFilter, setMethodFilter] = useState<"all" | PaymentMethod>("all");
+  const [entryTypeFilter, setEntryTypeFilter] = useState("all");
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -135,13 +138,41 @@ export default function PaymentLedgerPage() {
 
   const parties = partyType === "customer" ? customers : suppliers;
 
+  const entryTypeOptions = useMemo(
+    () => Array.from(new Set(ledger.map((e) => e.entryType))).sort(),
+    [ledger],
+  );
+
+  const hasActiveFilters = Boolean(
+    search.trim() ||
+      partyFilter !== "all" ||
+      methodFilter !== "all" ||
+      entryTypeFilter !== "all",
+  );
+
+  function clearFilters() {
+    setSearch("");
+    setPartyFilter("all");
+    setMethodFilter("all");
+    setEntryTypeFilter("all");
+  }
+
   const filteredLedger = useMemo(() => {
     const query = search.trim().toLowerCase();
 
-    if (!query) return ledger;
+    return ledger.filter((entry) => {
+      if (partyFilter !== "all" && entry.partyType !== partyFilter) {
+        return false;
+      }
+      if (methodFilter !== "all" && entry.paymentMethod !== methodFilter) {
+        return false;
+      }
+      if (entryTypeFilter !== "all" && entry.entryType !== entryTypeFilter) {
+        return false;
+      }
+      if (!query) return true;
 
-    return ledger.filter(
-      (entry) =>
+      return (
         entry.partyName.toLowerCase().includes(query) ||
         getEntryLabel(entry, tx).toLowerCase().includes(query) ||
         (entry.referenceNumber ?? "").toLowerCase().includes(query) ||
@@ -149,9 +180,10 @@ export default function PaymentLedgerPage() {
         getPaymentMethodLabel(entry.paymentMethod, tx)
           .toLowerCase()
           .includes(query) ||
-        entry.transactionDate.includes(query),
-    );
-  }, [ledger, search, tx]);
+        entry.transactionDate.includes(query)
+      );
+    });
+  }, [ledger, search, partyFilter, methodFilter, entryTypeFilter, tx]);
 
   const loadData = useCallback(async () => {
     if (!tenantId) {
@@ -328,8 +360,16 @@ export default function PaymentLedgerPage() {
         </button>
       </div>
 
-      {error && <div className="rl-alert rl-alert-error">{error}</div>}
-      {success && <div className="rl-alert rl-alert-success">{success}</div>}
+      {error && (
+        <div className="rl-alert rl-alert-error" role="alert">
+          {error}
+        </div>
+      )}
+      {success && (
+        <div className="rl-alert rl-alert-success" role="status">
+          {success}
+        </div>
+      )}
 
       <div className="rl-stat-grid">
         <div className="rl-stat-card">
@@ -592,6 +632,7 @@ export default function PaymentLedgerPage() {
               <Search size={16} />
 
               <input
+                aria-label={tx("searchPlaceholder")}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder={tx("searchPlaceholder")}
@@ -599,10 +640,81 @@ export default function PaymentLedgerPage() {
             </label>
           </div>
 
+          <div className="sms-filter-bar">
+            {canViewSuppliers && (
+              <select
+                aria-label={tx("filterAllParties")}
+                value={partyFilter}
+                onChange={(e) =>
+                  setPartyFilter(e.target.value as "all" | "customer" | "supplier")
+                }
+              >
+                <option value="all">{tx("filterAllParties")}</option>
+                <option value="customer">{tx("filterCustomerOnly")}</option>
+                <option value="supplier">{tx("filterSupplierOnly")}</option>
+              </select>
+            )}
+
+            <select
+              aria-label={tx("filterAllMethods")}
+              value={methodFilter}
+              onChange={(e) => setMethodFilter(e.target.value as "all" | PaymentMethod)}
+            >
+              <option value="all">{tx("filterAllMethods")}</option>
+              <option value="cash">{tx("methodCash")}</option>
+              <option value="upi">{tx("methodUpi")}</option>
+              <option value="card">{tx("methodCard")}</option>
+              <option value="bank_transfer">{tx("methodBankTransfer")}</option>
+              <option value="credit">{tx("methodCredit")}</option>
+              <option value="other">{tx("methodOther")}</option>
+            </select>
+
+            <select
+              aria-label={tx("filterAllTypes")}
+              value={entryTypeFilter}
+              onChange={(e) => setEntryTypeFilter(e.target.value)}
+            >
+              <option value="all">{tx("filterAllTypes")}</option>
+              {entryTypeOptions.map((type) => (
+                <option key={type} value={type}>
+                  {type.replaceAll("_", " ")}
+                </option>
+              ))}
+            </select>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                className="sms-filter-clear"
+                onClick={clearFilters}
+              >
+                {tx("clearFilters")}
+              </button>
+            )}
+
+            <span className="sms-filter-meta">
+              {tx("filteredCount", {
+                shown: filteredLedger.length,
+                total: ledger.length,
+              })}
+            </span>
+          </div>
+
           {loading ? (
             <div className="rl-empty">{tx("loading")}</div>
           ) : filteredLedger.length === 0 ? (
-            <div className="rl-empty">{tx("empty")}</div>
+            <div className="rl-empty">
+              <p>{tx("empty")}</p>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  className="sms-filter-clear"
+                  onClick={clearFilters}
+                >
+                  {tx("clearFilters")}
+                </button>
+              )}
+            </div>
           ) : (
             <div className="rl-table-wrap">
               <table className="rl-table">

@@ -265,6 +265,50 @@ export const APP_SHELL_DICT = {
     en: "Loading platform console…",
     hi: "प्लेटफ़ॉर्म कंसोल लोड हो रहा है…",
   },
+  navGroupDashboard: {
+    en: "Dashboard",
+    hi: "डैशबोर्ड",
+  },
+  navGroupBilling: {
+    en: "New Sale / Billing",
+    hi: "नई बिक्री / बिलिंग",
+  },
+  navGroupMedicinesStock: {
+    en: "Medicines & Stock",
+    hi: "दवाइयाँ और स्टॉक",
+  },
+  navGroupPurchaseSuppliers: {
+    en: "Purchase & Suppliers",
+    hi: "खरीद और सप्लायर",
+  },
+  navGroupCustomers: {
+    en: "Customers",
+    hi: "ग्राहक",
+  },
+  navGroupPaymentsExpenses: {
+    en: "Payments & Expenses",
+    hi: "भुगतान और खर्च",
+  },
+  navGroupReports: {
+    en: "Reports",
+    hi: "रिपोर्ट",
+  },
+  navGroupSettingsBackup: {
+    en: "Settings & Backup",
+    hi: "सेटिंग्स और बैकअप",
+  },
+  navGroupAdvanced: {
+    en: "Advanced",
+    hi: "एडवांस टूल्स",
+  },
+  sidebarCollapse: {
+    en: "Collapse sidebar",
+    hi: "साइडबार छोटा करें",
+  },
+  sidebarExpand: {
+    en: "Expand sidebar",
+    hi: "साइडबार बड़ा करें",
+  },
 } as const satisfies BilingualDict;
 
 export const AUTH_GATE_DICT = {
@@ -480,16 +524,16 @@ export const ACCESS_GATE_DICT = {
     hi: "अपने स्टोर स्वामी द्वारा साझा की गई Store ID और Invitation ID दर्ज करें।",
   },
   storeIdLabel: {
-    en: "Store ID",
-    hi: "स्टोर आईडी",
+    en: "Store ID *",
+    hi: "स्टोर आईडी *",
   },
   storeIdPlaceholder: {
     en: "Enter Store ID",
     hi: "स्टोर आईडी दर्ज करें",
   },
   invitationIdLabel: {
-    en: "Invitation ID",
-    hi: "आमंत्रण आईडी",
+    en: "Invitation ID *",
+    hi: "आमंत्रण आईडी *",
   },
   invitationIdPlaceholder: {
     en: "Enter Invitation ID",
@@ -639,6 +683,56 @@ export const SETTINGS_DICT = {
   autoLock30: { en: "30 minutes", hi: "30 मिनट" },
   autoLock60: { en: "60 minutes", hi: "60 मिनट" },
   autoLock0: { en: "Disabled", hi: "बंद" },
+  brandingTitle: {
+    en: "Bill Branding (Logo, Signature & Footer)",
+    hi: "बिल ब्रांडिंग (लोगो, हस्ताक्षर और फुटर)",
+  },
+  brandingSub: {
+    en: "Add your medical logo, owner signature, and a custom note. Automatically applied to every A4/Thermal bill and PDF.",
+    hi: "अपना मेडिकल लोगो, हस्ताक्षर और कस्टम नोट जोड़ें। हर A4/थर्मल बिल और PDF में अपने-आप जुड़ जाएगा।",
+  },
+  logoLabel: { en: "Medical Store Logo", hi: "मेडिकल स्टोर लोगो" },
+  uploadLogo: { en: "Upload logo", hi: "लोगो अपलोड करें" },
+  removeLogo: { en: "Remove logo", hi: "लोगो हटाएँ" },
+  noLogoHint: {
+    en: "No logo added yet (PNG, JPG or WebP, max 5 MB).",
+    hi: "अभी कोई लोगो नहीं जोड़ा गया (PNG, JPG या WebP, अधिकतम 5 MB)।",
+  },
+  signatureLabel: { en: "Owner / Authorised Signature", hi: "स्वामी / अधिकृत हस्ताक्षर" },
+  drawSignatureTab: { en: "Draw signature", hi: "हस्ताक्षर बनाएँ" },
+  uploadSignatureBtn: { en: "Upload image", hi: "इमेज अपलोड करें" },
+  clearPad: { en: "Clear", hi: "साफ़ करें" },
+  applySignature: { en: "Use signature", hi: "हस्ताक्षर लगाएँ" },
+  removeSignature: { en: "Remove signature", hi: "हस्ताक्षर हटाएँ" },
+  signaturePadHint: {
+    en: "Sign inside the box using mouse, stylus, or finger.",
+    hi: "माउस, स्टाइलस या उंगली से बॉक्स के अंदर हस्ताक्षर करें।",
+  },
+  footerNoteLabel: {
+    en: "Custom Bill Footer / Note",
+    hi: "कस्टम बिल फुटर / नोट",
+  },
+  footerNotePlaceholder: {
+    en: "e.g. Thank you for visiting! Please check medicines before leaving.",
+    hi: "जैसे: आने के लिए धन्यवाद! कृपया दवाइयाँ जाँचकर ले जाएँ।",
+  },
+  livePreviewTitle: { en: "Live Bill Header Preview", hi: "बिल हेडर लाइव पूर्वावलोकन" },
+  livePreviewSub: {
+    en: "Updates automatically on every A4 invoice, Thermal receipt, and PDF download.",
+    hi: "हर A4 बिल, थर्मल रसीद और PDF डाउनलोड में अपने-आप लागू होता है।",
+  },
+  localBrandingNote: {
+    en: "Store name, owner name, phone, email, GSTIN and address sync securely to the cloud across devices. Logo, signature and bill footer note are saved on this device and embedded offline into every PDF and HTML bill.",
+    hi: "स्टोर का नाम, स्वामी का नाम, फ़ोन, ईमेल, GSTIN और पता सभी डिवाइस पर क्लाउड में सुरक्षित सिंक होते हैं। लोगो, हस्ताक्षर और बिल नोट इस डिवाइस पर सेव होकर ऑफ़लाइन भी हर PDF और HTML बिल में जुड़ते हैं।",
+  },
+  brandingErrSaveLocal: {
+    en: "Could not save logo/signature in browser storage (image may be too large).",
+    hi: "लोगो/हस्ताक्षर ब्राउज़र में सेव नहीं हो सके (इमेज बहुत बड़ी हो सकती है)।",
+  },
+  brandingNoticeApplied: {
+    en: "Signature ready — click Save Settings to apply it across all bills.",
+    hi: "हस्ताक्षर तैयार है — सभी बिलों पर लगाने के लिए सेटिंग्स सेव करें पर क्लिक करें।",
+  },
 } as const satisfies BilingualDict;
 
 export const SUPER_ADMIN_DICT = {
