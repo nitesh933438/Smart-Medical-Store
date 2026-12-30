@@ -7,6 +7,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { AlertTriangle } from "lucide-react";
 
 import {
   createUserWithEmailAndPassword,
@@ -32,7 +33,9 @@ import {
 } from "../database/local/serviceAccess";
 import {
   APP_LANG_CHANGE_EVENT,
+  applyLangToDocument,
   readAppLang,
+  saveAppLang,
   t,
   type AppLang,
 } from "../utils/i18n";
@@ -72,6 +75,7 @@ import { logAndLocalizeError } from "../utils/errorLocalization";
 import { lazyWithRetry } from "../utils/lazyWithRetry";
 import { sanitizeImageDataUrl } from "../utils/storeBranding";
 import "./AuthGate.css";
+import { GateUtilityControls } from "./GateUtilityControls";
 import { SessionLockScreen } from "./SessionLockScreen";
 
 const AccessGate = lazyWithRetry(() => import("./AccessGate"));
@@ -88,7 +92,9 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState(false);
@@ -111,6 +117,10 @@ export default function AuthGate({ children }: { children: ReactNode }) {
       translateDict(AUTH_GATE_DICT, key, lang, vars),
     [lang],
   );
+
+  useEffect(() => {
+    applyLangToDocument(lang);
+  }, [lang]);
 
   useEffect(() => {
     const handleLang = (event: Event) => {
@@ -494,6 +504,23 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     setMode(nextMode);
     setMessage("");
     setError(false);
+    setPassword("");
+    setConfirmPassword("");
+    setShowPassword(false);
+    setShowConfirmPassword(false);
+    if (
+      typeof window !== "undefined" &&
+      typeof window.scrollTo === "function" &&
+      window.scrollY > 0
+    ) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }
+
+  function handleToggleLang() {
+    const nextLang: AppLang = lang === "en" ? "hi" : "en";
+    saveAppLang(nextLang);
+    applyLangToDocument(nextLang);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -502,13 +529,23 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
     setBusy(true);
     setMessage("");
+    setError(false);
 
     try {
       const normalizedEmail = email.trim().toLowerCase();
+      if (!/^\S+@\S+\.\S+$/.test(normalizedEmail)) {
+        throw new Error(tx("errInvalidEmailInput"));
+      }
 
       if (mode === "signup") {
         if (name.trim().length < 2) {
           throw new Error(t("authErrFullName", lang));
+        }
+        if (password.length < 6) {
+          throw new Error(t("authErrWeakPassword", lang));
+        }
+        if (password !== confirmPassword) {
+          throw new Error(tx("errPasswordMismatch"));
         }
 
         const credential = await createUserWithEmailAndPassword(
@@ -543,6 +580,8 @@ export default function AuthGate({ children }: { children: ReactNode }) {
         "auth/invalid-credential": t("authErrInvalidCredential", lang),
         "auth/weak-password": t("authErrWeakPassword", lang),
         "auth/user-not-found": t("authErrUserNotFound", lang),
+        "auth/user-disabled": tx("errUserDisabled"),
+        "auth/operation-not-allowed": tx("errOperationNotAllowed"),
         "auth/too-many-requests": t("authErrTooManyRequests", lang),
         "auth/network-request-failed": t("authErrNetwork", lang),
       };
@@ -567,6 +606,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
     setBusy(true);
     setMessage("");
+    setError(false);
 
     try {
       const provider = new GoogleAuthProvider();
@@ -581,6 +621,8 @@ export default function AuthGate({ children }: { children: ReactNode }) {
         "auth/unauthorized-domain": t("authErrUnauthorizedDomain", lang),
         "auth/account-exists-with-different-credential":
           t("authErrDifferentCredential", lang),
+        "auth/user-disabled": tx("errUserDisabled"),
+        "auth/operation-not-allowed": tx("errOperationNotAllowed"),
         "auth/network-request-failed": t("authErrNetwork", lang),
       };
 
@@ -601,7 +643,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
   if (checking) {
     return (
-      <div className="auth-loading">
+      <div className="auth-loading" role="status" aria-live="polite">
         <div className="auth-spinner" />
         <span>{t("authSecuringWorkspace", lang)}</span>
       </div>
@@ -610,8 +652,18 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
   if (!firebaseConfigured || !auth) {
     return (
-      <div className="auth-loading">
-        {tx("errFirebaseMissing")}
+      <div className="sms-gate-page">
+        <div className="sms-gate-card is-narrow" role="alert">
+          <div className="sms-gate-topbar is-end">
+            <GateUtilityControls lang={lang} />
+          </div>
+          <div className="sms-gate-badge tone-danger" aria-hidden="true">
+            <AlertTriangle size={24} />
+          </div>
+          <h2>{tx("firebaseMissingTitle")}</h2>
+          <p>{tx("errFirebaseMissing")}</p>
+          <p className="sms-gate-helper">{tx("firebaseMissingHint")}</p>
+        </div>
       </div>
     );
   }
@@ -664,7 +716,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
       >
         <Suspense
           fallback={
-            <div className="auth-loading">
+            <div className="auth-loading" role="status" aria-live="polite">
               <div className="auth-spinner" />
               <span>{t("gateVerifyingAccess", lang)}</span>
             </div>
@@ -715,8 +767,10 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
   return (
     <main className="auth-page">
-      <div className="auth-glow auth-glow-one" />
-      <div className="auth-glow auth-glow-two" />
+      <div className="auth-bg-decor" aria-hidden="true">
+        <div className="auth-glow auth-glow-one" />
+        <div className="auth-glow auth-glow-two" />
+      </div>
 
       <section className="auth-layout">
         <aside className="auth-visual">
@@ -761,28 +815,48 @@ export default function AuthGate({ children }: { children: ReactNode }) {
           <div className="auth-panel-top">
             <span className="auth-mobile-brand">✚ {t("brandName", lang)}</span>
 
-            <div className="auth-theme-picker" aria-label={tx("ariaThemeSelection")}>
-              {(["light", "dark", "system"] as Theme[]).map((item) => {
-                const themeLabel =
-                  item === "light"
-                    ? t("themeLight", lang)
-                    : item === "dark"
-                      ? t("themeDark", lang)
-                      : t("themeSystem", lang);
-                return (
-                  <button
-                    key={item}
-                    type="button"
-                    className={theme === item ? "selected" : ""}
-                    onClick={() => setTheme(item)}
-                    aria-pressed={theme === item}
-                    title={tx("themeOptionTitle", { theme: themeLabel })}
-                  >
-                    {item === "light" ? "☀" : item === "dark" ? "☾" : "◐"}
-                    <span>{themeLabel}</span>
-                  </button>
-                );
-              })}
+            <div className="auth-panel-controls">
+              <button
+                type="button"
+                className="auth-lang-btn"
+                onClick={handleToggleLang}
+                aria-label={
+                  lang === "en"
+                    ? "Switch language to Hindi"
+                    : "भाषा अंग्रेजी में बदलें"
+                }
+                title={
+                  lang === "en"
+                    ? "Switch language to Hindi"
+                    : "भाषा अंग्रेजी में बदलें"
+                }
+              >
+                {lang === "en" ? "हिं" : "EN"}
+              </button>
+
+              <div className="auth-theme-picker" aria-label={tx("ariaThemeSelection")}>
+                {(["light", "dark", "system"] as Theme[]).map((item) => {
+                  const themeLabel =
+                    item === "light"
+                      ? t("themeLight", lang)
+                      : item === "dark"
+                        ? t("themeDark", lang)
+                        : t("themeSystem", lang);
+                  return (
+                    <button
+                      key={item}
+                      type="button"
+                      className={theme === item ? "selected" : ""}
+                      onClick={() => setTheme(item)}
+                      aria-pressed={theme === item}
+                      title={tx("themeOptionTitle", { theme: themeLabel })}
+                    >
+                      {item === "light" ? "☀" : item === "dark" ? "☾" : "◐"}
+                      <span>{themeLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
@@ -854,6 +928,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
                     onChange={(e) => setName(e.target.value)}
                     autoComplete="name"
                     minLength={2}
+                    maxLength={100}
                     required
                   />
                 </label>
@@ -863,10 +938,14 @@ export default function AuthGate({ children }: { children: ReactNode }) {
                 {t("authEmailLabel", lang)}
                 <input
                   type="email"
-                  placeholder="you@example.com"
+                  inputMode="email"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  placeholder={tx("placeholderEmail")}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   autoComplete="email"
+                  maxLength={150}
                   required
                 />
               </label>
@@ -895,6 +974,8 @@ export default function AuthGate({ children }: { children: ReactNode }) {
                       onChange={(e) => setPassword(e.target.value)}
                       autoComplete={mode === "login" ? "current-password" : "new-password"}
                       minLength={6}
+                      maxLength={128}
+                      aria-describedby={mode === "signup" ? "auth-password-hint" : undefined}
                       required
                     />
                     <button
@@ -910,11 +991,50 @@ export default function AuthGate({ children }: { children: ReactNode }) {
                       {showPassword ? tx("hide") : tx("show")}
                     </button>
                   </div>
+                  {mode === "signup" && (
+                    <span id="auth-password-hint" className="auth-hint">
+                      {tx("passwordHintSignup")}
+                    </span>
+                  )}
+                </label>
+              )}
+
+              {mode === "signup" && (
+                <label>
+                  {tx("confirmPasswordLabel")}
+                  <div className="auth-password-wrap">
+                    <input
+                      type={showConfirmPassword ? "text" : "password"}
+                      placeholder={tx("placeholderConfirmPassword")}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      autoComplete="new-password"
+                      minLength={6}
+                      maxLength={128}
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="auth-eye"
+                      onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                      aria-label={
+                        showConfirmPassword
+                          ? tx("ariaHidePassword")
+                          : tx("ariaShowPassword")
+                      }
+                    >
+                      {showConfirmPassword ? tx("hide") : tx("show")}
+                    </button>
+                  </div>
                 </label>
               )}
 
               {message && (
-                <div className={`auth-message ${error ? "is-error" : "is-success"}`}>
+                <div
+                  className={`auth-message ${error ? "is-error" : "is-success"}`}
+                  role={error ? "alert" : "status"}
+                  aria-live="polite"
+                >
                   {message}
                 </div>
               )}
@@ -963,7 +1083,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
             </div>
 
             <div className="auth-security">
-              <span>♧</span>
+              <span aria-hidden="true">✓</span>
               {tx("protectedByFirebase")}
             </div>
           </div>

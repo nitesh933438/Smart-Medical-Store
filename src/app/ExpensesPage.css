@@ -347,15 +347,24 @@
   z-index: 1000;
   display: grid;
   place-items: center;
-  padding: 18px;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   background: #10212f85;
   backdrop-filter: blur(5px);
 }
 
 .expense-modal {
   width: min(100%, 620px);
+  margin: auto;
   max-height: 90vh;
+  max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
   padding: 25px;
   border-radius: 17px;
   background: var(--surface, #fff);

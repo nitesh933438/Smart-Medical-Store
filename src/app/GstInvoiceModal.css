@@ -5,7 +5,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   background: rgba(15, 23, 42, 0.56);
 }
 
@@ -13,7 +17,9 @@
   display: flex;
   flex-direction: column;
   width: min(940px, 100%);
+  margin: auto;
   max-height: 92dvh;
+  max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   overflow: hidden;
   border: 1px solid var(--border-color, #dfe6eb);
   border-radius: 16px;
@@ -84,6 +90,8 @@
   padding: 24px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
   background: #f1f5f9;
   color: #172b3a;
 }
@@ -441,7 +449,12 @@ html.dark .gst-modal-body,
 
 @media (max-width: 640px) {
   .gst-modal-backdrop {
-    padding: 8px;
+    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+      max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  }
+
+  .gst-modal {
+    max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   }
 
   .gst-modal-bar {

@@ -153,6 +153,14 @@
   border: 1px solid var(--border, #e3e8ed);
   border-radius: 14px;
   background: var(--card, #fff);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.dashboard-expiry-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--line-strong, #c2cfde);
+  box-shadow: var(--shadow-md);
 }
 
 .dashboard-expiry-icon {
@@ -214,6 +222,14 @@
   border: 1px solid var(--border, #e3e8ed);
   border-radius: 14px;
   background: var(--card, #fff);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.dashboard-payment-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent-border, #b8e4dc);
+  box-shadow: var(--shadow-md);
 }
 
 .dashboard-payment-heading {

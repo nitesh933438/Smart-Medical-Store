@@ -356,7 +356,15 @@ export function AppFooter({
               className="app-footer-btn app-footer-top-btn"
               aria-label={t("footerBackToTop", lang)}
               title={t("footerBackToTop", lang)}
-              onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+              onClick={() => {
+                const reduced =
+                  typeof window.matchMedia === "function" &&
+                  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+                window.scrollTo({
+                  top: 0,
+                  behavior: reduced ? "auto" : "smooth",
+                });
+              }}
             >
               <ArrowUp size={14} aria-hidden="true" />
               <span>{t("footerBackToTop", lang)}</span>

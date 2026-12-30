@@ -1,5 +1,12 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
-import { LockKeyhole, LogOut, ShieldCheck, WifiOff } from "lucide-react";
+import {
+  Eye,
+  EyeOff,
+  LockKeyhole,
+  LogOut,
+  ShieldCheck,
+  WifiOff,
+} from "lucide-react";
 import {
   EmailAuthProvider,
   GoogleAuthProvider,
@@ -11,6 +18,7 @@ import {
 import { t, type AppLang } from "../utils/i18n";
 import { AUTH_GATE_DICT } from "../utils/i18nShellAdmin";
 import { translateDict } from "../utils/useAppLang";
+import { GateUtilityControls } from "./GateUtilityControls";
 import { useAccessibleDialog } from "./useAccessibleDialog";
 
 export interface SessionLockSignOutPromptProps {
@@ -51,6 +59,7 @@ export function SessionLockScreen({
   const titleId = useId();
   const descId = useId();
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [offline, setOffline] = useState<boolean>(isDeviceOffline);
@@ -71,6 +80,7 @@ export function SessionLockScreen({
     open: true,
     disabled: true, // Prevent Escape from bypassing the lock screen.
     onClose: () => {},
+    lockScroll: false,
   });
 
   const hasPasswordProvider = user.providerData.some(
@@ -162,20 +172,11 @@ export function SessionLockScreen({
         aria-labelledby={titleId}
         aria-describedby={descId}
       >
-        <div
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            width: 48,
-            height: 48,
-            borderRadius: 12,
-            background: "var(--soft)",
-            color: "var(--accent)",
-            marginBottom: 12,
-          }}
-          aria-hidden="true"
-        >
+        <div className="sms-gate-topbar is-end">
+          <GateUtilityControls lang={lang} disabled={busy} />
+        </div>
+
+        <div className="sms-gate-badge tone-accent" aria-hidden="true">
           <LockKeyhole size={24} />
         </div>
 
@@ -256,16 +257,31 @@ export function SessionLockScreen({
           >
             <label className="sms-gate-label">
               {t("sessionLockPasswordLabel", lang)}
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={t("sessionLockPasswordPlaceholder", lang)}
-                autoComplete="current-password"
-                required
-                disabled={busy}
-                className="sms-gate-input"
-              />
+              <div className="sms-password-wrap">
+                <input
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={t("sessionLockPasswordPlaceholder", lang)}
+                  autoComplete="current-password"
+                  required
+                  disabled={busy}
+                  className="sms-gate-input"
+                />
+                <button
+                  type="button"
+                  className="sms-password-toggle"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  disabled={busy}
+                  aria-label={translateDict(
+                    AUTH_GATE_DICT,
+                    showPassword ? "ariaHidePassword" : "ariaShowPassword",
+                    lang,
+                  )}
+                >
+                  {showPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                </button>
+              </div>
             </label>
             <button type="submit" className="sms-btn-primary" disabled={busy}>
               {busy ? t("pleaseWait", lang) : t("sessionLockUnlock", lang)}

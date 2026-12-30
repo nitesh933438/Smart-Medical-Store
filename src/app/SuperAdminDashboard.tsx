@@ -3,6 +3,7 @@ import {
   Activity,
   AlertCircle,
   ArrowRight,
+  ArrowUp,
   Building2,
   Check,
   CheckCircle2,
@@ -376,6 +377,12 @@ export default function SuperAdminDashboard() {
     setGlobalThemePreference(next);
   }, []);
 
+  const handleCycleTheme = useCallback(() => {
+    const order: ThemePreference[] = ["light", "dark", "system"];
+    const next = order[(order.indexOf(themePreference) + 1) % order.length];
+    handleThemeChange(next);
+  }, [themePreference, handleThemeChange]);
+
   const handleToggleLang = useCallback(() => {
     const next: AppLang = lang === "en" ? "hi" : "en";
     saveAppLang(next);
@@ -387,10 +394,16 @@ export default function SuperAdminDashboard() {
     setSection(next);
     setDrawerOpen(false);
     setActionError("");
+    const reduced =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const behavior: ScrollBehavior = reduced ? "auto" : "smooth";
     if (scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTo({ top: 0, behavior: "smooth" });
-    } else if (typeof window !== "undefined") {
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      scrollContainerRef.current.scrollTo({ top: 0, behavior });
+    }
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior });
     }
   }, []);
 
@@ -1285,8 +1298,10 @@ export default function SuperAdminDashboard() {
             </button>
 
             <div className="sa-breadcrumb">
-              <span>{labels.platform}</span>
-              <span aria-hidden="true">/</span>
+              <span className="sa-breadcrumb-root">
+                <span>{labels.platform}</span>
+                <span aria-hidden="true">/</span>
+              </span>
               <strong>{sectionTitle}</strong>
             </div>
           </div>
@@ -1300,7 +1315,10 @@ export default function SuperAdminDashboard() {
               title={lang === "en" ? tx("ariaSwitchToHi") : tx("ariaSwitchToEn")}
             >
               <Languages size={15} aria-hidden="true" />
-              <span>{lang === "en" ? "हिंदी" : "EN"}</span>
+              <span className="sa-lang-full">{lang === "en" ? "हिंदी" : "EN"}</span>
+              <span className="sa-lang-short" aria-hidden="true">
+                {lang === "en" ? "हिं" : "EN"}
+              </span>
             </button>
 
             <div
@@ -1331,10 +1349,41 @@ export default function SuperAdminDashboard() {
 
             <button
               type="button"
+              className="sa-theme-cycle-btn"
+              onClick={handleCycleTheme}
+              aria-label={tx("themeOptionTitle", {
+                theme:
+                  themePreference === "light"
+                    ? tx("themeLight")
+                    : themePreference === "dark"
+                      ? tx("themeDark")
+                      : tx("themeSystem"),
+              })}
+              title={tx("themeOptionTitle", {
+                theme:
+                  themePreference === "light"
+                    ? tx("themeLight")
+                    : themePreference === "dark"
+                      ? tx("themeDark")
+                      : tx("themeSystem"),
+              })}
+            >
+              {themePreference === "light" ? (
+                <Sun size={16} aria-hidden="true" />
+              ) : themePreference === "dark" ? (
+                <Moon size={16} aria-hidden="true" />
+              ) : (
+                <Monitor size={16} aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
               className="sa-refresh"
               onClick={() => void loadData()}
               disabled={refreshing || Boolean(processingId)}
               aria-label={labels.refresh}
+              title={labels.refresh}
             >
               <RefreshCw
                 size={15}
@@ -1973,7 +2022,7 @@ export default function SuperAdminDashboard() {
                       <p>{tx("prefsSub")}</p>
                     </div>
                   </div>
-                  <div className="sa-modal-body" style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                  <div className="sa-prefs-actions">
                     <button
                       type="button"
                       className={`sa-btn${themePreference === "light" ? " primary" : ""}`}
@@ -2012,11 +2061,35 @@ export default function SuperAdminDashboard() {
             )}
 
             <footer className="sa-footer">
-              <span>© {new Date().getFullYear()} Smart Medical Store · v0.1.0</span>
-              <span>
-                {labels.tagline} ·{" "}
-                {lang === "hi" ? "डेवलपर: नितेश कुमार" : "Developed by Nitesh Kumar"}
-              </span>
+              <div className="sa-footer-meta">
+                <span>© {new Date().getFullYear()} Smart Medical Store · v0.1.0</span>
+                <span aria-hidden="true">·</span>
+                <span>{labels.tagline}</span>
+                <span aria-hidden="true">·</span>
+                <strong className="sa-footer-creator">
+                  {lang === "hi" ? "डेवलपर: नितेश कुमार" : "Developed by Nitesh Kumar"}
+                </strong>
+              </div>
+              <button
+                type="button"
+                className="sa-btn sa-footer-top-btn"
+                onClick={() => {
+                  const reduced =
+                    typeof window !== "undefined" &&
+                    typeof window.matchMedia === "function" &&
+                    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+                  const behavior: ScrollBehavior = reduced ? "auto" : "smooth";
+                  if (scrollContainerRef.current) {
+                    scrollContainerRef.current.scrollTo({ top: 0, behavior });
+                  }
+                  if (typeof window !== "undefined") {
+                    window.scrollTo({ top: 0, behavior });
+                  }
+                }}
+              >
+                <ArrowUp size={14} aria-hidden="true" />
+                <span>{lang === "hi" ? "ऊपर जाएँ" : "Back to top"}</span>
+              </button>
             </footer>
           </div>
         </main>

@@ -51,6 +51,10 @@ export const STORE_REG_DICT = {
     en: "Submit your store details for platform administrator approval.",
     hi: "प्लेटफ़ॉर्म व्यवस्थापक की स्वीकृति के लिए अपने स्टोर का विवरण जमा करें।",
   },
+  signedInAs: {
+    en: "Verified account: {email}",
+    hi: "सत्यापित खाता: {email}",
+  },
   storeName: { en: "Medical store name *", hi: "मेडिकल स्टोर का नाम *" },
   ownerName: { en: "Owner full name *", hi: "मालिक का पूरा नाम *" },
   ownerEmail: { en: "Owner email *", hi: "मालिक का ईमेल *" },
@@ -59,6 +63,58 @@ export const STORE_REG_DICT = {
   city: { en: "City *", hi: "शहर *" },
   state: { en: "State *", hi: "राज्य *" },
   postalCode: { en: "PIN code *", hi: "पिन कोड *" },
+  phStoreName: {
+    en: "e.g. Aastha Medical Store",
+    hi: "जैसे: आस्था मेडिकल स्टोर",
+  },
+  phOwnerName: {
+    en: "e.g. Rajesh Sharma",
+    hi: "जैसे: राजेश शर्मा",
+  },
+  phPhone: {
+    en: "e.g. +91 98765 43210",
+    hi: "जैसे: +91 98765 43210",
+  },
+  phAddress: {
+    en: "Shop no., street, area or landmark",
+    hi: "दुकान नं., गली, क्षेत्र या नज़दीकी स्थान",
+  },
+  phCity: {
+    en: "e.g. Jaipur",
+    hi: "जैसे: जयपुर",
+  },
+  phState: {
+    en: "e.g. Rajasthan",
+    hi: "जैसे: राजस्थान",
+  },
+  phPostalCode: {
+    en: "6-digit PIN code",
+    hi: "6 अंकों का पिन कोड",
+  },
+  errStoreNameShort: {
+    en: "Please enter your medical store name (at least 2 characters).",
+    hi: "कृपया मेडिकल स्टोर का नाम (कम से कम 2 अक्षर) दर्ज करें।",
+  },
+  errOwnerNameShort: {
+    en: "Please enter the owner's full name (at least 2 characters).",
+    hi: "कृपया मालिक का पूरा नाम (कम से कम 2 अक्षर) दर्ज करें।",
+  },
+  errPhoneInvalid: {
+    en: "Please enter a valid mobile number (at least 10 digits).",
+    hi: "कृपया कम से कम 10 अंकों का मान्य मोबाइल नंबर दर्ज करें।",
+  },
+  errAddressShort: {
+    en: "Please enter the complete store address (at least 5 characters).",
+    hi: "कृपया स्टोर का पूरा पता (कम से कम 5 अक्षर) दर्ज करें।",
+  },
+  errCityState: {
+    en: "Please enter valid city and state names.",
+    hi: "कृपया मान्य शहर और राज्य का नाम दर्ज करें।",
+  },
+  errPostalCode: {
+    en: "Please enter a valid 6-digit PIN code.",
+    hi: "कृपया 6 अंकों का मान्य पिन कोड दर्ज करें।",
+  },
   submitting: { en: "Submitting...", hi: "जमा हो रहा है..." },
   submit: { en: "Submit store registration", hi: "स्टोर पंजीकरण जमा करें" },
   alreadyInvited: {

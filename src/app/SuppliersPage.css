@@ -315,16 +315,24 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   background: rgba(12, 24, 36, 0.58);
   backdrop-filter: blur(5px);
 }
 
 .supplier-modal {
   width: min(720px, 100%);
+  margin: auto;
   max-height: min(90vh, 850px);
+  max-height: min(calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom)), 850px);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
   padding: 23px;
   border: 1px solid var(--border-color, #e6ebf0);
   border-radius: 17px;

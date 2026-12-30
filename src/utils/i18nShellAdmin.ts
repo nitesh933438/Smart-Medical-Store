@@ -312,9 +312,17 @@ export const APP_SHELL_DICT = {
 } as const satisfies BilingualDict;
 
 export const AUTH_GATE_DICT = {
+  firebaseMissingTitle: {
+    en: "Firebase Setup Required",
+    hi: "Firebase सेटअप आवश्यक है",
+  },
   errFirebaseMissing: {
     en: "Firebase configuration is missing. Check your .env.local file.",
     hi: "Firebase कॉन्फ़िगरेशन उपलब्ध नहीं है। अपनी .env.local फ़ाइल जांचें।",
+  },
+  firebaseMissingHint: {
+    en: "Add your Firebase web configuration keys to .env.local and restart the app.",
+    hi: "अपनी Firebase वेब कॉन्फ़िगरेशन कुंजियाँ .env.local में जोड़ें और ऐप पुनः चलाएँ।",
   },
   fallbackAccountName: {
     en: "Account",
@@ -364,6 +372,10 @@ export const AUTH_GATE_DICT = {
     en: "Theme selection",
     hi: "थीम चयन",
   },
+  ariaGateUtility: {
+    en: "Language and theme controls",
+    hi: "भाषा और थीम नियंत्रण",
+  },
   themeOptionTitle: {
     en: "{theme} theme",
     hi: "{theme} थीम",
@@ -400,9 +412,41 @@ export const AUTH_GATE_DICT = {
     en: "Enter your full name",
     hi: "अपना पूरा नाम दर्ज करें",
   },
+  placeholderEmail: {
+    en: "you@example.com",
+    hi: "you@example.com",
+  },
   placeholderPassword: {
     en: "Enter your password",
     hi: "अपना पासवर्ड दर्ज करें",
+  },
+  confirmPasswordLabel: {
+    en: "Confirm password",
+    hi: "पासवर्ड की पुष्टि करें",
+  },
+  placeholderConfirmPassword: {
+    en: "Re-enter your password",
+    hi: "अपना पासवर्ड दोबारा दर्ज करें",
+  },
+  passwordHintSignup: {
+    en: "Minimum 6 characters required.",
+    hi: "कम से कम 6 अक्षरों का पासवर्ड आवश्यक है।",
+  },
+  errPasswordMismatch: {
+    en: "Passwords do not match. Please check and try again.",
+    hi: "दोनों पासवर्ड मेल नहीं खा रहे हैं। कृपया जांचें और पुनः प्रयास करें।",
+  },
+  errUserDisabled: {
+    en: "This account has been disabled. Contact support or your store owner.",
+    hi: "यह खाता अक्षम कर दिया गया है। सहायता या स्टोर मालिक से संपर्क करें।",
+  },
+  errOperationNotAllowed: {
+    en: "This sign-in method is currently disabled in Firebase.",
+    hi: "यह साइन-इन विधि वर्तमान में Firebase में अक्षम है।",
+  },
+  errInvalidEmailInput: {
+    en: "Please enter a valid email address.",
+    hi: "कृपया एक मान्य ईमेल पता दर्ज करें।",
   },
   ariaHidePassword: {
     en: "Hide password",
@@ -495,9 +539,17 @@ export const ACCESS_GATE_DICT = {
     en: "My Store",
     hi: "मेरा स्टोर",
   },
+  signedInAs: {
+    en: "Signed in as {email}",
+    hi: "साइन-इन खाता: {email}",
+  },
   verifyEmailBody: {
     en: "Before registering a store or accepting a staff invitation, please verify {email}.",
     hi: "स्टोर पंजीकृत करने या स्टाफ आमंत्रण स्वीकार करने से पहले कृपया {email} सत्यापित करें।",
+  },
+  verifyEmailSteps: {
+    en: "Open the verification email (check your Spam folder too), tap the link, and press Continue below.",
+    hi: "सत्यापन ईमेल खोलें (स्पैम फ़ोल्डर भी जांचें), लिंक पर क्लिक करें और नीचे जारी रखें दबाएं।",
   },
   checking: {
     en: "Checking...",
@@ -522,6 +574,10 @@ export const ACCESS_GATE_DICT = {
   joinSubtitle: {
     en: "Enter the Store ID and Invitation ID shared by your Store Owner.",
     hi: "अपने स्टोर स्वामी द्वारा साझा की गई Store ID और Invitation ID दर्ज करें।",
+  },
+  joinEmailReminder: {
+    en: "Invitation will be matched with: {email}",
+    hi: "आमंत्रण इस ईमेल से मिलाया जाएगा: {email}",
   },
   storeIdLabel: {
     en: "Store ID *",
@@ -551,13 +607,25 @@ export const ACCESS_GATE_DICT = {
     en: "Your store registration request has been submitted and is waiting for administrator review. Access will unlock automatically once approved.",
     hi: "आपका स्टोर पंजीकरण अनुरोध जमा कर दिया गया है और प्रशासक की समीक्षा की प्रतीक्षा में है। स्वीकृति मिलते ही एक्सेस स्वतः चालू हो जाएगा।",
   },
+  pendingNextStep: {
+    en: "You can keep this tab open or click Check again below to refresh your approval status.",
+    hi: "आप इस टैब को खुला रख सकते हैं या नीचे 'पुनः जांचें' पर क्लिक कर सकते हैं।",
+  },
   rejectedBody: {
     en: "Your store registration request was not approved. Please contact the platform administrator if you believe this is an error.",
     hi: "आपका स्टोर पंजीकरण अनुरोध स्वीकृत नहीं किया गया। यदि आपको लगता है कि यह त्रुटि है, तो कृपया प्लेटफ़ॉर्म व्यवस्थापक से संपर्क करें।",
   },
+  rejectedNextStep: {
+    en: "You can sign out and switch to another verified account at any time.",
+    hi: "आप किसी भी समय साइन आउट करके दूसरे सत्यापित खाते में स्विच कर सकते हैं।",
+  },
   suspendedBody: {
     en: "Your store account or staff membership is currently suspended. Please contact your store owner or platform administrator.",
     hi: "आपका स्टोर खाता या स्टाफ सदस्यता वर्तमान में निलंबित है। कृपया अपने स्टोर स्वामी या प्लेटफ़ॉर्म व्यवस्थापक से संपर्क करें।",
+  },
+  suspendedNextStep: {
+    en: "Once your store owner or platform admin reactivates access, sign in again to resume work.",
+    hi: "जब आपका स्टोर स्वामी या एडमिन एक्सेस बहाल कर दे, तो कार्य जारी रखने के लिए पुनः साइन इन करें।",
   },
   pendingStorePrefix: {
     en: " (pending)",

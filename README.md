@@ -25,14 +25,14 @@
 | Area | Highlights |
 | --- | --- |
 | **Access & Onboarding** | Store registration, email verification, Super Admin approval workflow, Email/Password & Google sign-in, password reset, and isolated multi-tenant store workspaces. |
-| **Dashboard & Workspace** | Overview dashboard with quick actions, live connectivity & sync status panel, responsive mobile drawer, collapsible desktop sidebar, and role-aware navigation hubs. |
+| **Dashboard & Workspace** | Overview dashboard with adaptive bento KPI cards, quick actions, live connectivity & sync status panel, pinned-utility scrollable sidebar, collapsible desktop drawer, tablet/mobile navigation, header custom profile photo upload, and role-aware workspace footer (`AppFooter`) with Privacy & Terms dialogs. |
 | **Catalog & Inventory** | Medicines master, HSN/GST metadata, batch tracking with **FEFO** selection, expiry warnings, quarantine/recall alerts, and barcode lookup support. |
 | **Billing & Returns** | Fast POS sales (thermal & A4 PDF/HTML invoices with custom logo, signature & footer note), purchases with GST supply-type detection, sales returns, purchase returns, customer receipts, supplier payments, and payment ledger. |
 | **Double-Entry Accounting** | 29-account Indian pharmacy Chart of Accounts, automated journal posting across operational workflows, immutable posted journals with safe reversals, and ledger integrity verifier (`verifyLedgerIntegrity`). |
 | **Reports & Reconciliation** | 20 financial & operational reports, cash & bank reconciliation, period closing locks, and append-only audit trail. |
 | **Pharmacy Compliance** | Drug licences, prescription records, Rule 65 register, GST summaries, credit/debit notes, and **online-authorized** Schedule `H`/`H1`/`X` dispensing. |
 | **Backup & Restore (v5)** | SHA-256 tamper-verified backup covering **27 Dexie stores** plus paginated cloud snapshot export/restore safeguards. |
-| **Theme, Language & PWA** | Unified **Light / Dark / System** themes, full **English / Hindi (`EN` / `हिं`)** bilingual interface, safe-area responsive design (`320px` to wide desktop), keyboard accessibility, lazy route splitting, and installable shell-only PWA across Android, iOS/iPadOS, Windows, and macOS. |
+| **Theme, Language & PWA** | Unified **Light / Dark / System** themes, full **English / Hindi (`EN` / `हिं`)** bilingual interface, safe-area responsive design (`320px` phones to `1440px+` desktops), reduced-motion animations, keyboard accessibility, lazy route splitting, and installable shell-only PWA across Android, iOS/iPadOS, Windows, and macOS. |
 
 ---
 

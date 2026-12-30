@@ -11,6 +11,8 @@ export interface UseAccessibleDialogOptions {
   inertBackground?: boolean;
   /** Move initial focus inside the container when opened. Defaults to true. */
   initialFocus?: boolean;
+  /** Lock document body scrolling while open. Defaults to true. */
+  lockScroll?: boolean;
 }
 
 const FOCUSABLE_SELECTOR = [
@@ -130,10 +132,50 @@ function collectBackgroundSiblings(container: HTMLElement): Element[] {
   return targets;
 }
 
+function acquireBodyScrollLock(): () => void {
+  if (typeof document === "undefined") {
+    return () => {};
+  }
+
+  const body = document.body;
+  const count = Number(body.dataset.smsScrollLocks ?? "0") + 1;
+  if (count === 1) {
+    body.dataset.smsPrevOverflow = body.style.overflow;
+    body.dataset.smsPrevPaddingRight = body.style.paddingRight;
+    if (typeof window !== "undefined") {
+      const docEl = document.documentElement;
+      const scrollbarWidth = Math.max(0, window.innerWidth - docEl.clientWidth);
+      if (scrollbarWidth > 0 && docEl.scrollHeight > docEl.clientHeight) {
+        const computedPr = parseFloat(window.getComputedStyle(body).paddingRight) || 0;
+        body.style.paddingRight = `${computedPr + scrollbarWidth}px`;
+      }
+    }
+  }
+  body.dataset.smsScrollLocks = String(count);
+  body.style.overflow = "hidden";
+
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const nextCount = Math.max(0, Number(body.dataset.smsScrollLocks ?? "1") - 1);
+    if (nextCount === 0) {
+      body.style.overflow = body.dataset.smsPrevOverflow ?? "";
+      body.style.paddingRight = body.dataset.smsPrevPaddingRight ?? "";
+      delete body.dataset.smsScrollLocks;
+      delete body.dataset.smsPrevOverflow;
+      delete body.dataset.smsPrevPaddingRight;
+    } else {
+      body.dataset.smsScrollLocks = String(nextCount);
+    }
+  };
+}
+
 /**
  * Provides Escape dismissal (when not disabled/busy), Tab/Shift+Tab focus
  * trapping over dynamically rendered focusable descendants, background `inert`
- * + `aria-hidden` isolation, initial focus entry, and focus restoration.
+ * + `aria-hidden` isolation, initial focus entry, focus restoration, and
+ * ref-counted background scroll locking.
  *
  * Uses a stack so stacked dialogs do not fight over Escape or Tab trapping.
  */
@@ -145,6 +187,7 @@ export function useAccessibleDialog<T extends HTMLElement = HTMLElement>({
   trapFocus = true,
   inertBackground = true,
   initialFocus = true,
+  lockScroll = true,
 }: UseAccessibleDialogOptions): RefObject<T | null> {
   const containerRef = useRef<T | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -170,6 +213,8 @@ export function useAccessibleDialog<T extends HTMLElement = HTMLElement>({
         : null);
 
     if (!node) return;
+
+    const releaseScrollLock = lockScroll ? acquireBodyScrollLock() : null;
 
     activeDialogStack.push(node);
 
@@ -251,6 +296,8 @@ export function useAccessibleDialog<T extends HTMLElement = HTMLElement>({
         node.removeAttribute("tabindex");
       }
 
+      releaseScrollLock?.();
+
       const restoreTarget =
         restoreFocusRefLatest.current?.current ?? previousFocusRef.current;
       if (
@@ -261,7 +308,7 @@ export function useAccessibleDialog<T extends HTMLElement = HTMLElement>({
         restoreTarget.focus({ preventScroll: true });
       }
     };
-  }, [open, trapFocus, inertBackground, initialFocus]);
+  }, [open, trapFocus, inertBackground, initialFocus, lockScroll]);
 
   return containerRef;
 }

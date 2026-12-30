@@ -6,6 +6,15 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import {
+  AlertTriangle,
+  Clock3,
+  MailCheck,
+  ShieldAlert,
+  ShieldCheck,
+  UserPlus,
+  XCircle,
+} from "lucide-react";
 
 import type { User } from "firebase/auth";
 import { sendEmailVerification, signOut } from "firebase/auth";
@@ -34,6 +43,7 @@ import {
   formatSignOutRecoveryMessage,
   type SignOutPromptState,
 } from "./signOutRecovery";
+import { GateUtilityControls } from "./GateUtilityControls";
 import StoreRegistrationForm from "./StoreRegistrationForm";
 
 type AccessState =
@@ -548,7 +558,7 @@ export default function AccessGate({
 
   if (state.status === "loading") {
     return renderGate(
-      <div className="auth-loading">
+      <div className="auth-loading" role="status" aria-live="polite">
         <div className="auth-spinner" />
         <span>{t("gateVerifyingAccess", lang)}</span>
       </div>
@@ -598,19 +608,28 @@ export default function AccessGate({
             >
               <span aria-hidden="true">←</span> {t("backToSignIn", lang)}
             </button>
+            <GateUtilityControls lang={lang} disabled={verifyBusy} />
           </div>
+
+          <div className="sms-gate-badge tone-accent" aria-hidden="true">
+            <MailCheck size={24} />
+          </div>
+
           <h2>{t("gateVerifyEmailTitle", lang)}</h2>
           <p>
             {tx("verifyEmailBody", { email: user.email ?? "" })}
           </p>
+          <p className="sms-gate-helper">{tx("verifyEmailSteps")}</p>
+
           {verifyNotice && (
-            <div className="sms-banner tone-info" role="status">
+            <div className="sms-banner tone-info" role="status" style={{ textAlign: "left" }}>
               <div className="sms-banner-body">
                 <div className="sms-banner-text">{verifyNotice}</div>
               </div>
             </div>
           )}
-          <div style={{ display: "grid", gap: 10, marginTop: 18 }}>
+
+          <div className="sms-gate-actions">
             <button
               type="button"
               className="sms-btn-primary"
@@ -645,7 +664,7 @@ export default function AccessGate({
     if (joinMode) {
       return renderGate(
         <div className="sms-gate-page">
-          <div className="sms-gate-card is-narrow" style={{ textAlign: "left" }}>
+          <div className="sms-gate-card is-narrow is-left">
             <div className="sms-gate-topbar">
               <button
                 type="button"
@@ -653,18 +672,41 @@ export default function AccessGate({
                 onClick={() => {
                   setJoinMode(false);
                   setJoinError("");
+                  if (
+                    typeof window !== "undefined" &&
+                    typeof window.scrollTo === "function" &&
+                    window.scrollY > 0
+                  ) {
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }
                 }}
                 disabled={joining}
               >
                 <span aria-hidden="true">←</span> {tx("backToRegistration")}
               </button>
+              <GateUtilityControls lang={lang} disabled={joining} />
             </div>
-            <h2>{tx("joinTitle")}</h2>
-            <p>{tx("joinSubtitle")}</p>
+
+            <div className="sms-gate-header-row">
+              <div className="sms-gate-badge tone-accent" aria-hidden="true">
+                <UserPlus size={22} />
+              </div>
+              <div>
+                <h2>{tx("joinTitle")}</h2>
+                <p>{tx("joinSubtitle")}</p>
+              </div>
+            </div>
+
+            {user.email && (
+              <div className="sms-gate-account-chip">
+                <ShieldCheck size={14} aria-hidden="true" />
+                <span>{tx("joinEmailReminder", { email: user.email })}</span>
+              </div>
+            )}
 
             <form
               onSubmit={handleJoinStore}
-              style={{ display: "grid", gap: 15, marginTop: 18 }}
+              style={{ display: "grid", gap: 15, marginTop: 14 }}
             >
               <label className="sms-gate-label">
                 {tx("storeIdLabel")}
@@ -672,6 +714,9 @@ export default function AccessGate({
                   value={storeId}
                   onChange={(event) => setStoreId(event.target.value)}
                   placeholder={tx("storeIdPlaceholder")}
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  maxLength={120}
                   required
                   disabled={joining}
                   className="sms-gate-input"
@@ -684,6 +729,9 @@ export default function AccessGate({
                   value={invitationId}
                   onChange={(event) => setInvitationId(event.target.value)}
                   placeholder={tx("invitationIdPlaceholder")}
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  maxLength={120}
                   required
                   disabled={joining}
                   className="sms-gate-input"
@@ -708,6 +756,13 @@ export default function AccessGate({
                 onClick={() => {
                   setJoinMode(false);
                   setJoinError("");
+                  if (
+                    typeof window !== "undefined" &&
+                    typeof window.scrollTo === "function" &&
+                    window.scrollY > 0
+                  ) {
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }
                 }}
                 disabled={joining}
               >
@@ -738,6 +793,13 @@ export default function AccessGate({
         onJoinExisting={() => {
           setJoinMode(true);
           setJoinError("");
+          if (
+            typeof window !== "undefined" &&
+            typeof window.scrollTo === "function" &&
+            window.scrollY > 0
+          ) {
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }
         }}
       />
     );
@@ -755,10 +817,26 @@ export default function AccessGate({
             >
               <span aria-hidden="true">←</span> {t("backToSignIn", lang)}
             </button>
+            <GateUtilityControls lang={lang} />
           </div>
+
+          <div className="sms-gate-badge tone-warning" aria-hidden="true">
+            <Clock3 size={24} />
+          </div>
+
           <h2>{t("gatePendingTitle", lang)}</h2>
           <p>{tx("pendingBody")}</p>
-          <div style={{ display: "grid", gap: 10 }}>
+
+          {user.email && (
+            <div className="sms-gate-account-chip is-center">
+              <ShieldCheck size={14} aria-hidden="true" />
+              <span>{tx("signedInAs", { email: user.email })}</span>
+            </div>
+          )}
+
+          <p className="sms-gate-helper">{tx("pendingNextStep")}</p>
+
+          <div className="sms-gate-actions">
             <button
               type="button"
               className="sms-btn-primary"
@@ -791,16 +869,34 @@ export default function AccessGate({
             >
               <span aria-hidden="true">←</span> {t("backToSignIn", lang)}
             </button>
+            <GateUtilityControls lang={lang} />
           </div>
+
+          <div className="sms-gate-badge tone-danger" aria-hidden="true">
+            <XCircle size={24} />
+          </div>
+
           <h2>{t("gateRejectedTitle", lang)}</h2>
           <p>{tx("rejectedBody")}</p>
-          <button
-            type="button"
-            className="sms-btn-secondary"
-            onClick={handleSignOut}
-          >
-            {t("switchAccount", lang)}
-          </button>
+
+          {user.email && (
+            <div className="sms-gate-account-chip is-center">
+              <ShieldCheck size={14} aria-hidden="true" />
+              <span>{tx("signedInAs", { email: user.email })}</span>
+            </div>
+          )}
+
+          <p className="sms-gate-helper">{tx("rejectedNextStep")}</p>
+
+          <div className="sms-gate-actions">
+            <button
+              type="button"
+              className="sms-btn-secondary"
+              onClick={handleSignOut}
+            >
+              {t("switchAccount", lang)}
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -818,16 +914,34 @@ export default function AccessGate({
             >
               <span aria-hidden="true">←</span> {t("backToSignIn", lang)}
             </button>
+            <GateUtilityControls lang={lang} />
           </div>
+
+          <div className="sms-gate-badge tone-danger" aria-hidden="true">
+            <ShieldAlert size={24} />
+          </div>
+
           <h2>{t("gateSuspendedTitle", lang)}</h2>
           <p>{tx("suspendedBody")}</p>
-          <button
-            type="button"
-            className="sms-btn-secondary"
-            onClick={handleSignOut}
-          >
-            {t("switchAccount", lang)}
-          </button>
+
+          {user.email && (
+            <div className="sms-gate-account-chip is-center">
+              <ShieldCheck size={14} aria-hidden="true" />
+              <span>{tx("signedInAs", { email: user.email })}</span>
+            </div>
+          )}
+
+          <p className="sms-gate-helper">{tx("suspendedNextStep")}</p>
+
+          <div className="sms-gate-actions">
+            <button
+              type="button"
+              className="sms-btn-secondary"
+              onClick={handleSignOut}
+            >
+              {t("switchAccount", lang)}
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -845,10 +959,17 @@ export default function AccessGate({
             >
               <span aria-hidden="true">←</span> {t("backToSignIn", lang)}
             </button>
+            <GateUtilityControls lang={lang} />
           </div>
+
+          <div className="sms-gate-badge tone-danger" aria-hidden="true">
+            <AlertTriangle size={24} />
+          </div>
+
           <h2>{t("gateErrorTitle", lang)}</h2>
           <p>{state.message}</p>
-          <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
+
+          <div className="sms-gate-actions is-row">
             <button
               type="button"
               className="sms-btn-primary"

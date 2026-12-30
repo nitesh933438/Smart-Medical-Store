@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from "react";
 import type { User } from "firebase/auth";
+import { Building2, ShieldCheck } from "lucide-react";
 import { registerStoreApplication } from "../database/cloud/storeRegistration";
 import { STORE_REG_DICT } from "../utils/i18nCore";
 import { useModuleT } from "../utils/useAppLang";
 import { logAndLocalizeError } from "../utils/errorLocalization";
+import { GateUtilityControls } from "./GateUtilityControls";
 
 export default function StoreRegistrationForm({
   user,
@@ -37,9 +39,53 @@ export default function StoreRegistrationForm({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
+
+    const storeName = form.storeName.trim();
+    const ownerName = form.ownerName.trim();
+    const ownerEmail = form.ownerEmail.trim().toLowerCase();
+    const phone = form.phone.trim();
+    const address = form.address.trim();
+    const city = form.city.trim();
+    const state = form.state.trim();
+    const postalCode = form.postalCode.trim();
+
+    if (storeName.length < 2) {
+      setError(tx("errStoreNameShort"));
+      return;
+    }
+    if (ownerName.length < 2) {
+      setError(tx("errOwnerNameShort"));
+      return;
+    }
+    if (phone.replace(/\D/g, "").length < 10) {
+      setError(tx("errPhoneInvalid"));
+      return;
+    }
+    if (address.length < 5) {
+      setError(tx("errAddressShort"));
+      return;
+    }
+    if (city.length < 2 || state.length < 2) {
+      setError(tx("errCityState"));
+      return;
+    }
+    if (!/^\d{6}$/.test(postalCode)) {
+      setError(tx("errPostalCode"));
+      return;
+    }
+
     setLoading(true);
     try {
-      await registerStoreApplication(form);
+      await registerStoreApplication({
+        storeName,
+        ownerName,
+        ownerEmail,
+        phone,
+        address,
+        city,
+        state,
+        postalCode,
+      });
       onSubmitted();
     } catch (err) {
       setError(
@@ -58,24 +104,74 @@ export default function StoreRegistrationForm({
   const fields: {
     key: keyof typeof form;
     label: string;
+    placeholder?: string;
     type?: string;
     autoComplete?: string;
+    fullWidth?: boolean;
   }[] = [
-    { key: "storeName", label: tx("storeName"), autoComplete: "organization" },
-    { key: "ownerName", label: tx("ownerName"), autoComplete: "name" },
-    { key: "ownerEmail", label: tx("ownerEmail"), type: "email", autoComplete: "email" },
-    { key: "phone", label: tx("phone"), type: "tel", autoComplete: "tel" },
-    { key: "address", label: tx("address"), autoComplete: "street-address" },
-    { key: "city", label: tx("city"), autoComplete: "address-level2" },
-    { key: "state", label: tx("state"), autoComplete: "address-level1" },
-    { key: "postalCode", label: tx("postalCode"), autoComplete: "postal-code" },
+    {
+      key: "storeName",
+      label: tx("storeName"),
+      placeholder: tx("phStoreName"),
+      autoComplete: "organization",
+    },
+    {
+      key: "ownerName",
+      label: tx("ownerName"),
+      placeholder: tx("phOwnerName"),
+      autoComplete: "name",
+    },
+    {
+      key: "ownerEmail",
+      label: tx("ownerEmail"),
+      type: "email",
+      autoComplete: "email",
+    },
+    {
+      key: "phone",
+      label: tx("phone"),
+      placeholder: tx("phPhone"),
+      type: "tel",
+      autoComplete: "tel",
+    },
+    {
+      key: "address",
+      label: tx("address"),
+      placeholder: tx("phAddress"),
+      autoComplete: "street-address",
+      fullWidth: true,
+    },
+    {
+      key: "city",
+      label: tx("city"),
+      placeholder: tx("phCity"),
+      autoComplete: "address-level2",
+    },
+    {
+      key: "state",
+      label: tx("state"),
+      placeholder: tx("phState"),
+      autoComplete: "address-level1",
+    },
+    {
+      key: "postalCode",
+      label: tx("postalCode"),
+      placeholder: tx("phPostalCode"),
+      autoComplete: "postal-code",
+    },
   ];
+
+  const accountEmail = user.email || form.ownerEmail;
 
   return (
     <div className="sms-gate-page">
-      <form onSubmit={handleSubmit} className="sms-gate-card" aria-labelledby="store-reg-title">
-        {onBack && (
-          <div className="sms-gate-topbar">
+      <form
+        onSubmit={handleSubmit}
+        className="sms-gate-card"
+        aria-labelledby="store-reg-title"
+      >
+        <div className={`sms-gate-topbar ${onBack ? "" : "is-end"}`}>
+          {onBack && (
             <button
               type="button"
               className="sms-gate-back-btn"
@@ -84,15 +180,33 @@ export default function StoreRegistrationForm({
             >
               <span aria-hidden="true">←</span> {tx("backToSignIn")}
             </button>
+          )}
+          <GateUtilityControls lang={lang} disabled={loading} />
+        </div>
+
+        <div className="sms-gate-header-row">
+          <div className="sms-gate-badge tone-accent" aria-hidden="true">
+            <Building2 size={24} />
+          </div>
+          <div>
+            <h2 id="store-reg-title">{tx("title")}</h2>
+            <p>{tx("subtitle")}</p>
+          </div>
+        </div>
+
+        {accountEmail && (
+          <div className="sms-gate-account-chip">
+            <ShieldCheck size={14} aria-hidden="true" />
+            <span>{tx("signedInAs", { email: accountEmail })}</span>
           </div>
         )}
 
-        <h2 id="store-reg-title">{tx("title")}</h2>
-        <p>{tx("subtitle")}</p>
-
         <div className="sms-gate-form-grid">
           {fields.map((field) => (
-            <label key={field.key} className="sms-gate-label">
+            <label
+              key={field.key}
+              className={`sms-gate-label ${field.fullWidth ? "is-full" : ""}`}
+            >
               {field.label}
               <input
                 type={field.type || "text"}
@@ -101,9 +215,12 @@ export default function StoreRegistrationForm({
                     ? "tel"
                     : field.key === "postalCode"
                       ? "numeric"
-                      : undefined
+                      : field.key === "ownerEmail"
+                        ? "email"
+                        : undefined
                 }
                 autoComplete={field.autoComplete}
+                placeholder={field.placeholder}
                 value={form[field.key]}
                 onChange={(event) => {
                   const raw = event.target.value;
@@ -117,6 +234,7 @@ export default function StoreRegistrationForm({
                 }}
                 required
                 readOnly={field.key === "ownerEmail"}
+                disabled={loading}
                 maxLength={
                   field.key === "address"
                     ? 250
@@ -133,7 +251,11 @@ export default function StoreRegistrationForm({
         </div>
 
         {error && (
-          <div className="sms-banner tone-error" role="alert" style={{ marginTop: 16 }}>
+          <div
+            className="sms-banner tone-error"
+            role="alert"
+            style={{ marginTop: 16 }}
+          >
             <div className="sms-banner-body">
               <div className="sms-banner-text">{error}</div>
             </div>

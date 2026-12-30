@@ -316,14 +316,17 @@ function Dashboard() {
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const menuToggleRef = useRef<HTMLButtonElement | null>(null);
   const themeMenuRef = useRef<HTMLDivElement | null>(null);
+  const advancedSectionRef = useRef<HTMLDivElement | null>(null);
   const helpDialogRef = useAccessibleDialog<HTMLDivElement>({
     open: helpOpen,
     onClose: () => setHelpOpen(false),
+    lockScroll: false,
   });
   const mobileDrawerRef = useAccessibleDialog<HTMLElement>({
     open: isMobileViewport && menuOpen,
     onClose: () => setMenuOpen(false),
     restoreFocusRef: menuToggleRef,
+    lockScroll: false,
   });
 
   const visibleHubs = PRIMARY_HUBS.map((hub) => ({
@@ -428,14 +431,44 @@ function Dashboard() {
     }
   }, [isMobileViewport, menuOpen, mobileDrawerRef]);
 
-  // Lock background scroll while mobile drawer or help dialog is open.
+  // Lock background scroll while mobile drawer or help dialog is open (coordinated via shared counter).
   useEffect(() => {
     if (typeof document === "undefined") return;
     if (!(isMobileViewport && menuOpen) && !helpOpen) return;
-    const prevOverflow = document.body.style.overflow;
+    const count = Number(document.body.dataset.smsScrollLocks ?? "0") + 1;
+    if (count === 1) {
+      document.body.dataset.smsPrevOverflow = document.body.style.overflow;
+      document.body.dataset.smsPrevPaddingRight = document.body.style.paddingRight;
+      if (typeof window !== "undefined") {
+        const docEl = document.documentElement;
+        const scrollbarWidth = Math.max(0, window.innerWidth - docEl.clientWidth);
+        if (scrollbarWidth > 0 && docEl.scrollHeight > docEl.clientHeight) {
+          const computedPr = parseFloat(window.getComputedStyle(document.body).paddingRight) || 0;
+          document.body.style.paddingRight = `${computedPr + scrollbarWidth}px`;
+        }
+      }
+    }
+    document.body.dataset.smsScrollLocks = String(count);
     document.body.style.overflow = "hidden";
+
+    let released = false;
     return () => {
-      document.body.style.overflow = prevOverflow;
+      if (released) return;
+      released = true;
+      const nextCount = Math.max(
+        0,
+        Number(document.body.dataset.smsScrollLocks ?? "1") - 1,
+      );
+      if (nextCount === 0) {
+        document.body.style.overflow = document.body.dataset.smsPrevOverflow ?? "";
+        document.body.style.paddingRight =
+          document.body.dataset.smsPrevPaddingRight ?? "";
+        delete document.body.dataset.smsScrollLocks;
+        delete document.body.dataset.smsPrevOverflow;
+        delete document.body.dataset.smsPrevPaddingRight;
+      } else {
+        document.body.dataset.smsScrollLocks = String(nextCount);
+      }
     };
   }, [isMobileViewport, menuOpen, helpOpen]);
 
@@ -444,6 +477,32 @@ function Dashboard() {
     if (typeof window === "undefined") return;
     window.scrollTo({ top: 0, behavior: "auto" });
   }, [effectiveActivePage]);
+
+  // Smoothly reveal newly expanded Advanced items inside the sidebar container only.
+  useEffect(() => {
+    if (!advancedOpen) return;
+    const sidebarEl = mobileDrawerRef.current;
+    const sectionEl = advancedSectionRef.current;
+    if (!sidebarEl || !sectionEl || typeof requestAnimationFrame !== "function") {
+      return;
+    }
+    const rafId = requestAnimationFrame(() => {
+      const sidebarRect = sidebarEl.getBoundingClientRect();
+      const sectionRect = sectionEl.getBoundingClientRect();
+      const overflowBottom = sectionRect.bottom - (sidebarRect.bottom - 12);
+      if (overflowBottom > 0) {
+        const reduced =
+          typeof window !== "undefined" &&
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        sidebarEl.scrollBy({
+          top: overflowBottom,
+          behavior: reduced ? "auto" : "smooth",
+        });
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [advancedOpen, mobileDrawerRef]);
 
   // Close theme popover on outside click or Escape
   useEffect(() => {
@@ -736,8 +795,15 @@ function Dashboard() {
       return;
     }
 
-    setActivePage(page);
     setMenuOpen(false);
+    if (page === effectiveActivePage && typeof window !== "undefined") {
+      const reduced =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
+      return;
+    }
+    setActivePage(page);
   }
 
   async function handleDashboardRecovery(
@@ -1165,7 +1231,7 @@ function Dashboard() {
           })}
 
           {visibleAdvancedPages.length > 0 && (
-            <div className="nav-advanced-divider">
+            <div className="nav-advanced-divider" ref={advancedSectionRef}>
               <button
                 type="button"
                 className="nav-advanced-toggle"

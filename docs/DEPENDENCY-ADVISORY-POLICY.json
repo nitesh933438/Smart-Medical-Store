@@ -37,6 +37,17 @@
       "vulnerableVersions": ">=7.4.0 <=11.0.7",
       "expiresAt": "2027-03-27",
       "rationale": "Lint/build-time minimatch.escape() advisory (CVSS 5.4); not exposed to untrusted input and excluded from production bundle."
+    },
+    {
+      "id": 1255162,
+      "ghsa": "GHSA-p9q2-3w37-w9wr",
+      "package": "minimatch",
+      "severity": "moderate",
+      "scope": "dev_build_only",
+      "dependencyChain": "eslint / typescript-eslint / vite-plugin-pwa -> workbox-build -> glob -> minimatch",
+      "vulnerableVersions": ">=11.0.0 <11.0.25",
+      "expiresAt": "2027-03-27",
+      "rationale": "Dev/build-time compile CPU advisory in mergeRows (CVSS 5.9); strictly runs on trusted build scripts and excluded from production bundle."
     }
   ]
 }

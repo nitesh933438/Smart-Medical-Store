@@ -210,6 +210,9 @@
 .audit-details pre {
   max-width: 100%;
   overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
   padding: 12px;
   border-radius: 9px;
   background: var(--page-bg, #f5f7fa);

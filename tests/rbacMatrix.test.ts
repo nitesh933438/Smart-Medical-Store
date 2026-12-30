@@ -148,10 +148,15 @@ describe("Machine-readable RBAC matrix & negative service-level authorization", 
     };
 
     expect(policy.productionAuditMustBeClean).toBe(true);
-    expect(policy.approvedDevExceptions).toHaveLength(3);
+    expect(policy.approvedDevExceptions).toHaveLength(4);
     expect(
       policy.approvedDevExceptions.map((e) => `${e.package}:${e.id}`).sort(),
-    ).toEqual(["glob:1250742", "minimatch:1244623", "minimatch:1251034"]);
+    ).toEqual([
+      "glob:1250742",
+      "minimatch:1244623",
+      "minimatch:1251034",
+      "minimatch:1255162",
+    ]);
     for (const exc of policy.approvedDevExceptions) {
       expect(exc.severity.toLowerCase()).toBe("moderate");
       expect(exc.expiresAt).toBe("2027-03-27");

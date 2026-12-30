@@ -366,6 +366,93 @@ export default function DashboardOverview({ tenantId, onOpenPage }: Props) {
     ),
   );
 
+  const statCards = [
+    ...(canViewSales
+      ? [
+          {
+            key: "todaySales",
+            title: tx("todaySales"),
+            value: formatMoney(data.todaySalesPaise, lang),
+            note: tx("todaySalesNote", { count: data.todaySalesCount }),
+            icon: ChartNoAxesCombined,
+            color: "teal",
+          },
+        ]
+      : []),
+    ...(canViewMedicines
+      ? [
+          {
+            key: "totalMedicines",
+            title: tx("totalMedicines"),
+            value: data.totalMedicines.toLocaleString(
+              lang === "hi" ? "hi-IN" : "en-IN",
+            ),
+            note: tx("totalMedicinesNote"),
+            icon: Pill,
+            color: "blue",
+          },
+        ]
+      : []),
+    ...(canViewMedicines && canViewInventory
+      ? [
+          {
+            key: "lowStock",
+            title: tx("lowStockItems"),
+            value: (
+              data.lowStockItems + data.outOfStockItems
+            ).toLocaleString(lang === "hi" ? "hi-IN" : "en-IN"),
+            note: tx("lowStockNote", {
+              out: data.outOfStockItems,
+              low: data.lowStockItems,
+            }),
+            icon: AlertTriangle,
+            color: "amber",
+          },
+        ]
+      : []),
+    ...(canViewSales && canViewInventory && canViewPurchases
+      ? [
+          {
+            key: "estGrossProfit",
+            title: tx("estGrossProfit"),
+            value:
+              data.profitTotalItems === 0 || data.profitMatchedItems > 0
+                ? formatMoney(data.estimatedGrossProfitPaise, lang)
+                : "—",
+            note:
+              data.profitTotalItems > 0 && data.profitMatchedItems === 0
+                ? tx("estGrossProfitUnmatched")
+                : tx("estGrossProfitNote", {
+                    matched: data.profitMatchedItems,
+                    total: data.profitTotalItems,
+                  }),
+            icon: IndianRupee,
+            color: "teal",
+          },
+        ]
+      : []),
+    ...(canViewSales || canViewPurchases
+      ? [
+          {
+            key: "pendingPayments",
+            title: tx("pendingPayments"),
+            value: formatMoney(pendingPayments, lang),
+            note:
+              canViewSales && canViewPurchases
+                ? tx("pendingPaymentsNote", {
+                    customer: formatMoney(data.customerDuePaise, lang),
+                    supplier: formatMoney(data.supplierDuePaise, lang),
+                  })
+                : canViewSales
+                  ? tx("customerDuesNote")
+                  : tx("supplierDuesNote"),
+            icon: ClipboardList,
+            color: "purple",
+          },
+        ]
+      : []),
+  ];
+
   return (
     <div className="dashboard-overview">
       <div className="dashboard-data-heading">
@@ -392,93 +479,8 @@ export default function DashboardOverview({ tenantId, onOpenPage }: Props) {
         </div>
       )}
 
-      <section className="stats">
-        {[
-          ...(canViewSales
-            ? [
-                {
-                  key: "todaySales",
-                  title: tx("todaySales"),
-                  value: formatMoney(data.todaySalesPaise, lang),
-                  note: tx("todaySalesNote", { count: data.todaySalesCount }),
-                  icon: ChartNoAxesCombined,
-                  color: "teal",
-                },
-              ]
-            : []),
-          ...(canViewMedicines
-            ? [
-                {
-                  key: "totalMedicines",
-                  title: tx("totalMedicines"),
-                  value: data.totalMedicines.toLocaleString(
-                    lang === "hi" ? "hi-IN" : "en-IN",
-                  ),
-                  note: tx("totalMedicinesNote"),
-                  icon: Pill,
-                  color: "blue",
-                },
-              ]
-            : []),
-          ...(canViewMedicines && canViewInventory
-            ? [
-                {
-                  key: "lowStock",
-                  title: tx("lowStockItems"),
-                  value: (
-                    data.lowStockItems + data.outOfStockItems
-                  ).toLocaleString(lang === "hi" ? "hi-IN" : "en-IN"),
-                  note: tx("lowStockNote", {
-                    out: data.outOfStockItems,
-                    low: data.lowStockItems,
-                  }),
-                  icon: AlertTriangle,
-                  color: "amber",
-                },
-              ]
-            : []),
-          ...(canViewSales && canViewInventory && canViewPurchases
-            ? [
-                {
-                  key: "estGrossProfit",
-                  title: tx("estGrossProfit"),
-                  value:
-                    data.profitTotalItems === 0 || data.profitMatchedItems > 0
-                      ? formatMoney(data.estimatedGrossProfitPaise, lang)
-                      : "—",
-                  note:
-                    data.profitTotalItems > 0 && data.profitMatchedItems === 0
-                      ? tx("estGrossProfitUnmatched")
-                      : tx("estGrossProfitNote", {
-                          matched: data.profitMatchedItems,
-                          total: data.profitTotalItems,
-                        }),
-                  icon: IndianRupee,
-                  color: "teal",
-                },
-              ]
-            : []),
-          ...(canViewSales || canViewPurchases
-            ? [
-                {
-                  key: "pendingPayments",
-                  title: tx("pendingPayments"),
-                  value: formatMoney(pendingPayments, lang),
-                  note:
-                    canViewSales && canViewPurchases
-                      ? tx("pendingPaymentsNote", {
-                          customer: formatMoney(data.customerDuePaise, lang),
-                          supplier: formatMoney(data.supplierDuePaise, lang),
-                        })
-                      : canViewSales
-                        ? tx("customerDuesNote")
-                        : tx("supplierDuesNote"),
-                  icon: ClipboardList,
-                  color: "purple",
-                },
-              ]
-            : []),
-        ].map(({ key, title, value, note, icon: Icon, color }) => (
+      <section className="stats" data-count={statCards.length}>
+        {statCards.map(({ key, title, value, note, icon: Icon, color }) => (
           <article className="stat-card" key={key}>
             <div className={`stat-icon ${color}`}>
               <Icon size={19} />

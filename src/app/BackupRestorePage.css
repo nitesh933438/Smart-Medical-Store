@@ -307,6 +307,9 @@
 .backup-preview-table-wrap {
   max-height: 190px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
   border: 1px solid var(--line, #e2e9f0);
   border-radius: 10px;
   background: var(--surface, #ffffff);

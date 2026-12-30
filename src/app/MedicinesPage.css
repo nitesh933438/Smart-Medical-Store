@@ -308,15 +308,24 @@
   display: flex;
   justify-content: center;
   align-items: center;
-  padding: 18px;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   background: rgba(10, 24, 40, 0.62);
   backdrop-filter: blur(5px);
 }
 
 .medicine-modal {
   width: min(720px, 100%);
+  margin: auto;
   max-height: min(90vh, 850px);
+  max-height: min(calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom)), 850px);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
   padding: 25px;
   border-radius: 18px;
   background: var(--surface, #fff);
