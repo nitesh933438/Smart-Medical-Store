@@ -39,8 +39,8 @@ jobs:
       - name: Install dependencies from bun.lock
         run: bun install --frozen-lockfile
 
-      - name: Run dependency security audit policy gate (Bun)
-        run: bun run audit:check
+      - name: Verify production dependencies have zero vulnerabilities
+        run: bun audit --prod
 
       - name: Run TypeScript typecheck
         run: bun run typecheck
