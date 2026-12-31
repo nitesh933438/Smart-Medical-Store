@@ -1,9 +1,12 @@
 {
   "schemaVersion": 1,
   "packageManager": "bun",
-  "reviewedAt": "2026-12-27",
+  "reviewedAt": "2026-12-31",
   "productionAuditMustBeClean": true,
-  "blockSeverities": ["high", "critical"],
+  "blockSeverities": [
+    "high",
+    "critical"
+  ],
   "approvedDevExceptions": [
     {
       "id": 1250742,
@@ -48,6 +51,46 @@
       "vulnerableVersions": ">=11.0.0 <11.0.25",
       "expiresAt": "2027-03-27",
       "rationale": "Dev/build-time compile CPU advisory in mergeRows (CVSS 5.9); strictly runs on trusted build scripts and excluded from production bundle."
+    },
+    {
+      "id": 1255222,
+      "ghsa": "GHSA-69rp-mmxg-f33g",
+      "package": "@isaacs/nonrecursive-glob-match",
+      "severity": "moderate",
+      "scope": "dev_build_only",
+      "dependencyChain": "vite-plugin-pwa -> workbox-build -> glob -> minimatch -> @isaacs/nonrecursive-glob-match",
+      "expiresAt": "2027-01-31",
+      "rationale": "Temporary build-only exception: this transitive matcher is used by Workbox while scanning trusted repository assets during the build; no runtime application input is passed to it. Track upstream fix and remove this exception promptly."
+    },
+    {
+      "id": 1255212,
+      "ghsa": "GHSA-ph72-6qx5-m2gq",
+      "package": "glob",
+      "severity": "moderate",
+      "scope": "dev_build_only",
+      "dependencyChain": "vite-plugin-pwa -> workbox-build -> glob",
+      "expiresAt": "2027-01-31",
+      "rationale": "Temporary build-only exception: Workbox uses glob to enumerate trusted repository assets during the build; application users cannot supply filesystem directory names to this build process. A compatible upstream Workbox/glob update is required before removal."
+    },
+    {
+      "id": 1255221,
+      "ghsa": "GHSA-w4g8-mp59-hhc3",
+      "package": "glob",
+      "severity": "low",
+      "scope": "dev_build_only",
+      "dependencyChain": "vite-plugin-pwa -> workbox-build -> glob",
+      "expiresAt": "2027-01-31",
+      "rationale": "Temporary build-only exception: Workbox uses glob to enumerate trusted repository assets during the build; no untrusted runtime patterns or filesystem trees are supplied. A compatible upstream Workbox/glob update is required before removal."
+    },
+    {
+      "id": 1255223,
+      "ghsa": "GHSA-69rp-mmxg-f33g",
+      "package": "minimatch",
+      "severity": "moderate",
+      "scope": "dev_build_only",
+      "dependencyChain": "vite-plugin-pwa -> workbox-build -> glob -> minimatch",
+      "expiresAt": "2027-01-31",
+      "rationale": "Temporary build-only exception: Workbox matches trusted repository asset paths during the build; no untrusted runtime strings are passed to this matcher. Track upstream minimatch fix and remove this exception promptly."
     }
   ]
 }
