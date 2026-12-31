@@ -71,13 +71,13 @@ export default defineConfig(({ mode }) => {
         enabled: false,
       },
       manifest: {
-        id: "/",
+        id: "/Smart-Medical-Store/",
         name: "Smart Medical Store",
         short_name: "Smart Med",
         description:
           "Offline-first pharmacy management, billing, inventory, accounting, and compliance workspace.",
-        start_url: "/",
-        scope: "/",
+        start_url: "/Smart-Medical-Store/",
+        scope: "/Smart-Medical-Store/",
         display: "standalone",
         orientation: "any",
         background_color: "#f4f7fb",
