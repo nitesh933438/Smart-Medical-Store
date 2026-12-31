@@ -345,11 +345,11 @@ describe("Drug licences, Rule 65 prescriptions, Schedule H/H1/X controls & FEFO"
       issuingAuthority: "State Drug Controller",
       state: "Bihar",
       issueDate: "2024-01-01",
-      retentionFeeDueDate: "2026-12-30",
+      retentionFeeDueDate: "2027-01-30",
       createdBy: OWNER_A,
     });
     expect(computeEffectiveLicenceStatus(lic, Date.parse("2026-12-01"))).toBe("expiring_soon");
-    expect(computeEffectiveLicenceStatus(lic, Date.parse("2027-01-10"))).toBe("expired");
+    expect(computeEffectiveLicenceStatus(lic, Date.parse("2027-02-10"))).toBe("expired");
 
     const alerts = await getDrugLicenceAlerts(TENANT_A, Date.parse("2026-12-01"));
     expect(alerts).toHaveLength(1);

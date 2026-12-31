@@ -41,6 +41,7 @@ export default defineConfig(({ mode }) => {
   const stagingConfig = isStaging ? getStagingConfig() : null;
 
   return {
+    base: "/Smart-Medical-Store/",
     define: stagingConfig
       ? {
           "import.meta.env.VITE_FIREBASE_PROJECT_ID": JSON.stringify(

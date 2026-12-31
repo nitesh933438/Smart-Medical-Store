@@ -1,0 +1,79 @@
+name: Production Deployment
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: production-deployment-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy-production:
+    name: Build & Deploy to Firebase Hosting (Production)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Install dependencies from bun.lock
+        run: bun install --frozen-lockfile
+
+      - name: Verify committed bun.lock and reject obsolete package-lock.json
+        run: |
+          if [ ! -f bun.lock ]; then
+            echo "Missing bun.lock. Bun is required as the package manager."
+            exit 1
+          fi
+          if [ -f package-lock.json ]; then
+            echo "Unexpected package-lock.json detected. Remove obsolete package-lock.json from Git."
+            exit 1
+          fi
+
+      - name: Run dependency security audit policy gate (Bun)
+        run: bun run audit:check
+
+      - name: Run TypeScript typecheck
+        run: bun run typecheck
+
+      - name: Run ESLint
+        run: bun run lint
+
+      - name: Run unit and security tests
+        run: bun run test
+
+      - name: Run production build
+        run: bun run build
+
+      - name: Authenticate to Google Cloud via OIDC Workload Identity Federation
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT_EMAIL }}
+
+      - name: Deploy to Firebase Hosting (smart-medical-store-33f28)
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SMART_MEDICAL_STORE_33F28 }}
+          channelId: live
+          projectId: smart-medical-store-33f28
